@@ -1,0 +1,66 @@
+[
+  {
+    "id": "weekly_win_5_ranked",
+    "category": "weekly",
+    "reward_type": "xp",
+    "reward_amount": 2500,
+    "text": "Win 5 games in Ranked Traditional Hearthstone",
+    "progress": 5,
+    "max_progress": 5,
+    "target_classes": []
+  },
+  {
+    "id": "weekly_deal_400_damage",
+    "category": "weekly",
+    "reward_type": "xp",
+    "reward_amount": 1750,
+    "text": "Deal 400 damage",
+    "progress": 400,
+    "max_progress": 400,
+    "target_classes": []
+  },
+  {
+    "id": "weekly_spend_500_mana",
+    "category": "weekly",
+    "reward_type": "xp",
+    "reward_amount": 1750,
+    "text": "Spend 500 Mana",
+    "progress": 500,
+    "max_progress": 500,
+    "target_classes": []
+  },
+  {
+    "id": "daily_play_3_games_dh_druid_mage",
+    "category": "daily",
+    "reward_type": "xp",
+    "reward_amount": 1000,
+    "text": "Play 3 games as Demon Hunter, Druid or Mage",
+    "progress": 3,
+    "max_progress": 3,
+    "target_classes": [
+      "DEMONHUNTER",
+      "DRUID",
+      "MAGE"
+    ]
+  },
+  {
+    "id": "daily_draw_30_cards",
+    "category": "daily",
+    "reward_type": "xp",
+    "reward_amount": 1000,
+    "text": "Draw 30 cards",
+    "progress": 30,
+    "max_progress": 30,
+    "target_classes": []
+  },
+  {
+    "id": "daily_play_30_minions",
+    "category": "daily",
+    "reward_type": "xp",
+    "reward_amount": 1000,
+    "text": "Play 30 minions",
+    "progress": 30,
+    "max_progress": 30,
+    "target_classes": []
+  }
+]

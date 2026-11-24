@@ -1,0 +1,425 @@
+import os
+import sys
+import json
+import threading
+import time
+
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+try:
+    sys.stdout.reconfigure(line_buffering=True)
+except Exception:
+    pass
+
+from src.cards.fetcher import CardDatabase
+from src.cards.deckstrings import parse_deckstring
+from src.parsers.tailer import LogTailer
+from src.parsers.power_parser import PowerParser
+from src.engine.game_state import GameState
+from src.overlay.native_overlay import start_overlay_app
+
+def load_deleted_decks() -> set:
+    deleted_path = os.path.join(os.path.dirname(__file__), "data", "deleted_decks.json")
+    if os.path.exists(deleted_path):
+        try:
+            with open(deleted_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return set(str(x) for x in data)
+        except Exception:
+            pass
+    return set()
+
+def mark_deck_as_deleted(deck_id: str, deck_name: str):
+    deleted_path = os.path.join(os.path.dirname(__file__), "data", "deleted_decks.json")
+    os.makedirs(os.path.dirname(deleted_path), exist_ok=True)
+    deleted = load_deleted_decks()
+    if deck_id:
+        deleted.add(str(deck_id))
+    if deck_name:
+        deleted.add(str(deck_name))
+    try:
+        with open(deleted_path, "w", encoding="utf-8") as f:
+            json.dump(sorted(list(deleted)), f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+def reset_deleted_decks():
+    """Tüm gizlenen/silinen deste kayıtlarını temizleyip yalnızca oyunda silinmiş olan Custom Demon Hunter'ı bırakır."""
+    deleted_path = os.path.join(os.path.dirname(__file__), "data", "deleted_decks.json")
+    try:
+        with open(deleted_path, "w", encoding="utf-8") as f:
+            json.dump(["2781616463", "Custom Demon Hunter"], f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+_global_card_db = None
+
+def get_shared_card_db():
+    global _global_card_db
+    if _global_card_db is None:
+        try:
+            from src.cards.fetcher import CardDatabase
+            cfg_path = os.path.join(os.path.dirname(__file__), "config.json")
+            cache_path = "data/cards_all.json"
+            if os.path.exists(cfg_path):
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cache_path = json.load(f).get("card_cache_path", cache_path)
+            _global_card_db = CardDatabase(os.path.join(os.path.dirname(__file__), cache_path))
+            _global_card_db.load()
+        except Exception:
+            pass
+    return _global_card_db
+
+def get_deck_class_from_parsed(parsed: dict) -> str:
+    try:
+        cdb = get_shared_card_db()
+        if cdb:
+            heroes = parsed.get("heroes", [])
+            if heroes:
+                h = cdb.get_by_dbfid(heroes[0])
+                if h and h.get("cardClass"):
+                    return h.get("cardClass").upper()
+            for dbfid in parsed.get("cards", {}).keys():
+                c = cdb.get_by_dbfid(dbfid)
+                if c:
+                    ccls = (c.get("cardClass") or "NEUTRAL").upper()
+                    if ccls != "NEUTRAL":
+                        return ccls
+    except Exception:
+        pass
+    return ""
+
+def get_all_decks(logs_dir: str):
+    """
+    Decks.log dosyasından tüm kayıtlı desteleri Hearthstone arayüzündeki
+    birebir sıra (Sol-Üst -> Sağ-Alt) ile toplar.
+    'Deck Contents Received:' bloğunu ters çevirip ardından yapılan düzenlemeleri ekler.
+    """
+    session_dirs = [d for d in os.listdir(logs_dir) if d.startswith("Hearthstone_")]
+    session_dirs.sort(reverse=True)
+    
+    for s in session_dirs:
+        candidate = os.path.join(logs_dir, s, "Decks.log")
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+            
+            start_idx = 0
+            for i in range(len(lines) - 1, -1, -1):
+                if "Deck Contents Received:" in lines[i]:
+                    start_idx = i
+                    break
+            
+            initial_batch = []
+            cur_name = None
+            cur_deck_id = None
+            after_lines = []
+            in_initial = True
+            
+            for line in lines[start_idx:]:
+                line = line.strip()
+                parts = line.split(" ", 2)
+                content = parts[2] if len(parts) >= 3 and parts[0] in ("D", "I", "W", "E") else line
+                
+                if "Finding Game" in content or "Finished Editing" in content:
+                    in_initial = False
+                    
+                if in_initial:
+                    if content.startswith("### "):
+                        cur_name = content.replace("### ", "").strip()
+                    elif content.startswith("# Deck ID:"):
+                        cur_deck_id = content.replace("# Deck ID:", "").strip()
+                    elif content.startswith("AAE") and cur_name:
+                        try:
+                            parsed = parse_deckstring(content.strip())
+                            initial_batch.append({
+                                "id": cur_deck_id or cur_name,
+                                "name": cur_name,
+                                "hero_class": get_deck_class_from_parsed(parsed),
+                                "deckstring": content.strip(),
+                                "is_standard": parsed["is_standard"],
+                                "cards": parsed["cards"]
+                            })
+                        except Exception:
+                            pass
+                        cur_name = None
+                        cur_deck_id = None
+                else:
+                    after_lines.append(content)
+            
+            # Hearthstone deste listesini tersten döker; ters çevirerek UI sırası (Slot 0..N) elde edilir
+            ui_decks = list(reversed(initial_batch))
+            
+            # Ardından gelen deste düzenleme ve yeni deste ekleme işlemlerini uygula
+            cur_name = None
+            cur_deck_id = None
+            for content in after_lines:
+                if content.startswith("### "):
+                    cur_name = content.replace("### ", "").strip()
+                elif content.startswith("# Deck ID:"):
+                    cur_deck_id = content.replace("# Deck ID:", "").strip()
+                elif content.startswith("AAE") and cur_name:
+                    try:
+                        parsed = parse_deckstring(content.strip())
+                        d_id = cur_deck_id or cur_name
+                        d_obj = {
+                            "id": d_id,
+                            "name": cur_name,
+                            "hero_class": get_deck_class_from_parsed(parsed),
+                            "deckstring": content.strip(),
+                            "is_standard": parsed["is_standard"],
+                            "cards": parsed["cards"]
+                        }
+                        found = False
+                        for idx, d in enumerate(ui_decks):
+                            if d.get("id") == d_id or d["name"] == cur_name:
+                                ui_decks[idx] = d_obj
+                                found = True
+                                break
+                        if not found:
+                            ui_decks.append(d_obj)
+                    except Exception:
+                        pass
+                    cur_name = None
+                    cur_deck_id = None
+                    
+            if ui_decks:
+                deleted_set = load_deleted_decks()
+                if deleted_set:
+                    ui_decks = [
+                        d for d in ui_decks 
+                        if str(d.get("id")) not in deleted_set and d.get("name") not in deleted_set
+                    ]
+                return ui_decks
+    return []
+
+def get_latest_queued_deck(logs_dir: str):
+    """Decks.log'daki en son 'Finding Game With Deck:' satırını bulur."""
+    session_dirs = [d for d in os.listdir(logs_dir) if d.startswith("Hearthstone_")]
+    session_dirs.sort(reverse=True)
+    for s in session_dirs:
+        candidate = os.path.join(logs_dir, s, "Decks.log")
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+            # Tersten ara
+            for i in range(len(lines) - 1, -1, -1):
+                if "Finding Game With Deck:" in lines[i]:
+                    cur_name = None
+                    cur_deck_id = None
+                    for j in range(i + 1, min(i + 8, len(lines))):
+                        line = lines[j].strip()
+                        parts = line.split(" ", 2)
+                        content = parts[2] if len(parts) >= 3 and parts[0] in ("D", "I", "W", "E") else line
+                        if content.startswith("### "):
+                            cur_name = content.replace("### ", "").strip()
+                        elif content.startswith("# Deck ID:"):
+                            cur_deck_id = content.replace("# Deck ID:", "").strip()
+                        elif content.startswith("AAE") and cur_name:
+                            try:
+                                parsed = parse_deckstring(content.strip())
+                                return {
+                                    "id": cur_deck_id or cur_name,
+                                    "name": cur_name,
+                                    "hero_class": get_deck_class_from_parsed(parsed),
+                                    "deckstring": content.strip(),
+                                    "cards": parsed["cards"]
+                                }
+                            except Exception:
+                                pass
+    return None
+
+def get_latest_screen_mode(logs_dir: str) -> str:
+    """LoadingScreen.log dosyasındaki en son currMode değerini bulur."""
+    try:
+        tailer = LogTailer(logs_dir)
+        latest_session = tailer.get_latest_session_dir()
+        if latest_session:
+            target = os.path.join(latest_session, "LoadingScreen.log")
+            if os.path.exists(target) and os.path.getsize(target) > 0:
+                with open(target, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+                for line in reversed(lines):
+                    if "currMode=" in line:
+                        parts = line.split("currMode=")
+                        if len(parts) > 1:
+                            return parts[1].strip().split()[0]
+    except Exception:
+        pass
+    return "TOURNAMENT"
+
+def decks_log_watcher(logs_dir: str, game_state: GameState):
+    """Decks.log dosyasında yeni 'Finding Game With Deck:' satırını canlı yakalar."""
+    while True:
+        try:
+            tailer = LogTailer(logs_dir)
+            cur_name = None
+            finding_game = False
+            
+            for line in tailer.tail("Decks.log", poll_interval=0.20, from_end=True):
+                parts = line.split(" ", 2)
+                content = parts[2] if len(parts) >= 3 and parts[0] in ("D", "I", "W", "E") else line
+                
+                if "Finding Game With Deck:" in content:
+                    finding_game = True
+                    cur_name = None
+                    cur_deck_id = None
+                elif finding_game and content.startswith("### "):
+                    cur_name = content.replace("### ", "").strip()
+                elif finding_game and content.startswith("# Deck ID:"):
+                    cur_deck_id = content.replace("# Deck ID:", "").strip()
+                elif finding_game and content.startswith("AAE") and cur_name:
+                    try:
+                        parsed = parse_deckstring(content.strip())
+                        game_state.set_deck(cur_name, parsed["cards"], content.strip(), deck_id=cur_deck_id or "")
+                        print(f"[Decks.log] Oyuna Girilen Deste Otomatik Algılandı: {cur_name} (ID: {cur_deck_id})")
+                    except Exception as e:
+                        print(f"[Decks.log] Ayrıştırma Hatası: {e}")
+                    finding_game = False
+                    cur_name = None
+                    cur_deck_id = None
+        except Exception:
+            time.sleep(1)
+
+def power_log_watcher(logs_dir: str, power_parser: PowerParser):
+    """Power.log dosyasını anlık satır satır dinleyen iş parçacığı."""
+    while True:
+        try:
+            tailer = LogTailer(logs_dir)
+            print("[Watcher] Power.log izleniyor...")
+            for line in tailer.tail("Power.log", poll_interval=0.03, from_end=True):
+                power_parser.parse_line(line)
+        except Exception:
+            time.sleep(1)
+
+def loading_screen_watcher(logs_dir: str, game_state: GameState):
+    """LoadingScreen.log üzerinden oyunun güncel ekranını (HUB, TOURNAMENT, GAMEPLAY, JOURNAL) canlı izler."""
+    # Başlangıçta en son modu tek seferde uygula (Eski sahneleri tekrar tekrar işletip maçı sıfırlamasın)
+    init_mode = get_latest_screen_mode(logs_dir)
+    game_state.set_screen_mode(init_mode)
+
+    recognizer = None
+    last_journal_scan = 0.0
+
+    def trigger_journal_quest_sync():
+        nonlocal recognizer, last_journal_scan
+        time.sleep(0.8) # Journal açılış ve sayfa animasyonunu bekle
+        try:
+            if recognizer is None:
+                from src.engine.screen_ocr import ScreenDeckRecognizer
+                recognizer = ScreenDeckRecognizer()
+            qs = recognizer.scan_quests_from_screen()
+            if qs and hasattr(game_state, "quests_mgr"):
+                game_state.quests_mgr.quests = qs
+                game_state.quests_mgr._save(qs)
+                game_state.notify()
+                print(f"[Quests] {len(qs)} adet güncel görev ekrandan otomatik çekildi ve kaydedildi!")
+        except Exception as e:
+            print(f"[Quests] Otomatik görev tarama hatası: {e}")
+
+    while True:
+        try:
+            tailer = LogTailer(logs_dir)
+            for line in tailer.tail("LoadingScreen.log", poll_interval=0.20, from_end=True):
+                if "currMode=" in line:
+                    parts = line.split("currMode=")
+                    if len(parts) > 1:
+                        mode = parts[1].strip().split()[0]
+                        game_state.set_screen_mode(mode)
+                        if mode == "JOURNAL":
+                            now = time.time()
+                            if now - last_journal_scan > 3.0:
+                                last_journal_scan = now
+                                threading.Thread(target=trigger_journal_quest_sync, daemon=True).start()
+                if "BoardStandardGame" in line:
+                    game_state.game_format = "STANDARD"
+                elif "BoardWildGame" in line:
+                    game_state.game_format = "WILD"
+        except Exception:
+            time.sleep(1)
+
+def main():
+    print("=" * 60)
+    print("      TOPSTONE - NEXT-GEN HEARTHSTONE DECK TRACKER      ")
+    print("=" * 60)
+
+    config_path = os.path.join(os.path.dirname(__file__), "config.json")
+    if not os.path.exists(config_path):
+        example_path = os.path.join(os.path.dirname(__file__), "config.example.json")
+        if os.path.exists(example_path):
+            import shutil
+            shutil.copyfile(example_path, config_path)
+            print("[Config] config.json bulunamadı, config.example.json kopyalanarak oluşturuldu.")
+    
+    config = {}
+    if os.path.exists(config_path):
+        with open(config_path, "r", encoding="utf-8") as f:
+            config = json.load(f)
+
+    logs_dir = config.get("logs_path", "d:/Hearthstone/Logs")
+
+    # 1. Kart Veritabanı
+    cache_path = os.path.join(os.path.dirname(__file__), config["card_cache_path"])
+    card_db = CardDatabase(cache_file=cache_path, locale=config.get("locale", "enUS"))
+    card_db.load()
+
+    # 2. Oyun Durumu
+    game_state = GameState(card_db)
+    power_parser = PowerParser(game_state, card_db, logs_dir=logs_dir)
+
+    # 3. En Son Oynanan / Seçilen Desteyi Yükle
+    all_decks = get_all_decks(logs_dir)
+    active_deck = get_latest_queued_deck(logs_dir)
+    if not active_deck and all_decks:
+        active_deck = all_decks[0]
+        
+    if active_deck:
+        game_state.set_deck(active_deck["name"], active_deck["cards"], active_deck.get("deckstring", ""), deck_id=active_deck.get("id", ""))
+        print(f"[Deck] Aktif Deste: {active_deck['name']}")
+
+    # 4. Decks.log Canlı İzleyici (Deste Değişimi Tespiti)
+    decks_thread = threading.Thread(
+        target=decks_log_watcher,
+        args=(logs_dir, game_state),
+        daemon=True
+    )
+    decks_thread.start()
+
+    # 5. Power.log Canlı İzleyici (Maç Olayları Tespiti)
+    power_thread = threading.Thread(
+        target=power_log_watcher,
+        args=(logs_dir, power_parser),
+        daemon=True
+    )
+    power_thread.start()
+
+    # 5.2 LoadingScreen.log Canlı İzleyici (Ana Menü vs Deste Seçimi/Maç Tespiti)
+    loading_thread = threading.Thread(
+        target=loading_screen_watcher,
+        args=(logs_dir, game_state),
+        daemon=True
+    )
+    loading_thread.start()
+
+    # 5.5 Ekrandaki Menü Tıklamaları Dinleyicisi (Kullanıcı isteğiyle kapatıldı - Decks.log ile %100 kesin tespit devrede)
+    # screen_watcher = ScreenDeckWatcher(game_state, logs_dir)
+    # screen_watcher.start()
+
+    # 5.6 Canlı Sistem ve Hata Denetim Motoru (Topstone Inspector & Self-Healing Watchdog)
+    inspector = None
+    try:
+        from src.engine.inspector import TopstoneInspector
+        inspector = TopstoneInspector(game_state, logs_dir)
+        inspector.start()
+        print("[Inspector] Canlı 360° Teşhis ve Hata Denetim Motoru Devrede.")
+    except Exception as e:
+        print(f"[Inspector] Başlatılamadı: {e}")
+
+    # 6. Minimalist, Şeffaf ve Büyütülebilir Overlay'i Başlat
+    print("\n[Overlay] Şeffaf oyun üstü paneller başlatılıyor...")
+    print("  * Sadece Hearthstone penceresi aktifken görünür.")
+    print("  * Seçilen deste otomatik algılanır, kartların üzerine gelindiğinde görsel önizleme açılır.")
+    print("  * Kenarlardan veya sağ alt köşeden paneller büyütülüp küçültülebilir.\n")
+    start_overlay_app(game_state, inspector=inspector, parser=power_parser)
+
+if __name__ == "__main__":
+    main()

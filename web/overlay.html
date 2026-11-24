@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HS Deck Tracker HUD</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body {
+      padding: 8px;
+      background: rgba(15, 17, 23, 0.92);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .panel {
+      box-shadow: none;
+      padding: 10px;
+    }
+    .card-list {
+      max-height: calc(100vh - 120px);
+    }
+    .tab-bar {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 6px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #94a3b8;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .tab-btn.active {
+      background: #2563eb;
+      color: white;
+      border-color: #60a5fa;
+    }
+  </style>
+</head>
+<body>
+  <div class="tab-bar">
+    <button class="tab-btn active" id="tabPlayer" onclick="switchTab('player')">Destem</button>
+    <button class="tab-btn" id="tabOpponent" onclick="switchTab('opponent')">Rakip</button>
+  </div>
+
+  <div id="viewPlayer" class="panel">
+    <div class="panel-header">
+      <div>
+        <div class="panel-title" id="playerName" style="font-size:0.9rem;">Destem</div>
+        <div class="hero-class" id="playerDeckName">Standard</div>
+      </div>
+      <div class="card-counter">
+        <span id="playerRemaining">0</span>
+      </div>
+    </div>
+    <div class="card-list" id="playerCardList">
+      <div class="empty-state">Destede kalan kart yok.</div>
+    </div>
+  </div>
+
+  <div id="viewOpponent" class="panel" style="display: none;">
+    <div class="panel-header">
+      <div>
+        <div class="panel-title" id="opponentName" style="font-size:0.9rem;">Rakip</div>
+        <div class="hero-class" id="opponentHero">Kahraman</div>
+      </div>
+      <div class="card-counter">
+        <span id="opponentHandCount">0 Elde</span>
+      </div>
+    </div>
+    <div class="card-list" id="opponentCardList">
+      <div class="empty-state">Henüz oynanan kart yok.</div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script>
+    function switchTab(tab) {
+      document.getElementById('tabPlayer').classList.toggle('active', tab === 'player');
+      document.getElementById('tabOpponent').classList.toggle('active', tab === 'opponent');
+      document.getElementById('viewPlayer').style.display = tab === 'player' ? 'block' : 'none';
+      document.getElementById('viewOpponent').style.display = tab === 'opponent' ? 'block' : 'none';
+    }
+  </script>
+</body>
+</html>

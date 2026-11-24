@@ -1,0 +1,1677 @@
+import re
+import time
+from typing import Optional, Dict, Any, Set
+from src.cards.deckstrings import parse_deckstring
+
+START_OF_GAME_CARD_IDS = {
+    "REV_018", "REV_784", "REV_785", "CORE_REV_018",  # Prince Renathal
+    "GIL_826", "CORE_GIL_826",  # Baku the Mooneater
+    "GIL_692", "CORE_GIL_692",  # Genn Greymane
+    "KAR_096",  # Prince Malchezaar
+    "SW_448",   # Darkbishop Benedictus
+    "DMF_254",  # C'Thun, the Shattered
+    "JAIL_384", # Chainbreaker Hogger
+    "CORE_TOY_366", "TOY_366", # Harth Stonebrew
+}
+
+
+class PowerParser:
+    """
+    Hearthstone Power.log ve GameState log satırlarını ayrıştırarak GameState modelini günceller.
+    Friendly/Opponent oyuncu kimliğini hatasız belirler, çekilen ve oynanan kartları çift sayımı
+    önleyerek dinamik olarak takip eder.
+    """
+    def __init__(self, game_state, card_db, logs_dir: str = "d:/Hearthstone/Logs", ai_brain=None):
+        self.state = game_state
+        self.card_db = card_db
+        self.logs_dir = logs_dir
+        self.ai_brain = ai_brain
+        
+        self.re_tag = re.compile(r'TAG_CHANGE Entity=(?P<entity>.+?) tag=(?P<tag>\w+) value=(?P<val>\w+)')
+        self.re_show = re.compile(r'SHOW_ENTITY - Updating Entity=(?P<entity>.+?)\s+CardID=(?P<card_id>\w+)?')
+        self.re_full_update = re.compile(r'FULL_ENTITY - (?:Updating|Creating ID=(?P<cid_eid>\d+))\s*(?P<entity>.*?)\s*CardID=(?P<card_id>\w+)?')
+        self.re_player = re.compile(r'Player EntityID=(?P<eid>\d+) PlayerID=(?P<pid>\d+)')
+        self.re_game_player = re.compile(r'PlayerID=(?P<pid>\d+),\s*PlayerName=(?P<pname>[^\r\n]+)')
+        self.re_block_play = re.compile(r'BLOCK_START BlockType=PLAY Entity=(?P<entity>.+?)(?=\s+EffectCardId=|\s+EffectIndex=|\s+Target=|$)')
+
+        self.entities: Dict[int, Dict[str, Any]] = {}
+        self.hero_entity_to_player: Dict[int, int] = {}
+        self.current_player_pid: Optional[int] = None
+        self.current_entity_id: Optional[int] = None
+        
+        self.seen_opponent_entities: Set[int] = set()
+        self.seen_friendly_draw_entities: Set[int] = set()
+        self.seen_friendly_cards: Set[str] = set()
+        self.mulligan_eids: Set[int] = set()
+        self.friendly_tag: Optional[str] = None
+        self.last_create_game_time = 0.0
+        self.all_saved_decks = None
+        self.match_recorded = False
+        self.in_discover_choices = False
+        self.current_discover_cids = []
+        self.friendly_weapon_eid: Optional[int] = None
+        self.opponent_weapon_eid: Optional[int] = None
+        self.current_discover_source_cid: str = ""
+        self.current_discover_source_name: str = ""
+        self.recent_friendly_hand_cards: List[Dict[str, Any]] = []
+        self.recent_friendly_summons: List[Dict[str, Any]] = []
+        self.player_timeouts: Dict[int, int] = {}
+        self.opponent_coin_eid: Optional[int] = None
+
+    def _extract_id(self, entity_str: str) -> Optional[int]:
+        s = entity_str.strip()
+        if s.isdigit():
+            return int(s)
+        m = re.search(r'\bid=(\d+)\b', s)
+        if m:
+            return int(m.group(1))
+        return None
+
+    def _extract_player(self, entity_str: str) -> Optional[int]:
+        m = re.search(r'\bplayer=(\d+)\b', entity_str)
+        return int(m.group(1)) if m else None
+
+    def _extract_card_id(self, entity_str: str) -> Optional[str]:
+        m = re.search(r'\bcardId=(\w+)\b', entity_str)
+        return m.group(1) if m else None
+
+    def _extract_entity_name(self, entity_str: str) -> Optional[str]:
+        m = re.search(r'\bentityName=([^\]]+?)(?:\s+\w+=|\])', entity_str)
+        if m:
+            n = m.group(1).strip()
+            if not n.startswith("UNKNOWN ENTITY"):
+                return n
+        return None
+
+    def _get_entity(self, eid: int) -> Dict[str, Any]:
+        if eid not in self.entities:
+            self.entities[eid] = {
+                "id": eid,
+                "card_id": "",
+                "zone": "UNKNOWN",
+                "controller": 0
+            }
+        return self.entities[eid]
+
+    def _mark_card_drawn(self, eid: Optional[int], card_id: str):
+        """Oyuncunun destesinden kart çekildiğinde desteden düşer. Her varlık kimliği (eid) yalnızca 1 kez düşülebilir."""
+        if not card_id:
+            return
+        if eid is not None and eid > 0:
+            if eid in self.seen_friendly_draw_entities:
+                return
+            self.seen_friendly_draw_entities.add(eid)
+        self.state.card_drawn_by_friendly(card_id)
+        if hasattr(self.state, "quests_mgr"):
+            self.state.quests_mgr.on_card_drawn(1, is_friendly=True)
+
+    def _get_weapon_info(self, eid: Optional[int]) -> Optional[Dict[str, Any]]:
+        if not eid or eid not in self.entities:
+            return None
+        ent = self.entities[eid]
+        cid = ent.get("card_id", "")
+        cinfo = self.card_db.get_by_id(cid) if self.card_db and cid else None
+        name = (cinfo.get("name") if cinfo else "") or ent.get("name", "Silah")
+        atk = ent.get("atk", cinfo.get("attack", 0) if cinfo else 0)
+        dur = ent.get("health", cinfo.get("durability", 0) if cinfo else 0)
+        cost = ent.get("cost", cinfo.get("cost", 0) if cinfo else 0)
+        text = (cinfo.get("text", "") if cinfo else "") or ""
+        return {
+            "eid": eid,
+            "card_id": cid,
+            "name": name,
+            "atk": int(atk) if atk is not None else 0,
+            "durability": int(dur) if dur is not None else 0,
+            "cost": int(cost) if cost is not None else 0,
+            "text": text,
+            "rarity": cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
+        }
+
+    def _build_discover_context(self) -> Dict[str, Any]:
+        f_weid = self.friendly_weapon_eid
+        o_weid = self.opponent_weapon_eid
+        if not f_weid or not o_weid:
+            for e in self.entities.values():
+                if e.get("zone") == "PLAY" and e.get("card_type") == "WEAPON":
+                    if e.get("controller") == self.state.friendly_id and not f_weid:
+                        f_weid = e.get("id")
+                    elif e.get("controller") == self.state.opponent_id and not o_weid:
+                        o_weid = e.get("id")
+        
+        return {
+            "source_cid": getattr(self, "current_discover_source_cid", ""),
+            "source_name": getattr(self, "current_discover_source_name", ""),
+            "friendly_weapon": self._get_weapon_info(f_weid),
+            "opponent_weapon": self._get_weapon_info(o_weid),
+            "recent_hand_cards": list(getattr(self, "recent_friendly_hand_cards", [])),
+            "recent_summons": list(getattr(self, "recent_friendly_summons", []))
+        }
+
+    def _is_discoverable_card(self, cid: str) -> bool:
+        """Discover veya Choose One ekranında gerçek kart olmayan UI/aksiyon butonlarını (örn. JAIL_319t Refresh butonu) eler."""
+        if not cid:
+            return False
+        # The Skeleton Key "Transform the Key!" ve bilinen reroll/refresh butonları
+        if cid in ("JAIL_319t", "TB_BaconShop_1p_Reroll_Button", "TB_BaconShop_8p_Reroll_Button"):
+            return False
+        c_data = self.card_db.get_by_id(cid) if self.card_db else None
+        if not c_data:
+            return True
+        if c_data.get("type") in ("HERO_POWER", "ENCHANTMENT", "GAME_MODE_BUTTON"):
+            return False
+        # hideStats olan ve koleksiyonluk olmayan kartlar UI butonları veya sistem efektleridir (Örn: JAIL_319t "Transform the Key! / Refresh")
+        if c_data.get("hideStats") and not c_data.get("collectible", False):
+            return False
+        c_name = (c_data.get("name") or "").lower()
+        if "transform the key" in c_name or c_name == "refresh":
+            return False
+        return True
+
+    def _sync_deck_counts_now(self):
+        """Oyuncu ve rakibin fiziksel deste kart sayılarını (zone=DECK varlıkları) canlı olarak senkronize eder."""
+        f_id = getattr(self.state, "friendly_id", 0)
+        o_id = getattr(self.state, "opponent_id", 0)
+        if f_id:
+            f_deck = sum(1 for e in self.entities.values() if e.get("controller") == f_id and e.get("zone") == "DECK")
+            self.state.set_physical_deck_count(f_deck)
+        if o_id:
+            o_deck = sum(1 for e in self.entities.values() if e.get("controller") == o_id and e.get("zone") == "DECK")
+            if o_deck > 0:
+                self.state.opponent_deck_count = o_deck
+
+    def _refresh_active_deck(self):
+        """Yeni maç başladığında Decks.log'daki en güncel 'Finding Game With Deck:' destesini yükler."""
+        try:
+            from main import get_latest_queued_deck
+            latest = get_latest_queued_deck(self.logs_dir)
+            if latest:
+                self.state.set_deck(latest["name"], latest["cards"], latest.get("deckstring", ""), deck_id=latest.get("id", ""))
+                print(f"[Deck] Aktif deste güncellendi: {latest['name']}")
+        except Exception as e:
+            print(f"[Deck] Deste yükleme hatası: {e}")
+
+    def _validate_and_realign_friendly_deck(self):
+        """Kahraman sınıfı açığa çıktığında deste sınıfı ile kahraman sınıfının uyumunu denetler ve gerekirse düzeltir."""
+        friendly_class = (self.state.friendly_hero.get("class") or "").upper()
+        if not friendly_class or friendly_class == "UNKNOWN":
+            return
+            
+        # Mevcut seçili destenin sınıfını kontrol et
+        has_mismatch = False
+        if self.state.initial_deck:
+            for cid in self.state.initial_deck.keys():
+                cinfo = self.card_db.get_by_id(cid)
+                if cinfo:
+                    ccls = (cinfo.get("cardClass") or "NEUTRAL").upper()
+                    classes = [c.upper() for c in (cinfo.get("classes") or [])]
+                    if ccls != "NEUTRAL" and ccls != friendly_class and friendly_class not in classes:
+                        has_mismatch = True
+                        break
+                        
+        if has_mismatch or not self.state.initial_deck or self.state.deck_name in ("Seçili Deste", "Bilinmeyen Deste", ""):
+            if not self.all_saved_decks:
+                try:
+                    from main import get_all_decks
+                    self.all_saved_decks = get_all_decks(self.logs_dir)
+                except Exception:
+                    pass
+                    
+            if self.all_saved_decks:
+                for d in self.all_saved_decks:
+                    d_cls = (d.get("hero_class") or "").upper()
+                    if d_cls == friendly_class:
+                        self.state.set_deck(d["name"], d["cards"], d.get("deckstring", ""), deck_id=d.get("id", ""))
+                        print(f"[AutoDeck] Kahraman sınıfı ({friendly_class}) ile deste uyuşmazlığı giderildi: {d['name']}")
+                        return
+
+    def _sync_friendly_hand_now(self):
+        valid = {
+            eid for eid, e in self.entities.items()
+            if e.get("controller") == self.state.friendly_id
+            and e.get("zone") == "HAND"
+            and eid not in self.hero_entity_to_player
+            and not (e.get("card_id") or "").startswith("HERO_")
+            and (e.get("card_type") in ("MINION", "SPELL", "WEAPON", "HERO", "LOCATION", None, "") or "COIN" in (e.get("card_id") or "").upper() or e.get("name") == "The Coin")
+        }
+        self.state.sync_friendly_hand(valid, self.entities)
+
+    def _sync_opponent_hand_now(self):
+        valid = {
+            eid for eid, e in self.entities.items()
+            if e.get("controller") == self.state.opponent_id
+            and e.get("zone") == "HAND"
+            and eid not in self.hero_entity_to_player
+            and not (e.get("card_id") or "").startswith("HERO_")
+            and (e.get("card_type") in ("MINION", "SPELL", "WEAPON", "HERO", "LOCATION", None, "") or "COIN" in (e.get("card_id") or "").upper() or e.get("name") == "The Coin")
+        }
+        self.state.sync_opponent_hand(valid, self.state.turn, coin_eid=getattr(self, "opponent_coin_eid", None), entities_dict=self.entities)
+
+    def _match_deck_from_drawn_cards(self):
+        """Çekilen kartlar ile Decks.log'daki kayıtlı desteleri karşılaştırarak desteyi otomatik tespit eder."""
+        # Eğer aktif deste zaten tanımlanmış ve geçerli bir deste ise, kesinlikle ezme!
+        if self.state.initial_deck and self.state.deck_name and self.state.deck_name not in ("Seçili Deste", "Bilinmeyen Deste", ""):
+            return
+
+        if not self.all_saved_decks:
+            try:
+                from main import get_all_decks
+                self.all_saved_decks = get_all_decks(self.logs_dir)
+            except Exception:
+                pass
+                
+        if not self.all_saved_decks:
+            return
+            
+        drawn_cids = set(self.seen_friendly_cards)
+        if not drawn_cids:
+            return
+
+        friendly_class = (self.state.friendly_hero.get("class") or "").upper()
+            
+        best_deck = None
+        best_score = 0
+        for deck in self.all_saved_decks:
+            # Sınıf kontrolü: Kahraman sınıfı biliniyorsa başka bir sınıfın destesi asla seçilemez
+            deck_class = (deck.get("hero_class") or deck.get("class") or "").upper()
+            if friendly_class and deck_class and deck_class != friendly_class:
+                continue
+
+            deck_cids = set()
+            for dbf_id in deck["cards"].keys():
+                c = self.card_db.get_by_dbfid(dbf_id)
+                if c:
+                    cid = c.get("id")
+                    deck_cids.add(cid)
+                    if cid.startswith("CORE_"):
+                        deck_cids.add(cid[5:])
+                    else:
+                        deck_cids.add("CORE_" + cid)
+                        
+            matches = sum(1 for dc in drawn_cids if dc in deck_cids)
+            if matches > best_score:
+                best_score = matches
+                best_deck = deck
+                
+        if best_deck and best_score >= min(2, len(drawn_cids)):
+            print(f"[AutoDeck] Çekilen kartlarla deste otomatik belirlendi: {best_deck['name']} ({best_score} kart eşleşti)")
+            self.state.set_deck(best_deck["name"], best_deck["cards"], best_deck.get("deckstring", ""), deck_id=best_deck.get("id", ""))
+
+    def parse_line(self, line: str):
+        # 1. Yeni Maç Başlangıcı (CREATE_GAME) - Çift tetiklemeleri (GameState + PowerTaskList) önlemek için debounce
+        if "CREATE_GAME" in line:
+            now = time.time()
+            log_ts = line[:10] if len(line) >= 10 else ""
+            last_ts = getattr(self, "last_create_game_log_ts", "")
+            if (hasattr(self, "last_create_game_time") and (now - self.last_create_game_time) < 6.0) or (log_ts and log_ts == last_ts):
+                return
+            self.last_create_game_time = now
+            self.last_create_game_log_ts = log_ts
+
+            self.match_recorded = False
+            self.in_discover_choices = False
+            self.current_discover_cids.clear()
+            self.current_discover_source_cid = ""
+            self.current_discover_source_name = ""
+            self.friendly_weapon_eid = None
+            self.opponent_weapon_eid = None
+            self.recent_friendly_hand_cards.clear()
+            self.recent_friendly_summons.clear()
+            self.state.clear_discover_choices()
+            self._refresh_active_deck()
+            self.state.reset_for_new_game()
+            self.entities.clear()
+            self.hero_entity_to_player.clear()
+            self.seen_opponent_entities.clear()
+            self.seen_friendly_draw_entities.clear()
+            self.seen_friendly_cards.clear()
+            self.mulligan_eids.clear()
+            self.opponent_coin_eid = None
+            if hasattr(self, "mulligan_ordered_eids"):
+                self.mulligan_ordered_eids.clear()
+            self.player_timeouts.clear()
+            self.friendly_hero_power_count = 0
+            self.current_player_pid = None
+            self.current_entity_id = None
+            return
+
+        if "GameState.SendChoices" in line:
+            if "ChoiceType=TARGET" not in line:
+                self.in_discover_choices = False
+                self.current_discover_cids.clear()
+                self.current_discover_source_cid = ""
+                self.current_discover_source_name = ""
+                if hasattr(self, "current_discover_eids"):
+                    self.current_discover_eids.clear()
+                self.state.clear_discover_choices()
+
+        if "DebugPrint" not in line:
+            return
+
+        # 0.9 C'Thun Yetenekleri (BE_013t1..t4, t6 - Wrath, Domain, Glare, Servants)
+        if "BE_013t" in line:
+            m_cthun_cid = re.search(r'\bcardId=(BE_013t\d+)\b', line)
+            if m_cthun_cid and ("BlockType=POWER" in line or "EntitiesChosen" in line or "tag=ZONE value=PLAY" in line or "tag=ZONE value=GRAVEYARD" in line):
+                cid_val = m_cthun_cid.group(1)
+                m_plr = re.search(r'\bplayer=(\d+)\b', line)
+                plr_val = int(m_plr.group(1)) if m_plr else None
+                if plr_val == self.state.friendly_id:
+                    self.state.record_cthun_ability(cid_val, is_friendly=True)
+                elif plr_val == self.state.opponent_id:
+                    self.state.record_cthun_ability(cid_val, is_friendly=False)
+                elif plr_val is None:
+                    is_friendly = (getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0))
+                    self.state.record_cthun_ability(cid_val, is_friendly=is_friendly)
+
+        # 1.0 Start of Game Kart Algılama (Prince Renathal, Baku, Genn, Malchezaar, Benedictus vb.)
+        if "START_OF_GAME" in line or "DECK_RULE_MOD_DECK_SIZE" in line:
+            m_scid = re.search(r'\bcardId=(\w+)\b', line)
+            m_sname = re.search(r'entityName=([^\]]+?)(?:\s+\w+=|\])', line)
+            m_splr = re.search(r'\bplayer=(\d+)\b', line)
+            m_seid = re.search(r'\bid=(\d+)\b', line)
+            scid = m_scid.group(1) if m_scid else ""
+            sname = m_sname.group(1).strip() if m_sname else ""
+            splr = int(m_splr.group(1)) if m_splr else 0
+            seid = int(m_seid.group(1)) if m_seid else 0
+            
+            if not scid and seid and seid in self.entities:
+                scid = self.entities[seid].get("card_id", "")
+            if not sname and seid and seid in self.entities:
+                sname = self.entities[seid].get("name", "")
+            if not splr and seid and seid in self.entities:
+                splr = self.entities[seid].get("controller", 0)
+                
+            if splr == self.state.opponent_id or (self.state.opponent_id == 0 and splr > 0 and splr != self.state.friendly_id):
+                if scid or sname:
+                    self.state.record_opponent_start_of_game(scid, sname)
+
+        # 1.05 Kart Oluşturucu (Creator) Takibi
+        if "tag=DISPLAYED_CREATOR" in line or "tag=CREATOR " in line or "tag=CREATOR=" in line:
+            m_val = re.search(r'\bvalue=(\d+)\b', line)
+            if m_val:
+                creator_eid = int(m_val.group(1))
+                creator_ent = self.entities.get(creator_eid, {})
+                cr_name = creator_ent.get("name", "")
+                cr_cid = creator_ent.get("card_id", "")
+                if not cr_name and cr_cid and self.card_db:
+                    cinfo = self.card_db.get_by_id(cr_cid)
+                    if cinfo:
+                        cr_name = cinfo.get("name", "")
+                m_target = self.re_tag.search(line)
+                if m_target:
+                    target_eid = self._extract_id(m_target.group("entity"))
+                    if target_eid:
+                        tgt = self._get_entity(target_eid)
+                        if cr_name:
+                            tgt["creator_name"] = cr_name
+                        if cr_cid:
+                            tgt["creator_cid"] = cr_cid
+
+        if "SendChoices" in line or "DebugPrintEntitiesChosen" in line:
+            self.in_mulligan_choices = False
+
+        # 1.1 Choice Headers (Mulligan & Discover / Choose One)
+        if "DebugPrintEntityChoices" in line and "ChoiceType=" in line:
+            if "ChoiceType=MULLIGAN" in line:
+                m_p = re.search(r'Player=([^\s]+)', line)
+                m_id = re.search(r'\bid=(\d+)\b', line)
+                m_cnt = re.search(r'CountMax=(\d+)', line)
+                pname = m_p.group(1) if m_p else ""
+                pid = int(m_id.group(1)) if m_id else 0
+                count_max = int(m_cnt.group(1)) if m_cnt else 3
+
+                # Kimin mulligan'ı? (FireLancer veya friendly_name/friendly_id eşleşmesi)
+                is_friendly = False
+                if "FireLancer" in pname or (self.state.friendly_name and self.state.friendly_name in pname):
+                    is_friendly = True
+                elif self.friendly_tag and self.friendly_tag in pname:
+                    is_friendly = True
+                elif self.state.friendly_id > 0 and pid == self.state.friendly_id:
+                    is_friendly = True
+                elif self.state.opponent_id > 0 and pid == self.state.opponent_id:
+                    is_friendly = False
+                elif "UNKNOWN HUMAN PLAYER" in pname:
+                    is_friendly = False
+
+                self.state.mulligan_active = True
+                
+                # The Coin kime ait? (CountMax=5 olan oyuncu 2. başlamıştır ve The Coin'e sahiptir)
+                if count_max >= 5:
+                    if is_friendly:
+                        self.state.has_coin = True
+                    else:
+                        self.state.has_coin = False
+                        self.state.opponent_has_coin = True
+                elif count_max <= 3:
+                    if is_friendly:
+                        self.state.has_coin = False
+                    else:
+                        self.state.has_coin = True
+
+                if is_friendly:
+                    self.in_mulligan_choices = True
+                    self.in_discover_choices = False
+                    self.mulligan_eids.clear()
+                    self.mulligan_ordered_eids = []
+                    self.state.mulligan_cards.clear()
+                else:
+                    self.in_mulligan_choices = False
+                return
+            elif "ChoiceType=GENERAL" in line or "ChoiceType=SEARCH" in line:
+                self.in_mulligan_choices = False
+
+                # Yogg-Saron, Tendril veya otomatik rastgele kart seçimlerini filtrele (Oyuncu seçimi değildir)
+                line_lower = line.lower()
+                if "yogg" in line_lower or "tendril" in line_lower:
+                    self.in_discover_choices = False
+                    self.current_discover_cids.clear()
+                    if hasattr(self, "current_discover_eids"):
+                        self.current_discover_eids.clear()
+                    self.state.clear_discover_choices()
+                    return
+
+                is_friendly_choice = False
+                if self.friendly_tag and self.friendly_tag in line:
+                    is_friendly_choice = True
+                elif self.state.friendly_name and self.state.friendly_name in line:
+                    is_friendly_choice = True
+                elif "FireLancer" in line:
+                    is_friendly_choice = True
+                elif self.state.friendly_id > 0 and (f"player={self.state.friendly_id}" in line or f"id={self.state.friendly_id}" in line):
+                    is_friendly_choice = True
+                elif getattr(self.state, "active_player_id", 0) > 0 and getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0):
+                    # Açık oyuncu etiketi eşleşmediyse ama dost turundaysak kabul et
+                    is_friendly_choice = True
+                    
+                if is_friendly_choice:
+                    self.in_discover_choices = True
+                    self.current_discover_cids.clear()
+                    self.current_discover_eids = []
+                else:
+                    self.in_discover_choices = False
+                    self.current_discover_cids.clear()
+                    if hasattr(self, "current_discover_eids"):
+                        self.current_discover_eids.clear()
+                    self.state.clear_discover_choices()
+                return
+            elif "ChoiceType=TARGET" in line:
+                # Hedef seçimi (Targeting) Discover veya Choose One seçimini kapatmaz
+                return
+            else:
+                self.in_mulligan_choices = False
+                self.in_discover_choices = False
+                self.current_discover_cids.clear()
+                if hasattr(self, "current_discover_eids"):
+                    self.current_discover_eids.clear()
+                self.state.clear_discover_choices()
+                return
+
+        # Discover Source Kontrolü (Yogg-Saron veya Tendril kaynaklı seçimleri filtrele)
+        if getattr(self, "in_discover_choices", False) and "Source=" in line:
+            m_scid = re.search(r'\bcardId=(\w+)\b', line)
+            m_sname = re.search(r'entityName=([^\]]+?)(?:\s+\w+=|\])', line)
+            if m_scid:
+                self.current_discover_source_cid = m_scid.group(1)
+            if m_sname:
+                self.current_discover_source_name = m_sname.group(1).strip()
+
+            src_lower = line.lower()
+            if "yogg" in src_lower or "tendril" in src_lower:
+                self.in_discover_choices = False
+                self.current_discover_cids.clear()
+                if hasattr(self, "current_discover_eids"):
+                    self.current_discover_eids.clear()
+                self.state.clear_discover_choices()
+                return
+
+        # Discover Kart Entity Satırları (Entities[0]=[... cardId=...])
+        if getattr(self, "in_discover_choices", False) and "Entities[" in line:
+            m_eid = re.search(r'\bid=(\d+)\b', line)
+            m_cid = re.search(r'\bcardId=(\w+)\b', line)
+            eid_val = int(m_eid.group(1)) if m_eid else None
+            cid_val = m_cid.group(1) if m_cid else ""
+            if not cid_val and eid_val and eid_val in self.entities:
+                cid_val = self.entities[eid_val].get("card_id", "")
+
+            if not hasattr(self, "current_discover_eids"):
+                self.current_discover_eids = []
+            if eid_val and eid_val not in self.current_discover_eids:
+                self.current_discover_eids.append(eid_val)
+
+            if cid_val:
+                if not self._is_discoverable_card(cid_val):
+                    return
+                if cid_val not in self.current_discover_cids:
+                    self.current_discover_cids.append(cid_val)
+                    ctx = self._build_discover_context()
+                    self.state.set_discover_choices(self.current_discover_cids, source_cid=self.current_discover_source_cid, context=ctx)
+            return
+
+        # Mulligan entity satırları (Entities[0]=... id=12, Entities[4]=The Coin id=72)
+        if getattr(self, "in_mulligan_choices", False) and "Entities[" in line:
+            m_eid = re.search(r'\bid=(\d+)\b', line)
+            m_cid = re.search(r'\bcardId=(\w+)\b', line)
+            m_zone = re.search(r'\bzone=(\w+)\b', line)
+            m_pos = re.search(r'\bzonePos=(\d+)\b', line)
+            m_plr = re.search(r'\bplayer=(\d+)\b', line)
+            if m_eid:
+                eid_val = int(m_eid.group(1))
+                # Hero entity'leri ASLA mulligan el kartı sayılamaz!
+                if eid_val in self.hero_entity_to_player:
+                    return
+                cid_val = m_cid.group(1) if m_cid else ""
+                if cid_val.startswith("HERO_"):
+                    return
+                ent_existing = self.entities.get(eid_val, {})
+                if ent_existing.get("card_type") == "HERO":
+                    return
+                self.mulligan_eids.add(eid_val)
+                cid_val = m_cid.group(1) if m_cid else ""
+                zone_val = m_zone.group(1) if m_zone else "HAND"
+                pos_val = int(m_pos.group(1)) if m_pos else 5
+                plr_val = int(m_plr.group(1)) if m_plr else (self.state.friendly_id or 1)
+                
+                is_coin = "The Coin" in line or "COIN" in line or cid_val in ("GAME_005", "TIME_EVENT_COIN", "TTN_COIN2", "CORE_CS2_036")
+                if is_coin:
+                    self.state.has_coin = True
+                    coin_cid = cid_val or "GAME_005"
+                    ent = self._get_entity(eid_val)
+                    ent["card_id"] = coin_cid
+                    ent["name"] = "The Coin"
+                    ent["controller"] = self.state.friendly_id or plr_val
+                    ent["zone"] = "HAND"
+                    ent["zone_position"] = pos_val
+                    ent["card_type"] = "SPELL"
+                    ent["cost"] = 0
+                    ent["is_created"] = True
+                    self.state.friendly_card_added_to_hand(eid_val, coin_cid, is_created=True)
+                else:
+                    if not hasattr(self, "mulligan_ordered_eids"):
+                        self.mulligan_ordered_eids = []
+                    idx = len(self.mulligan_ordered_eids)
+                    self.mulligan_ordered_eids.append(eid_val)
+                    if not cid_val:
+                        ent = self.entities.get(eid_val, {})
+                        cid_val = ent.get("card_id", "")
+                    if cid_val:
+                        self.state.set_mulligan_card_at(idx, cid_val)
+                        ent = self._get_entity(eid_val)
+                        ent["card_id"] = cid_val
+                        ent["controller"] = self.state.friendly_id or plr_val
+                        ent["zone"] = "HAND"
+                        ent["zone_position"] = pos_val or (idx + 1)
+                        self.state.friendly_card_added_to_hand(eid_val, cid_val, is_created=False)
+            return
+
+        # 1.2 Girintili Tag Satırları (FULL_ENTITY altındaki tag=CONTROLLER, tag=ZONE vb.)
+        if ("    tag=" in line or "        tag=" in line) and self.current_entity_id:
+            m_tag_sub = re.search(r'tag=(?P<tag>\w+)\s+value=(?P<val>\w+)', line)
+            if m_tag_sub:
+                stag = m_tag_sub.group("tag")
+                sval = m_tag_sub.group("val")
+                ent = self._get_entity(self.current_entity_id)
+                if stag in ("937", "FORMAT_TYPE"):
+                    fmt_map = {"1": "WILD", "2": "STANDARD", "3": "CLASSIC", "4": "TWIST", 
+                               "FT_WILD": "WILD", "FT_STANDARD": "STANDARD", "FT_CLASSIC": "CLASSIC", "FT_TWIST": "TWIST"}
+                    self.state.game_format = fmt_map.get(str(sval), "STANDARD")
+                    print(f"[Format] Oyun formatı algılandı: {self.state.game_format}")
+                elif stag == "CONTROLLER":
+                    try:
+                        c_val = int(sval)
+                        ent["controller"] = c_val
+                        if ent.get("zone") == "HAND":
+                            if c_val == self.state.friendly_id:
+                                cid_val = ent.get("card_id", "")
+                                if cid_val and not cid_val.startswith("HERO_"):
+                                    self.state.friendly_card_added_to_hand(self.current_entity_id, cid_val, is_created=False)
+                                self._sync_friendly_hand_now()
+                            elif c_val == self.state.opponent_id:
+                                cid_val = ent.get("card_id", "")
+                                self.state.opponent_card_added_to_hand(self.current_entity_id, self.state.turn, is_created=True, card_id=cid_val)
+                                self._sync_opponent_hand_now()
+                        elif ent.get("zone") == "DECK":
+                            self._sync_deck_counts_now()
+                    except ValueError:
+                        pass
+                elif stag == "COST":
+                    try: ent["cost"] = int(sval)
+                    except ValueError: pass
+                elif stag == "CARDTYPE":
+                    ent["card_type"] = sval
+                elif stag == "ATK":
+                    try: ent["atk"] = int(sval)
+                    except ValueError: pass
+                elif stag == "HEALTH":
+                    try: ent["health"] = int(sval)
+                    except ValueError: pass
+                elif stag == "DAMAGE":
+                    try: ent["damage"] = int(sval)
+                    except ValueError: pass
+                elif stag == "EXHAUSTED":
+                    ent["exhausted"] = (sval in ("1", 1, True, "True"))
+                elif stag == "TAUNT":
+                    ent["taunt"] = (sval in ("1", 1, True, "True"))
+                elif stag == "DIVINE_SHIELD":
+                    ent["divine_shield"] = (sval in ("1", 1, True, "True"))
+                elif stag == "MAIN_HAND_WEAPON_ENTITY":
+                    try:
+                        w_eid = int(sval)
+                        if ent.get("controller") == self.state.friendly_id:
+                            self.friendly_weapon_eid = w_eid if w_eid > 0 else None
+                        elif ent.get("controller") == self.state.opponent_id:
+                            self.opponent_weapon_eid = w_eid if w_eid > 0 else None
+                    except Exception:
+                        pass
+                elif stag == "ZONE":
+                    old_zone = ent.get("zone")
+                    ent["zone"] = sval
+                    ctrl = ent.get("controller") or self.current_player_pid
+                    cid_val = ent.get("card_id", "")
+                    if ent.get("card_type") == "WEAPON":
+                        if sval == "PLAY":
+                            if ctrl == self.state.friendly_id:
+                                self.friendly_weapon_eid = self.current_entity_id
+                            elif ctrl == self.state.opponent_id:
+                                self.opponent_weapon_eid = self.current_entity_id
+                        elif sval in ("GRAVEYARD", "SETASIDE", "REMOVEDFROMGAME"):
+                            if self.current_entity_id == self.friendly_weapon_eid:
+                                self.friendly_weapon_eid = None
+                            elif self.current_entity_id == self.opponent_weapon_eid:
+                                self.opponent_weapon_eid = None
+                    if ctrl == self.state.friendly_id:
+                        if sval == "HAND" and old_zone != "HAND":
+                            is_coin = "COIN" in (cid_val or "").upper() or ent.get("name") == "The Coin"
+                            is_in_deck = bool(cid_val and self.state.initial_deck and (
+                                cid_val in self.state.initial_deck or 
+                                ("CORE_" + cid_val) in self.state.initial_deck or 
+                                cid_val.replace("CORE_", "") in self.state.initial_deck
+                            ))
+                            if is_coin:
+                                is_created = True
+                            elif is_in_deck:
+                                is_created = False
+                            else:
+                                is_created = old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN") or ent.get("is_created", False) or ent.get("was_discover", False)
+                            
+                            ent["is_created"] = is_created
+                            if cid_val:
+                                self.state.friendly_card_added_to_hand(self.current_entity_id, cid_val, is_created=is_created)
+                                if old_zone == "DECK" and not self.state.mulligan_active and not is_created:
+                                    self._mark_card_drawn(self.current_entity_id, cid_val)
+                            self._sync_friendly_hand_now()
+                        elif old_zone == "HAND" and sval != "HAND":
+                            self.state.friendly_card_removed_from_hand(self.current_entity_id, sval, cid_val)
+                            self._sync_friendly_hand_now()
+                    elif ctrl == self.state.opponent_id:
+                        if sval == "HAND" and old_zone != "HAND":
+                            is_created = old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN")
+                            pos = ent.get("zone_position", 0)
+                            is_coin = ((self.state.turn <= 1 or self.state.mulligan_active) and pos == 5 and not getattr(self.state, "has_coin", False)) or ("COIN" in (cid_val or "").upper())
+                            if is_coin:
+                                self.opponent_coin_eid = self.current_entity_id
+                            self.state.opponent_card_added_to_hand(self.current_entity_id, self.state.turn, is_created, is_coin=is_coin, card_id=cid_val)
+                            if old_zone == "DECK":
+                                self.state.remove_opponent_deck_card(self.current_entity_id)
+                            self._sync_opponent_hand_now()
+                        elif old_zone == "HAND" and sval != "HAND":
+                            if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
+                                self.opponent_coin_eid = None
+                            self.state.opponent_card_removed_from_hand(self.current_entity_id)
+                            self._sync_opponent_hand_now()
+                        elif sval == "DECK" and cid_val:
+                            cr_name = ent.get("creator_name", "")
+                            self.state.record_opponent_deck_card(self.current_entity_id, cid_val, creator_name=cr_name)
+                        elif sval in ("PLAY", "SECRET", "GRAVEYARD", "DECK", "SETASIDE"):
+                            if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
+                                self.opponent_coin_eid = None
+                            self.state.opponent_card_removed_from_hand(self.current_entity_id)
+                            self._sync_opponent_hand_now()
+
+                    self._sync_deck_counts_now()
+                elif stag == "WAS_DISCOVER_OPTION":
+                    if sval == "1":
+                        ent["was_discover"] = True
+                        ent["is_created"] = True
+                elif stag == "ZONE_POSITION":
+                    try:
+                        pos = int(sval)
+                        ent["zone_position"] = pos
+                        ctrl = ent.get("controller")
+                        if ctrl == self.state.opponent_id:
+                            if pos == 5 and (self.state.turn <= 1 or self.state.mulligan_active) and not getattr(self.state, "has_coin", False):
+                                self.opponent_coin_eid = self.current_entity_id
+                            self._sync_opponent_hand_now()
+                        elif ctrl == self.state.friendly_id:
+                            self._sync_friendly_hand_now()
+                    except ValueError:
+                        pass
+                elif stag == "CARDTYPE":
+                    ent["card_type"] = sval
+                elif stag == "DARK_GIFT_ENTITY":
+                    try:
+                        gift_eid = int(sval)
+                        ent["dark_gift_eid"] = gift_eid
+                        gift_ent = self._get_entity(gift_eid)
+                        gift_cid = gift_ent.get("card_id", "")
+                        if gift_cid:
+                            cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                            g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                            ent["dark_gift_cid"] = gift_cid
+                            ent["dark_gift_name"] = g_name
+                            ctrl = ent.get("controller") or self.current_player_pid
+                            if ctrl == self.state.opponent_id:
+                                self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=self.current_entity_id)
+                    except ValueError:
+                        pass
+                elif stag == "IS_NIGHTMARE_BONUS":
+                    if sval == "1":
+                        ent["is_nightmare_bonus"] = True
+                elif stag == "HERO_ENTITY" and self.current_player_pid:
+                    self.hero_entity_to_player[int(sval)] = self.current_player_pid
+            return
+
+        # 2. PlayerID ve Oyuncu İsmi Tanımı (GameState.DebugPrintGame)
+        if "PlayerID=" in line and "PlayerName=" in line:
+            m_gp = self.re_game_player.search(line)
+            if m_gp:
+                pid = int(m_gp.group("pid"))
+                pname = m_gp.group("pname").strip()
+                if "UNKNOWN HUMAN PLAYER" in pname:
+                    self.state.opponent_id = pid
+                    self.state.friendly_id = 1 if pid == 2 else 2
+                elif pname.startswith("FireLancer") or "FireLancer" in pname:
+                    self.state.friendly_id = pid
+                    self.state.opponent_id = 1 if pid == 2 else 2
+                    self.state.friendly_name = pname.split('#')[0]
+                    self.friendly_tag = pname
+                elif pname:
+                    if self.state.friendly_id == pid:
+                        self.state.friendly_name = pname.split('#')[0]
+                    else:
+                        self.state.opponent_name = pname.split('#')[0]
+                self.state.notify()
+            return
+
+        # 3. Player Tanımı ve Hero Entity Bağlantısı
+        m_plr = self.re_player.search(line)
+        if m_plr:
+            eid = int(m_plr.group("eid"))
+            pid = int(m_plr.group("pid"))
+            self.current_player_pid = pid
+            ent = self._get_entity(eid)
+            ent["player_id"] = pid
+            
+            # Yerel hesap numarası ile Friendly tespiti (lo=52757058)
+            if "lo=52757058" in line:
+                self.state.friendly_id = pid
+                self.state.opponent_id = 1 if pid == 2 else 2
+                self.state.notify()
+            return
+
+        if "tag=HERO_ENTITY" in line and self.current_player_pid:
+            m_val = re.search(r'value=(\d+)', line)
+            if m_val:
+                self.hero_entity_to_player[int(m_val.group(1))] = self.current_player_pid
+            return
+
+        # 4. FULL_ENTITY (Kahraman tespiti ve Varlık Başlangıcı)
+        m_full = self.re_full_update.search(line)
+        if m_full:
+            estr = m_full.group("entity")
+            cid = m_full.group("card_id") or ""
+            eid = int(m_full.group("cid_eid")) if m_full.group("cid_eid") else self._extract_id(estr)
+            plr = self.hero_entity_to_player.get(eid) or self._extract_player(estr)
+            
+            if eid:
+                self.current_entity_id = eid
+                ent = self._get_entity(eid)
+                if cid:
+                    ent["card_id"] = cid
+                    cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    if cinfo:
+                        if not ent.get("name"):
+                            ent["name"] = cinfo.get("name", "")
+                        if "cost" not in ent:
+                            ent["cost"] = cinfo.get("cost", 0)
+                        if not ent.get("card_type"):
+                            ent["card_type"] = cinfo.get("type", "")
+                if plr:
+                    ent["controller"] = plr
+                else:
+                    plr = ent.get("controller", 0)
+
+                if getattr(self, "in_discover_choices", False) and hasattr(self, "current_discover_eids") and eid in self.current_discover_eids and cid:
+                    if self._is_discoverable_card(cid) and cid not in self.current_discover_cids:
+                        self.current_discover_cids.append(cid)
+                        ctx = self._build_discover_context()
+                        self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+                
+            if cid.startswith("HERO_"):
+                cinfo = self.card_db.get_by_id(cid)
+                if cinfo and cinfo.get("type") == "HERO":
+                    hero_data = {
+                        "name": cinfo.get("name", "Hero"),
+                        "card_id": cid,
+                        "class": cinfo.get("cardClass", "UNKNOWN")
+                    }
+                    if plr == self.state.friendly_id:
+                        self.state.friendly_hero = hero_data
+                        self.state.notify()
+                        self._validate_and_realign_friendly_deck()
+                    elif plr == self.state.opponent_id:
+                        self.state.update_opponent_hero(hero_data)
+            return
+
+        # 5. SHOW_ENTITY (Kart Çekimi veya Rakibin Kart Oynaması)
+        m_show = self.re_show.search(line)
+        if m_show:
+            estr = m_show.group("entity")
+            cid = m_show.group("card_id") or ""
+            eid = self._extract_id(estr)
+            plr = self._extract_player(estr)
+
+            if eid:
+                self.current_entity_id = eid
+                ent = self._get_entity(eid)
+                if cid:
+                    ent["card_id"] = cid
+                    cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    if cinfo:
+                        if not ent.get("name"):
+                            ent["name"] = cinfo.get("name", "")
+                        if "cost" not in ent:
+                            ent["cost"] = cinfo.get("cost", 0)
+                        if not ent.get("card_type"):
+                            ent["card_type"] = cinfo.get("type", "")
+                if plr:
+                    ent["controller"] = plr
+                else:
+                    plr = ent.get("controller", 0)
+
+                if getattr(self, "in_discover_choices", False) and hasattr(self, "current_discover_eids") and eid in self.current_discover_eids and cid:
+                    if self._is_discoverable_card(cid) and cid not in self.current_discover_cids:
+                        self.current_discover_cids.append(cid)
+                        ctx = self._build_discover_context()
+                        self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+
+            cinfo = self.card_db.get_by_id(cid)
+            is_skin = cid.startswith("HERO_") and (
+                cinfo.get("set") == "HERO_SKINS" or 
+                cinfo.get("rarity") == "FREE" or 
+                not cinfo.get("collectible", False)
+            ) if cinfo else cid.startswith("HERO_")
+            is_coin = (cid == "GAME_005") or ("COIN" in (cid or "").upper())
+            is_real_card = ((cinfo and not is_skin and cinfo.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")) or is_coin) and (not cinfo or cinfo.get("type") != "ENCHANTMENT")
+
+            # Kahraman dönüşümü (Örn. Lord Jaraxxus veya Hero Card)
+            if cid.startswith("HERO_") and cinfo and cinfo.get("type") == "HERO":
+                hero_data = {
+                    "name": cinfo.get("name", "Hero"),
+                    "card_id": cid,
+                    "class": cinfo.get("cardClass", "UNKNOWN")
+                }
+                if plr == self.state.friendly_id:
+                    self.state.friendly_hero = hero_data
+                    self.state.notify()
+                    self._validate_and_realign_friendly_deck()
+                elif plr == self.state.opponent_id:
+                    self.state.update_opponent_hero(hero_data)
+                return
+
+            # Mulligan / ilk kartlar açığa çıktığında SADECE friendly_id henüz bilinmiyorsa ata (Rakip start-of-game kartları friendly_id'yi ezmemelidir)
+            if plr and is_real_card and self.state.friendly_id == 0:
+                self.state.friendly_id = plr
+                self.state.opponent_id = 1 if plr == 2 else 2
+                self.state.notify()
+
+            # Oyuncu kart çektiğinde veya başlangıç kartı açığa çıktığında (Friendly)
+            if plr == self.state.friendly_id and cid and is_real_card:
+                old_zone = ent.get("zone", "") if eid else ""
+                m_zone = re.search(r'\bzone=(\w+)\b', estr)
+                if m_zone:
+                    old_zone = m_zone.group(1)
+
+                is_from_deck = (old_zone == "DECK") or (self.state.mulligan_active and old_zone in ("DECK", "HAND", ""))
+                is_created = (old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN")) and not self.state.mulligan_active
+
+                if eid:
+                    ent = self._get_entity(eid)
+                    ent["card_id"] = cid
+                    ent["controller"] = plr
+                    if cinfo:
+                        ent["card_type"] = cinfo.get("type", "")
+                        ent["cost"] = cinfo.get("cost", 0)
+                        ent["name"] = cinfo.get("name", "")
+                        if cinfo.get("attack") is not None and "atk" not in ent:
+                            ent["atk"] = cinfo.get("attack", 0)
+                        if cinfo.get("health") is not None and "health" not in ent:
+                            ent["health"] = cinfo.get("health", 1)
+                    
+                    # YALNIZCA kart el bölgesine geliyorsa ele ekle (SETASIDE, DECK ve PLAY'deki kartlar eli ASLA şişiremez)
+                    is_hero = eid in self.hero_entity_to_player or cid.startswith("HERO_") or (cinfo and cinfo.get("type") in ("HERO", "HERO_POWER") and cinfo.get("set") == "HERO_SKINS")
+                    target_zone = ent.get("zone", old_zone)
+                    if not is_hero:
+                        is_hand_card = (target_zone == "HAND") or (self.state.mulligan_active and old_zone in ("HAND", "") and target_zone != "DECK")
+                        if is_hand_card:
+                            ent["zone"] = "HAND"
+                            self.state.friendly_card_added_to_hand(eid, cid, is_created=is_created)
+                            self._sync_friendly_hand_now()
+
+                    # Mulligan kartları eşleştirmesi (Birebir ekran sırasıyla slot 0..3)
+                    if hasattr(self, "mulligan_ordered_eids") and eid in self.mulligan_ordered_eids:
+                        m_idx = self.mulligan_ordered_eids.index(eid)
+                        self.state.set_mulligan_card_at(m_idx, cid)
+
+                target_zone = ent.get("zone", old_zone) if eid else old_zone
+                if eid:
+                    self.seen_friendly_cards.add(cid)
+                        
+                    if (not self.state.initial_deck or self.state.deck_name in ("Seçili Deste", "Bilinmeyen Deste", "")) and len(self.seen_friendly_cards) >= 2:
+                        self._match_deck_from_drawn_cards()
+                        
+                    # YALNIZCA normal oyun sırasında desteden ayrılan kartlar destedeki kalan sayıyı düşürür!
+                    # Deste içinde kalan/açığa çıkan kartlar (Start of Game - Medivh, Karazhan, Atiesh, Azalina vb.) ASLA çekilmiş sayılmaz!
+                    if is_from_deck and target_zone != "DECK" and not self.state.mulligan_active:
+                        self._mark_card_drawn(eid, cid)
+                    self._sync_deck_counts_now()
+
+            # Rakip kart oynadığında / açığa çıktığında (Opponent)
+            elif plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and is_real_card:
+                if cid in START_OF_GAME_CARD_IDS:
+                    self.state.record_opponent_start_of_game(cid, ent.get("name", ""))
+                if not self.state.mulligan_active and self.state.turn > 0:
+                    if eid and (eid in self.mulligan_eids or eid in self.seen_friendly_draw_entities or ent.get("controller") == self.state.friendly_id):
+                        return
+                    ezone = ent.get("zone") if eid else ""
+                    m_zone = re.search(r'\bzone=(\w+)\b', estr)
+                    if m_zone:
+                        ezone = m_zone.group(1)
+                    # Yalnızca doğrudan sahaya veya sır bölgesine açılan kartlar oynanmış sayılır
+                    # SETASIDE (Discover/Dredge/Joust) veya HAND/DECK kesinlikle oynanmış kart değildir!
+                    if ezone in ("PLAY", "SECRET"):
+                        if eid and eid not in self.seen_opponent_entities:
+                            self.seen_opponent_entities.add(eid)
+                            self.state.card_played_by_opponent(cid)
+                        if eid:
+                            self.state.opponent_card_removed_from_hand(eid)
+                            self.state.remove_opponent_deck_card(eid)
+                    elif ezone == "DECK":
+                        self.state.record_opponent_deck_card(eid, cid, creator_name=ent.get("creator_name", ""))
+                    elif ezone == "HAND":
+                        self._sync_opponent_hand_now()
+            return
+
+        # 6. BLOCK_START BlockType=ATTACK (Saldırı başladığında Discover kapanır)
+        if "BLOCK_START BlockType=ATTACK" in line:
+            if getattr(self.state, "discover_active", False):
+                self.in_discover_choices = False
+                self.current_discover_cids.clear()
+                if hasattr(self, "current_discover_eids"):
+                    self.current_discover_eids.clear()
+                self.state.clear_discover_choices()
+
+        m_play = self.re_block_play.search(line)
+        if m_play:
+            estr = m_play.group("entity")
+            eid = self._extract_id(estr)
+            plr = self._extract_player(estr)
+            m_cid = re.search(r'\bcardId=(\w+)\b', estr)
+            cid = m_cid.group(1) if m_cid else ""
+
+            if not cid and eid:
+                cid = self.entities.get(eid, {}).get("card_id", "")
+
+            cinfo = self.card_db.get_by_id(cid)
+            is_skin = cid.startswith("HERO_") and (
+                cinfo.get("set") == "HERO_SKINS" or 
+                cinfo.get("rarity") == "FREE" or 
+                not cinfo.get("collectible", False)
+            ) if cinfo else cid.startswith("HERO_")
+            is_coin = (cid == "GAME_005") or ("COIN" in (cid or "").upper())
+            is_real_card = ((cinfo and not is_skin and cinfo.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")) or is_coin) and (not cinfo or cinfo.get("type") != "ENCHANTMENT")
+
+            if plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and is_real_card:
+                if not self.state.mulligan_active and self.state.turn > 0:
+                    ent_data = self.entities.get(eid, {})
+                    if eid and (eid in self.mulligan_eids or eid in self.seen_friendly_draw_entities or ent_data.get("controller") == self.state.friendly_id):
+                        return
+                    if eid and eid not in self.seen_opponent_entities:
+                        self.seen_opponent_entities.add(eid)
+                        self.state.card_played_by_opponent(cid)
+                    if eid:
+                        self.state.opponent_card_removed_from_hand(eid)
+            return
+
+        # 6.5 HIDE_ENTITY (Mulligan veya desteye dönen kartlar)
+        if "HIDE_ENTITY" in line:
+            m_hid_eid = re.search(r'\bid=(\d+)\b', line)
+            m_hid_zone = re.search(r'tag=ZONE\s+value=(\w+)', line)
+            if m_hid_eid:
+                h_eid = int(m_hid_eid.group(1))
+                h_ent = self._get_entity(h_eid)
+                if m_hid_zone:
+                    h_ent["zone"] = m_hid_zone.group(1)
+                else:
+                    h_ent["zone"] = "DECK"
+                if h_ent.get("controller") == self.state.friendly_id:
+                    self._sync_friendly_hand_now()
+                elif h_ent.get("controller") == self.state.opponent_id:
+                    self._sync_opponent_hand_now()
+            return
+
+        # 7. TAG_CHANGE
+        m_tag = self.re_tag.search(line)
+        if m_tag:
+            self.current_entity_id = None
+            estr = m_tag.group("entity").strip()
+            tag = m_tag.group("tag")
+            val = m_tag.group("val")
+            eid = self._extract_id(estr)
+            cid = self._extract_card_id(estr)
+            ename = self._extract_entity_name(estr)
+            ent = self._get_entity(eid) if eid else None
+
+            if ent:
+                p_from_str = self._extract_player(estr)
+                if p_from_str and not ent.get("controller"):
+                    ent["controller"] = p_from_str
+                eff_cid = cid or ent.get("card_id", "")
+                if eff_cid:
+                    ent["card_id"] = eff_cid
+                    cinfo = self.card_db.get_by_id(eff_cid) if self.card_db else None
+                    if cinfo:
+                        if not ent.get("name"):
+                            ent["name"] = cinfo.get("name", "")
+                        if "cost" not in ent:
+                            ent["cost"] = cinfo.get("cost", 0)
+                        if not ent.get("card_type"):
+                            ent["card_type"] = cinfo.get("type", "")
+                if ename and not ent.get("name"):
+                    ent["name"] = ename
+                if "The Coin" in estr or (cid and "COIN" in cid.upper()) or (ename and "Coin" in ename):
+                    ent["name"] = "The Coin"
+                    ent["card_type"] = "SPELL"
+                    ent["cost"] = 0
+                    ent["is_created"] = True
+                if eid and (cid or ename):
+                    self.state.update_entity_card(eid, cid or ent.get("card_id", ""), ename or ent.get("name", ""))
+
+            # Oyun Formatı Tespiti (Standard vs Wild vs Twist)
+            if tag in ("937", "FORMAT_TYPE"):
+                fmt_map = {"1": "WILD", "2": "STANDARD", "3": "CLASSIC", "4": "TWIST", 
+                           "FT_WILD": "WILD", "FT_STANDARD": "STANDARD", "FT_CLASSIC": "CLASSIC", "FT_TWIST": "TWIST"}
+                self.state.game_format = fmt_map.get(str(val), "STANDARD")
+                print(f"[Format] Oyun formatı algılandı: {self.state.game_format}")
+
+            # Dost oyuncu tespiti
+            is_friendly_player = False
+            if self.friendly_tag and self.friendly_tag in estr:
+                is_friendly_player = True
+            elif self.state.friendly_name and (self.state.friendly_name in estr or estr.startswith(self.state.friendly_name)):
+                is_friendly_player = True
+            elif eid and (eid == self.state.friendly_id or eid == self.hero_entity_to_player.get(self.state.friendly_id)):
+                is_friendly_player = True
+
+            # Gerçek Mana Kristalleri Takibi (Available Mana)
+            if is_friendly_player:
+                if tag == "NUM_TIMES_HERO_POWER_USED_THIS_GAME":
+                    try:
+                        new_val_hp = int(val)
+                        cur_val_hp = getattr(self, "friendly_hero_power_count", 0)
+                        if new_val_hp > cur_val_hp:
+                            diff = new_val_hp - cur_val_hp
+                            self.friendly_hero_power_count = new_val_hp
+                            if hasattr(self.state, "quests_mgr"):
+                                self.state.quests_mgr.on_hero_power_used(diff)
+                                self.state.notify()
+                    except ValueError:
+                        pass
+                elif tag == "RESOURCES":
+                    try:
+                        self.state.update_mana(resources=int(val))
+                    except ValueError:
+                        pass
+                elif tag == "RESOURCES_USED":
+                    try:
+                        self.state.update_mana(used=int(val))
+                    except ValueError:
+                        pass
+                elif tag == "TEMP_RESOURCES":
+                    try:
+                        self.state.update_mana(temp=int(val))
+                    except ValueError:
+                        pass
+
+            # Özel Mekanik Sayaç Etiketleri (Excavate, C'Thun, Godfrey)
+            if tag in ("2824", "CURRENT_EXCAVATE_TIER"):
+                try:
+                    self.state.update_excavate_tier(int(val), is_friendly=is_friendly_player)
+                except ValueError:
+                    pass
+            elif tag in ("1036", "CTHUN_ATTACK"):
+                try:
+                    self.state.update_cthun_stats(attack=int(val), is_friendly=is_friendly_player)
+                except ValueError:
+                    pass
+            elif tag in ("1037", "CTHUN_HEALTH"):
+                try:
+                    self.state.update_cthun_stats(health=int(val), is_friendly=is_friendly_player)
+                except ValueError:
+                    pass
+
+            if "JAIL_509" in line or "Godfrey the Betrayer" in line:
+                if is_friendly_player:
+                    self.state.has_godfrey = True
+                else:
+                    self.state.opponent_has_godfrey = True
+
+            # Rakip BattleTag tespiti
+            if "#" in estr:
+                btag = estr.strip()
+                if self.friendly_tag and btag != self.friendly_tag:
+                    self.state.opponent_name = btag.split('#')[0]
+                    self.state.notify()
+                elif not self.friendly_tag and self.state.friendly_name and not btag.startswith(self.state.friendly_name):
+                    self.state.opponent_name = btag.split('#')[0]
+                    self.state.notify()
+
+            # CONTROLLER ve ZONE_POSITION güncellemesi
+            if tag == "CONTROLLER" and ent:
+                try:
+                    ent["controller"] = int(val)
+                except ValueError:
+                    pass
+            elif tag == "ZONE_POSITION" and ent:
+                try:
+                    pos = int(val)
+                    ent["zone_position"] = pos
+                    ctrl = ent.get("controller") or self._extract_player(estr)
+                    if ctrl == self.state.opponent_id:
+                        if pos == 5 and (self.state.turn <= 1 or self.state.mulligan_active) and not getattr(self.state, "has_coin", False):
+                            self.opponent_coin_eid = eid
+                        self._sync_opponent_hand_now()
+                    elif ctrl == self.state.friendly_id:
+                        self._sync_friendly_hand_now()
+                except ValueError:
+                    pass
+
+            if tag == "TIMEOUT":
+                try:
+                    to_val = int(val)
+                    pid = 0
+                    if eid == 2:
+                        pid = 1
+                    elif eid == 3:
+                        pid = 2
+                    else:
+                        if self.friendly_tag and self.friendly_tag in estr:
+                            pid = self.state.friendly_id
+                        elif self.state.friendly_name and estr.startswith(self.state.friendly_name):
+                            pid = self.state.friendly_id
+                        elif self.state.opponent_name and self.state.opponent_name in estr:
+                            pid = self.state.opponent_id
+                        elif self.state.friendly_id > 0:
+                            pid = self.state.friendly_id if "player=1" in estr and self.state.friendly_id == 1 else self.state.opponent_id
+                    if pid:
+                        self.player_timeouts[pid] = to_val
+                    if pid == self.state.active_player_id or not self.state.active_player_id:
+                        self.state.turn_timeout = to_val
+                        self.state.notify()
+                except ValueError:
+                    pass
+
+            elif tag == "DARK_GIFT_ENTITY" and ent:
+                try:
+                    gift_eid = int(val)
+                    ent["dark_gift_eid"] = gift_eid
+                    gift_ent = self._get_entity(gift_eid)
+                    gift_cid = gift_ent.get("card_id", "")
+                    if gift_cid:
+                        cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                        g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                        ent["dark_gift_cid"] = gift_cid
+                        ent["dark_gift_name"] = g_name
+                        ctrl = ent.get("controller") or self._extract_player(estr)
+                        if ctrl == self.state.opponent_id:
+                            self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=eid)
+                except ValueError:
+                    pass
+
+            elif tag == "ATTACHED" and ent:
+                try:
+                    target_eid = int(val)
+                    target_ent = self._get_entity(target_eid)
+                    cid_self = ent.get("card_id", "")
+                    if cid_self and (cid_self.startswith("EDR_100t") or ent.get("is_nightmare_bonus")):
+                        cinfo = self.card_db.get_by_id(cid_self) if self.card_db else None
+                        g_name = cinfo.get("name", cid_self) if cinfo else cid_self
+                        target_ent["dark_gift_cid"] = cid_self
+                        target_ent["dark_gift_name"] = g_name
+                        if target_ent.get("controller") == self.state.opponent_id:
+                            self.state.record_opponent_dark_gift(eid, cid_self, name=g_name, target_eid=target_eid)
+                except ValueError:
+                    pass
+
+            elif tag == "IS_NIGHTMARE_BONUS" and ent:
+                if val == "1":
+                    ent["is_nightmare_bonus"] = True
+
+            elif tag == "STEP":
+                # Hearthstone'da asıl hamle sırası ve ip sayacı YALNIZCA MAIN_ACTION adımında başlar!
+                # Her tur yalnızca bir defa (ilk MAIN_ACTION) zamanlayıcıyı başlatır, animasyon tekrarlarında sıfırlanmaz!
+                if val == "MAIN_ACTION" and (estr == "GameEntity" or eid == 1 or not estr):
+                    self.state.mulligan_active = False
+                    self.in_mulligan_choices = False
+                    turn_key = (self.state.turn, self.state.active_player_id)
+                    if getattr(self, "_last_timer_turn_key", None) != turn_key:
+                        self._last_timer_turn_key = turn_key
+                        self.state.turn_start_time = time.time()
+                    
+                    to_val = self.player_timeouts.get(self.state.active_player_id)
+                    if not to_val:
+                        if self.state.turn in (1, 2):
+                            to_val = 45
+                        elif self.state.turn in (3, 4):
+                            to_val = 55
+                        else:
+                            to_val = 75
+                    self.state.turn_timeout = to_val
+                    self.state.notify()
+                elif val in ("MAIN_END", "FINAL_WRAPUP", "FINAL_GAMEOVER"):
+                    self.state.turn_start_time = 0
+                    self._last_timer_turn_key = None
+                    self.state.notify()
+
+            # Tur Takibi (Yalnızca maç genel turunu temsil eden GameEntity tag=TURN ile güncellenir)
+            elif tag == "TURN" and (estr == "GameEntity" or eid == 1 or not estr):
+                try:
+                    self.state.turn = int(val)
+                    if self.state.turn >= 2:
+                        self.state.mulligan_active = False
+                        self.in_mulligan_choices = False
+                    # Yeni tur başladığında harcanan manayı ve geçici kristalleri sıfırla
+                    self.state.update_mana(used=0, temp=0)
+                    to_val = self.player_timeouts.get(self.state.active_player_id)
+                    if not to_val:
+                        if self.state.turn in (1, 2):
+                            to_val = 45
+                        elif self.state.turn in (3, 4):
+                            to_val = 55
+                        else:
+                            to_val = 75
+                    self.state.turn_timeout = to_val
+                    self.state.notify()
+                except ValueError:
+                    pass
+
+            elif tag == "CURRENT_PLAYER" and val == "1":
+                is_friendly = False
+                if self.friendly_tag and estr == self.friendly_tag:
+                    is_friendly = True
+                elif self.state.friendly_name and estr.startswith(self.state.friendly_name):
+                    is_friendly = True
+                elif eid and eid == self.state.friendly_id:
+                    is_friendly = True
+                    
+                new_active_id = self.state.friendly_id if is_friendly else self.state.opponent_id
+                if self.state.active_player_id != new_active_id:
+                    self.state.active_player_id = new_active_id
+                    # Tur değiştiğinde Discover'ı kesinlikle sonlandır ve temizle
+                    self.in_discover_choices = False
+                    self.current_discover_cids.clear()
+                    if hasattr(self, "current_discover_eids"):
+                        self.current_discover_eids.clear()
+                    self.state.clear_discover_choices()
+                    if is_friendly and hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
+                        self.state.quests_mgr.on_turn_taken()
+                    self.state.update_mana(used=0, temp=0)
+                    to_val = self.player_timeouts.get(new_active_id)
+                    if not to_val:
+                        if self.state.turn in (1, 2):
+                            to_val = 45
+                        elif self.state.turn in (3, 4):
+                            to_val = 55
+                        else:
+                            to_val = 75
+                    self.state.turn_timeout = to_val
+                    self.state.notify()
+
+            # Mulligan Aşaması Takibi (Firestone)
+            elif tag == "MULLIGAN_STATE":
+                is_friendly_player = False
+                if self.friendly_tag and self.friendly_tag in estr:
+                    is_friendly_player = True
+                elif self.state.friendly_name and (self.state.friendly_name in estr or estr.startswith(self.state.friendly_name)):
+                    is_friendly_player = True
+                elif "FireLancer" in estr:
+                    is_friendly_player = True
+                elif eid and (eid == self.state.friendly_id or eid == self.hero_entity_to_player.get(self.state.friendly_id)):
+                    is_friendly_player = True
+                elif "player=" in estr:
+                    m_p = re.search(r'player=(\d+)', estr)
+                    if m_p and int(m_p.group(1)) == self.state.friendly_id:
+                        is_friendly_player = True
+
+                if val == "INPUT":
+                    self.state.mulligan_active = True
+                    self.state.notify()
+                elif val in ("DEALING", "DONE") and is_friendly_player:
+                    self.state.mulligan_active = False
+                    self.in_mulligan_choices = False
+                    if val == "DONE":
+                        # Mulligan kesinleşti: başlangıç elindeki kartlar desteden düşülür
+                        if self.state.initial_deck:
+                            self.state.remaining_deck = dict(self.state.initial_deck)
+                            for hc in self.state.player_hand_cards:
+                                cid_h = hc.get("card_id", "")
+                                eid_h = hc.get("entity_id")
+                                is_cr = hc.get("is_created", False)
+                                is_coin_card = "COIN" in cid_h.upper() or hc.get("name") == "The Coin"
+                                if cid_h and not is_cr and not is_coin_card:
+                                    if eid_h:
+                                        self.seen_friendly_draw_entities.add(eid_h)
+                                    self.state.card_drawn_by_friendly(cid_h)
+                    self.state.notify()
+
+            # WAS_DISCOVER_OPTION tag takibi
+            elif tag == "WAS_DISCOVER_OPTION" and ent:
+                if val == "1":
+                    ent["was_discover"] = True
+                    ent["is_created"] = True
+
+            # Minyon ve Karakter İstatistikleri
+            elif tag == "ATK" and ent:
+                try: ent["atk"] = int(val)
+                except ValueError: pass
+            elif tag == "HEALTH" and ent:
+                try: ent["health"] = int(val)
+                except ValueError: pass
+            elif tag == "DAMAGE" and ent:
+                try:
+                    new_dmg = int(val)
+                    old_dmg = ent.get("damage", 0)
+                    diff = new_dmg - old_dmg
+                    ent["damage"] = new_dmg
+                    if diff > 0 and self.state.active_player_id == self.state.friendly_id:
+                        if hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
+                            self.state.quests_mgr.on_damage_dealt(diff)
+                except ValueError: pass
+            elif tag == "EXHAUSTED" and ent:
+                ent["exhausted"] = (val in ("1", 1, True, "True"))
+            elif tag == "TAUNT" and ent:
+                ent["taunt"] = (val in ("1", 1, True, "True"))
+            elif tag == "DIVINE_SHIELD" and ent:
+                ent["divine_shield"] = (val in ("1", 1, True, "True"))
+
+            elif tag == "MAIN_HAND_WEAPON_ENTITY":
+                try:
+                    w_eid = int(val)
+                    is_fr = False
+                    if self.friendly_tag and self.friendly_tag in estr:
+                        is_fr = True
+                    elif self.state.friendly_name and (self.state.friendly_name in estr or estr.startswith(self.state.friendly_name)):
+                        is_fr = True
+                    elif eid and (eid == self.state.friendly_id or eid == self.hero_entity_to_player.get(self.state.friendly_id)):
+                        is_fr = True
+
+                    if is_fr:
+                        self.friendly_weapon_eid = w_eid if w_eid > 0 else None
+                    else:
+                        self.opponent_weapon_eid = w_eid if w_eid > 0 else None
+                except Exception:
+                    pass
+
+            # ZONE Değişimi
+            elif tag == "ZONE" and ent:
+                old_zone = ent.get("zone")
+                ent["zone"] = val
+                ctrl = ent.get("controller") or self._extract_player(estr)
+                cid = ent.get("card_id")
+
+                # Silah kuşanma veya düşme takibi
+                if ent.get("card_type") == "WEAPON":
+                    if val == "PLAY":
+                        if ctrl == self.state.friendly_id:
+                            self.friendly_weapon_eid = eid
+                        elif ctrl == self.state.opponent_id:
+                            self.opponent_weapon_eid = eid
+                    elif val in ("GRAVEYARD", "SETASIDE", "REMOVEDFROMGAME"):
+                        if eid == self.friendly_weapon_eid:
+                            self.friendly_weapon_eid = None
+                        elif eid == self.opponent_weapon_eid:
+                            self.opponent_weapon_eid = None
+
+                # Oyuncu elindeki ve destesindeki kart takibi (Firestone Deck Tracker)
+                if ctrl == self.state.friendly_id:
+                    if val == "HAND" and old_zone != "HAND":
+                        is_coin = "COIN" in (cid or "").upper() or ent.get("name") == "The Coin"
+                        is_in_deck = bool(cid and self.state.initial_deck and (
+                            cid in self.state.initial_deck or 
+                            ("CORE_" + cid) in self.state.initial_deck or 
+                            cid.replace("CORE_", "") in self.state.initial_deck
+                        ))
+                        if is_coin:
+                            is_created = True
+                        elif is_in_deck:
+                            is_created = False
+                        else:
+                            is_created = old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN") or ent.get("was_discover", False) or ent.get("is_created", False)
+                        ent["is_created"] = is_created
+                        if cid:
+                            self.state.friendly_card_added_to_hand(eid, cid, is_created)
+                            self.recent_friendly_hand_cards.append({
+                                "eid": eid,
+                                "card_id": cid,
+                                "name": ent.get("name", ""),
+                                "time": time.time()
+                            })
+                            if len(self.recent_friendly_hand_cards) > 10:
+                                self.recent_friendly_hand_cards = self.recent_friendly_hand_cards[-10:]
+                            if old_zone == "DECK" and not self.state.mulligan_active and not is_created:
+                                self._mark_card_drawn(eid, cid)
+                    elif old_zone == "HAND" and val != "HAND":
+                        self.state.friendly_card_removed_from_hand(eid, val, cid or "")
+                        if val in ("PLAY", "GRAVEYARD", "SECRET"):
+                            card_info = self.card_db.get_by_id(cid) if cid else None
+                            if card_info:
+                                cost = card_info.get("cost", 0)
+                                self.state.record_friendly_card_played_mana(cost)
+                                cname = (card_info.get("name") or "").lower()
+                                if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
+                                    self.state.record_rafaam_played(cid, is_friendly=True)
+                                elif cid.startswith("BE_013t"):
+                                    self.state.record_cthun_ability(cid, is_friendly=True)
+                                elif cid.startswith("DMF_254t"):
+                                    self.state.record_shattered_cthun_piece(cid, is_friendly=True)
+                                elif cid == "JAIL_509":
+                                    self.state.has_godfrey = True
+
+                                if card_info.get("type") == "SPELL":
+                                    self.state.record_friendly_spell_cast(eid, cid, turn=self.state.turn)
+                                if hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
+                                    self.state.quests_mgr.on_card_played(
+                                        card_info.get("name", ""),
+                                        card_info.get("type", ""),
+                                        mechanics=card_info.get("mechanics", []),
+                                        race=card_info.get("race", ""),
+                                        is_friendly=True,
+                                        is_ranked=(self.state.game_format != "CASUAL")
+                                    )
+                        if val == "PLAY" and ent.get("card_type") == "MINION":
+                            self.recent_friendly_summons.append({
+                                "eid": eid,
+                                "card_id": cid or ent.get("card_id", ""),
+                                "atk": ent.get("atk", 0),
+                                "health": ent.get("health", 0),
+                                "name": ent.get("name", ""),
+                                "time": time.time()
+                            })
+                            if len(self.recent_friendly_summons) > 10:
+                                self.recent_friendly_summons = self.recent_friendly_summons[-10:]
+                        if val == "GRAVEYARD" and old_zone == "PLAY" and cid:
+                            self.state.record_friendly_minion_died(eid, cid, turn=self.state.turn)
+                        if val == "DECK":
+                            if eid in self.seen_friendly_draw_entities:
+                                self.seen_friendly_draw_entities.remove(eid)
+                            if cid:
+                                self.state.card_returned_to_deck(cid)
+                    elif old_zone == "DECK" and val == "GRAVEYARD" and cid:
+                        # El doluyken çekilip yakılan (Overdrawn) kart
+                        self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
+                    elif val in ("PLAY", "GRAVEYARD", "SECRET") and old_zone != "HAND":
+                        if old_zone == "DECK" and not self.state.mulligan_active and cid:
+                            self._mark_card_drawn(eid, cid)
+                        # SETASIDE -> GRAVEYARD geçişleri seçilmeyen Discover alternatifleridir; sahaya oynanmış kart değildir!
+                        is_discarded_discover = (old_zone == "SETASIDE" and val == "GRAVEYARD") or ent.get("was_discover", False)
+                        if cid and not is_discarded_discover:
+                            if val == "GRAVEYARD" and old_zone == "PLAY":
+                                self.state.record_friendly_minion_died(eid, cid, turn=self.state.turn)
+                            else:
+                                self.state.friendly_card_played_directly(eid, cid, val)
+                                if val == "PLAY" and ent.get("card_type") == "MINION":
+                                    self.recent_friendly_summons.append({
+                                        "eid": eid,
+                                        "card_id": cid,
+                                        "atk": ent.get("atk", 0),
+                                        "health": ent.get("health", 0),
+                                        "name": ent.get("name", ""),
+                                        "time": time.time()
+                                    })
+                                    if len(self.recent_friendly_summons) > 10:
+                                        self.recent_friendly_summons = self.recent_friendly_summons[-10:]
+                            card_info = self.card_db.get_by_id(cid) if cid else None
+                            if card_info and hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
+                                self.state.quests_mgr.on_card_played(
+                                    card_info.get("name", ""),
+                                    card_info.get("type", ""),
+                                    mechanics=card_info.get("mechanics", []),
+                                    race=card_info.get("race", ""),
+                                    is_friendly=True,
+                                    is_ranked=(self.state.game_format != "CASUAL")
+                                )
+                    elif val == "DECK" and old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN", "PLAY"):
+                        if cid:
+                            self.state.friendly_card_shuffled_to_deck(eid, cid, is_created=True)
+
+                    # Canlı el ve fiziksel kesin deste senkronizasyonu (Authoritative Hand & Deck Sync)
+                    self._sync_friendly_hand_now()
+                    self._sync_deck_counts_now()
+
+
+                # Rakip elindeki ve destesindeki kart takibi (Firestone Hand & Deck Tracker)
+                if ctrl == self.state.opponent_id:
+                    creator_name = ent.get("creator_name", "")
+                    if val == "DECK" and cid:
+                        self.state.record_opponent_deck_card(eid, cid, creator_name=creator_name)
+                    elif old_zone == "DECK" and val == "GRAVEYARD":
+                        # Rakibin eli doluyken yanan (Overdrawn) kart
+                        eff_cid = cid or ent.get("card_id", "")
+                        if eff_cid:
+                            self.state.record_overdrawn_card(eff_cid, is_friendly=False, name=ent.get("name", ""))
+                        self.state.remove_opponent_deck_card(eid)
+                    elif old_zone == "DECK" and val != "DECK":
+                        self.state.remove_opponent_deck_card(eid)
+
+                    if val == "HAND" and old_zone != "HAND":
+                        is_created = old_zone in ("SETASIDE", "GRAVEYARD") or old_zone == "UNKNOWN" or bool(creator_name)
+                        pos = ent.get("zone_position", 0)
+                        is_coin = ((self.state.turn <= 1 or self.state.mulligan_active) and pos == 5 and not getattr(self.state, "has_coin", False)) or ("COIN" in (cid or "").upper())
+                        if is_coin:
+                            self.opponent_coin_eid = eid
+
+                        # Godfrey the Betrayer (Overdrawn kartın ele geri dönüşü)
+                        is_overdrawn_card = False
+                        if self.state.opponent_overdrawn_queue and (self.state.opponent_has_godfrey or "Godfrey" in creator_name or "JAIL_509" in creator_name or is_created):
+                            od_cid = self.state.opponent_overdrawn_queue.pop(0)
+                            cid = od_cid
+                            ent["card_id"] = od_cid
+                            ent["is_overdrawn"] = True
+                            is_overdrawn_card = True
+                            od_info = self.card_db.get_by_id(od_cid) if self.card_db else None
+                            if od_info:
+                                ent["name"] = od_info.get("name", od_cid)
+                                ent["cost"] = max(0, od_info.get("cost", 1) - 1)
+
+                        self.state.opponent_card_added_to_hand(eid, self.state.turn, is_created, is_coin=is_coin, card_id=cid or ent.get("card_id", ""), creator_name=creator_name, is_overdrawn=is_overdrawn_card)
+                    elif old_zone == "HAND" and val != "HAND":
+                        if eid == getattr(self, "opponent_coin_eid", None):
+                            self.opponent_coin_eid = None
+                        self.state.opponent_card_removed_from_hand(eid)
+                        cinfo = self.card_db.get_by_id(cid) if cid else None
+                        is_playable = cid and (cinfo is None or cinfo.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")) and not (cinfo and cinfo.get("type") == "ENCHANTMENT")
+                        if val in ("PLAY", "SECRET") and is_playable and eid not in self.seen_opponent_entities:
+                            self.seen_opponent_entities.add(eid)
+                            self.state.card_played_by_opponent(cid)
+                            if cid:
+                                cname = (cinfo.get("name") or "").lower() if cinfo else ""
+                                if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
+                                    self.state.record_rafaam_played(cid, is_friendly=False)
+                                elif cid.startswith("BE_013t"):
+                                    self.state.record_cthun_ability(cid, is_friendly=False)
+                                elif cid.startswith("DMF_254t"):
+                                    self.state.record_shattered_cthun_piece(cid, is_friendly=False)
+                                elif cid == "JAIL_509":
+                                    self.state.opponent_has_godfrey = True
+                    elif val in ("PLAY", "SECRET") and old_zone != "HAND":
+                        cinfo = self.card_db.get_by_id(cid) if cid else None
+                        if cid and (cid.startswith("EDR_100t") or ent.get("is_nightmare_bonus")):
+                            gname = ent.get("name") or (cinfo.get("name", cid) if cinfo else cid)
+                            self.state.record_opponent_dark_gift(eid, cid, name=gname)
+                        else:
+                            is_playable = cid and (cinfo is None or cinfo.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")) and not (cinfo and cinfo.get("type") == "ENCHANTMENT")
+                            if is_playable and eid and eid not in self.seen_opponent_entities:
+                                self.seen_opponent_entities.add(eid)
+                                self.state.card_played_by_opponent(cid)
+                                if cid:
+                                    cname = (cinfo.get("name") or "").lower() if cinfo else ""
+                                    if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
+                                        self.state.record_rafaam_played(cid, is_friendly=False)
+                                    elif cid.startswith("BE_013t"):
+                                        self.state.record_cthun_ability(cid, is_friendly=False)
+                                    elif cid.startswith("DMF_254t"):
+                                        self.state.record_shattered_cthun_piece(cid, is_friendly=False)
+                                    elif cid == "JAIL_509":
+                                        self.state.opponent_has_godfrey = True
+                            self.state.remove_opponent_deck_card(eid)
+
+                    if val == "GRAVEYARD" and old_zone == "PLAY" and cid:
+                        cinfo = self.card_db.get_by_id(cid) if cid else None
+                        if cinfo:
+                            txt = (cinfo.get("text", "") or "").lower()
+                            mech = [m.lower() for m in (cinfo.get("mechanics") or [])]
+                            if "starship piece" in txt or "starship piece" in mech:
+                                self.state.record_starship_piece(eid, cid, is_friendly=False)
+
+                    # Canlı senkronizasyon: Rakip elini ve fiziksel deste sayılarını güncelle
+                    self._sync_opponent_hand_now()
+                    self._sync_deck_counts_now()
+
+            elif (tag == "PLAYSTATE" and val in ("WON", "LOST", "TIED", "CONCEDED")) or (tag == "STATE" and val == "COMPLETE"):
+                self.state.game_status = "MATCH_OVER"
+                self.state.mulligan_active = False
+                self.state.clear_discover_choices()
+                if not self.match_recorded and tag == "PLAYSTATE" and val in ("WON", "LOST", "CONCEDED"):
+                    is_friendly = False
+                    if self.friendly_tag and self.friendly_tag in estr:
+                        is_friendly = True
+                    elif self.state.friendly_name and (self.state.friendly_name in estr or estr.startswith(self.state.friendly_name)):
+                        is_friendly = True
+                    elif eid and (eid == self.state.friendly_id or eid == self.hero_entity_to_player.get(self.state.friendly_id)):
+                        is_friendly = True
+
+                    is_opponent = False
+                    if self.state.opponent_name and self.state.opponent_name in estr:
+                        is_opponent = True
+                    elif eid and eid == self.state.opponent_id:
+                        is_opponent = True
+
+                    if is_friendly:
+                        res = "LOST" if val in ("LOST", "CONCEDED") else "WON"
+                        self.match_recorded = True
+                        self.state.record_match_result(res)
+                        self.state.reset_deck_on_match_end()
+                    elif is_opponent:
+                        res = "WON" if val in ("LOST", "CONCEDED") else "LOST"
+                        self.match_recorded = True
+                        self.state.record_match_result(res)
+                        self.state.reset_deck_on_match_end()
+                self.state.notify()

@@ -1,0 +1,43 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+
+# Caches and logs
+*.log
+*.tmp
+topstone_doctor.log
+diagnostics*.log
+diagnostics*.json
+
+# User config with personal paths and API keys
+config.json
+
+# Card databases and image caches (automatically downloaded at runtime)
+cache/
+data/cache_images/
+data/cards.json
+data/cards_all.json
+data/cards_cache*.json
+data/cards_standard.json
+
+# User-specific runtime match history and deleted decks
+data/match_stats.json
+data/deleted_decks.json
+data/test_*.png
+data/coin_crop_*.png
+
+# Virtual environments
+venv/
+env/
+ENV/
+.env
+.venv
+
+# IDE and Editor configurations
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

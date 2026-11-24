@@ -1,0 +1,423 @@
+{
+  "PALADIN": [
+    {
+      "name": "Aura Control Paladin",
+      "winrate": "57.8%",
+      "signature_cards": [
+        "JAIL_397",
+        "JAIL_327",
+        "CORE_LOOT_413",
+        "CORE_DMF_067"
+      ],
+      "cards": {
+        "JAIL_397": 1,
+        "JAIL_327": 2,
+        "CORE_LOOT_413": 2,
+        "CORE_DMF_067": 2,
+        "CORE_CFM_790": 2,
+        "CORE_EX1_619": 2,
+        "CORE_CS2_093": 2,
+        "TTN_858": 1,
+        "WW_331": 1,
+        "CORE_CS2_094": 2,
+        "CORE_ICC_038": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Handbuff Paladin",
+      "winrate": "55.4%",
+      "signature_cards": [],
+      "cards": {
+        "CORE_CFM_753": 2,
+        "CORE_EX1_116": 1,
+        "TOY_808": 2,
+        "DEEP_017": 2,
+        "CORE_CS2_088": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Showdown Aggro Paladin",
+      "winrate": "54.6%",
+      "signature_cards": [
+        "TTN_858"
+      ],
+      "cards": {
+        "TTN_858": 2,
+        "CORE_EX1_620": 2,
+        "CORE_EX1_130": 2,
+        "WW_336": 2,
+        "TTN_852": 2,
+        "CORE_EX1_362": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Infinity Holy Paladin",
+      "winrate": "56.0%",
+      "signature_cards": [],
+      "cards": {
+        "JAIL_397": 1,
+        "CORE_EX1_619": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "WARRIOR": [
+    {
+      "name": "Archaedas Control Warrior",
+      "winrate": "57.6%",
+      "signature_cards": [
+        "BE_055",
+        "BE_055t",
+        "BE_561",
+        "BE_572",
+        "CAP_105",
+        "CAP_407",
+        "TIME_054"
+      ],
+      "cards": {
+        "BE_055": 1,
+        "BE_055t": 1,
+        "BE_561": 2,
+        "BE_572": 2,
+        "CAP_105": 2,
+        "CAP_407": 1,
+        "TIME_054": 2,
+        "TLC_EVENT_400": 1,
+        "CORE_CS2_108": 2,
+        "CORE_EX1_407": 2,
+        "CATA_582": 2,
+        "CATA_584": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Pirate Warrior",
+      "winrate": "56.4%",
+      "signature_cards": [
+        "CAP_106",
+        "CORE_REV_990"
+      ],
+      "cards": {
+        "JAIL_421": 1,
+        "JAIL_384": 1,
+        "CAP_106": 1,
+        "CORE_REV_990": 2,
+        "EDR_492": 2,
+        "FIR_929": 2,
+        "FIR_939": 2,
+        "CATA_582": 2,
+        "CATA_584": 2,
+        "CATA_585": 2,
+        "CAP_102": 2,
+        "CAP_103": 2,
+        "CAP_104": 2,
+        "CAP_105": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Odyn Control Warrior",
+      "winrate": "53.2%",
+      "signature_cards": [],
+      "cards": {
+        "CORE_CS2_108": 2,
+        "CORE_EX1_407": 2,
+        "CORE_EX1_410": 2,
+        "WW_331": 1
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Reno Highlander Warrior",
+      "winrate": "51.5%",
+      "signature_cards": [
+        "WW_0700",
+        "TOY_606"
+      ],
+      "cards": {
+        "WW_0700": 1,
+        "TOY_606": 1
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "DEATHKNIGHT": [
+    {
+      "name": "Rainbow Death Knight",
+      "winrate": "55.1%",
+      "signature_cards": [
+        "ETC_424",
+        "TTN_850"
+      ],
+      "cards": {
+        "ETC_424": 1,
+        "TTN_850": 1,
+        "TOY_824": 2,
+        "CORE_RLK_062": 2,
+        "TOY_828": 2,
+        "YOG_511": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Plague Death Knight",
+      "winrate": "53.8%",
+      "signature_cards": [
+        "TTN_850",
+        "TTN_454",
+        "TTN_450"
+      ],
+      "cards": {
+        "TTN_850": 1,
+        "TTN_454": 2,
+        "TTN_450": 2,
+        "TTN_457": 2,
+        "TTN_455": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "WARLOCK": [
+    {
+      "name": "Insanity Warlock",
+      "winrate": "56.2%",
+      "signature_cards": [
+        "TOY_526",
+        "TOY_528"
+      ],
+      "cards": {
+        "TOY_526": 2,
+        "TOY_528": 2,
+        "ETC_085": 2,
+        "ETC_086": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Pain Aggro Warlock",
+      "winrate": "54.5%",
+      "signature_cards": [
+        "TOY_524",
+        "CORE_EX1_620"
+      ],
+      "cards": {
+        "TOY_524": 2,
+        "CORE_EX1_620": 2,
+        "CORE_CS2_065": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "SHAMAN": [
+    {
+      "name": "Elemental Shaman",
+      "winrate": "57.0%",
+      "signature_cards": [
+        "WW_025"
+      ],
+      "cards": {
+        "WW_025": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Zee / Evolve Shaman",
+      "winrate": "55.3%",
+      "signature_cards": [
+        "TTN_860",
+        "CORE_EX1_259"
+      ],
+      "cards": {
+        "TTN_860": 1,
+        "CORE_EX1_259": 2,
+        "CORE_CS2_042": 2,
+        "CORE_EX1_246": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "ROGUE": [
+    {
+      "name": "Jade / Ayaya Rogue",
+      "winrate": "58.4%",
+      "signature_cards": [
+        "JAIL_504",
+        "JAIL_503",
+        "JAIL_720",
+        "CATA_158t",
+        "EDR_856",
+        "TIME_875"
+      ],
+      "cards": {
+        "JAIL_504": 1,
+        "JAIL_503": 2,
+        "JAIL_720": 2,
+        "CATA_158t": 2,
+        "EDR_856": 1,
+        "TIME_875": 1,
+        "CORE_EX1_145": 2,
+        "CORE_EX1_129": 2,
+        "TLC_515": 2,
+        "TIME_039": 2,
+        "CATA_200": 2,
+        "CATA_203": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Thief / Sonya Rogue",
+      "winrate": "54.8%",
+      "signature_cards": [
+        "TOY_515",
+        "WW_363",
+        "TOY_518"
+      ],
+      "cards": {
+        "TOY_515": 1,
+        "WW_363": 1,
+        "TOY_518": 2,
+        "CORE_EX1_129": 2,
+        "CORE_CS2_072": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Pirate Rogue",
+      "winrate": "55.9%",
+      "signature_cards": [
+        "VAC_333",
+        "VAC_955",
+        "TOY_505"
+      ],
+      "cards": {
+        "VAC_333": 1,
+        "VAC_955": 2,
+        "TOY_505": 2,
+        "CORE_NEW1_027": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "PRIEST": [
+    {
+      "name": "Zarimi Aggro Priest",
+      "winrate": "56.9%",
+      "signature_cards": [
+        "TOY_390",
+        "CORE_CS3_014",
+        "TOY_380"
+      ],
+      "cards": {
+        "TOY_390": 1,
+        "CORE_CS3_014": 2,
+        "TOY_380": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Quest / Control Priest",
+      "winrate": "52.1%",
+      "signature_cards": [
+        "CORE_EX1_625"
+      ],
+      "cards": {
+        "CORE_EX1_625": 2,
+        "CORE_EX1_622": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "MAGE": [
+    {
+      "name": "Big Spell Mage",
+      "winrate": "57.4%",
+      "signature_cards": [
+        "VAC_521"
+      ],
+      "cards": {
+        "VAC_521": 1,
+        "TTN_075": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Burn / Sif Mage",
+      "winrate": "53.6%",
+      "signature_cards": [
+        "TTN_071",
+        "CORE_CS2_024"
+      ],
+      "cards": {
+        "TTN_071": 1,
+        "CORE_CS2_024": 2,
+        "CORE_CS2_029": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "DRUID": [
+    {
+      "name": "Ramp / Merithra Druid",
+      "winrate": "55.5%",
+      "signature_cards": [
+        "CORE_EX1_169"
+      ],
+      "cards": {
+        "CORE_EX1_169": 2,
+        "CORE_CS2_013": 2
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "HUNTER": [
+    {
+      "name": "Mystery Egg / Big Hunter",
+      "winrate": "55.2%",
+      "signature_cards": [
+        "TOY_351",
+        "TOY_353"
+      ],
+      "cards": {
+        "TOY_351": 2,
+        "TOY_353": 1
+      },
+      "format": "STANDARD"
+    }
+  ],
+  "DEMONHUNTER": [
+    {
+      "name": "Pirate / Aggro DH",
+      "winrate": "56.7%",
+      "signature_cards": [
+        "VAC_936",
+        "VAC_955",
+        "VAC_933"
+      ],
+      "cards": {
+        "VAC_936": 1,
+        "VAC_955": 2,
+        "VAC_933": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Raza / Highlander DH",
+      "winrate": "52.3%",
+      "signature_cards": [
+        "TIME_020t1",
+        "TIME_020",
+        "BE_877"
+      ],
+      "cards": {
+        "TIME_020t1": 1,
+        "TIME_020": 1,
+        "BE_877": 1,
+        "CORE_SCH_713": 2
+      },
+      "format": "STANDARD"
+    }
+  ]
+}
