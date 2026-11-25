@@ -135,7 +135,7 @@ class CardImpactDetector:
                 "trigger each friendly deathrattle", "summon each friendly deathrattle",
                 "deathrattles of friendly minions that died"
             ])) or 
-            source_cid in ("OG_133", "TRL_131", "DMF_084", "BAR_735", "SW_428")
+            source_cid in ("OG_133", "SCH_162", "DMF_084", "BAR_735", "AV_207")
         )
         if is_deathrattle_pool:
             eligible = [m for m in dead_minions if m.get("has_deathrattle")]
@@ -173,7 +173,7 @@ class CardImpactDetector:
             source_cid.startswith("SC_410")
         )
         if is_starship:
-            starship_data = player.get("starship", {})
+            starship_data = target_player.get("starship", {})
             pieces = starship_data.get("pieces", [])
             total_atk = starship_data.get("attack", 0)
             total_hp = starship_data.get("health", 0)
@@ -208,6 +208,8 @@ class CardImpactDetector:
         is_assemble = (
             "assemble a" in stext or 
             "assemble" in stext or
+            source_cid.startswith("EDR_102") or
+            source_cid.startswith("EDR_100") or
             source_cid.startswith("BE_004") or 
             source_cid.startswith("BE_044") or 
             source_cid.startswith("BE_045") or 
@@ -240,6 +242,16 @@ class CardImpactDetector:
     def _get_assemble_card_desc(self, cid: str, name: str) -> Dict[str, Any]:
         """Assemble kartlarına özel kural ve strateji özeti döner."""
         mapping = {
+            "EDR_102": {
+                "subtitle": "Dark Gift (Karanlık Armağan) Montajı",
+                "advice": "Minyona eklenen Dark Gift bonusuna göre en yüksek tempo (Charge/Windfury) veya hayatta kalma (Taunt/Lifesteal) parçasını seçin.",
+                "cards": [{"name": "Dark Gift Seçenekleri", "cost": 0, "count": 1, "prob": 100.0}]
+            },
+            "EDR_102t": {
+                "subtitle": "Dark Gift (Karanlık Armağan) Seçimi",
+                "advice": "Minyonunuzu güçlendirecek en verimli etkiyi seçin (Taunt, Lifesteal, Charge, vb.).",
+                "cards": [{"name": "Dark Gift Seçenekleri", "cost": 0, "count": 1, "prob": 100.0}]
+            },
             "BE_004": {
                 "subtitle": "Her Sınıftan Minyon (3 Katı İstatistik!)",
                 "advice": "3 katı stat sağladığı için Divine Shield veya Windfury taşıyan parçalar anında ölümcül olur.",

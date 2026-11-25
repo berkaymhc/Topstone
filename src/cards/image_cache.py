@@ -243,12 +243,18 @@ class CardImageManager:
                 std_sets = {
                     "CORE", "RETURN_OF_THE_LICH_KING", "BATTLE_OF_THE_BANDS", "TITANS",
                     "WILD_WEST", "WHIZBANGS_WORKSHOP", "ISLAND_VACATION", "SPACE",
-                    "THE_GREAT_DARK_BEYOND", "ESCAPEFROM_VIOLET_HOLD", "EVENT"
+                    "THE_GREAT_DARK_BEYOND", "ESCAPEFROM_VIOLET_HOLD", "EVENT", "STARCRAFT"
                 }
                 cids_to_fetch = []
                 for c in all_cards:
-                    if c.get("collectible") and (c.get("set") in std_sets or str(c.get("id", "")).startswith(("BE_", "EDR_", "GDB_", "JAIL_"))):
-                        cid = c.get("id")
+                    cid = str(c.get("id", ""))
+                    is_special_or_std = (
+                        c.get("collectible") and (
+                            c.get("set") in std_sets or 
+                            cid.startswith(("BE_", "EDR_", "GDB_", "JAIL_", "TIME_", "SC_", "END_", "CATA_", "CAP_"))
+                        )
+                    ) or (cid.startswith("TIME_005t") and not cid.endswith("e"))
+                    if is_special_or_std:
                         if cid and (not self.has_tile(cid) or not self.has_render(cid)):
                             cids_to_fetch.append(cid)
                 

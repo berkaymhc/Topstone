@@ -150,6 +150,7 @@ class DiscoverAdvisor:
 
             # 8. Assemble ve Özel Minyon Birleştirme Sinerjisi
             source_cid = (context or {}).get("source_cid", "")
+            attachments = (context or {}).get("attachments", {})
             is_assemble_context = (
                 source_cid.startswith("BE_004") or source_cid.startswith("BE_044") or
                 source_cid.startswith("BE_045") or source_cid.startswith("BE_087") or
@@ -157,7 +158,10 @@ class DiscoverAdvisor:
                 source_cid.startswith("BE_257") or source_cid.startswith("BE_262") or
                 source_cid.startswith("BE_553") or source_cid.startswith("BE_571") or
                 source_cid.startswith("BE_702") or source_cid.startswith("BE_740") or
-                source_cid.startswith("BE_851") or "assemble" in (context or {}).get("source_name", "").lower()
+                source_cid.startswith("BE_851") or source_cid.startswith("EDR_102") or
+                source_cid.startswith("EDR_100") or bool(attachments) or
+                "assemble" in (context or {}).get("source_name", "").lower() or
+                "dark gift" in (context or {}).get("source_name", "").lower()
             )
             if is_assemble_context:
                 if "divine shield" in lower_text or "windfury" in lower_text:
@@ -178,6 +182,37 @@ class DiscoverAdvisor:
                 else:
                     score += 15.0
                     tags.append("🛠️ Assemble Parçası")
+
+            # 8.1. Seçenek Üzerine Eklenmiş Dark Gift / Eklenti (Attachment) Tespiti
+            att = attachments.get(cid) or attachments.get(orig_idx) or {}
+            att_name = att.get("name", "")
+            att_text = (att.get("text", "") or "").lower()
+            if att_name or att_text:
+                lower_att = f"{att_name} {att_text}".lower()
+                if "charge" in lower_att or "hücum" in lower_att:
+                    score += 32.0
+                    tags.insert(0, "⚡ Charge (Hücum)")
+                elif "windfury" in lower_att or "rüzgaröfkesi" in lower_att:
+                    score += 28.0
+                    tags.insert(0, "🌪️ Windfury")
+                elif "divine shield" in lower_att or "ilahi kalkan" in lower_att:
+                    score += 26.0
+                    tags.insert(0, "🛡️ İlahi Kalkan")
+                elif "taunt" in lower_att or "health" in lower_att or "+can" in lower_att or "can" in lower_att:
+                    score += 25.0
+                    tags.insert(0, f"🛡️ {att_name}" if att_name else "🛡️ Taunt & +Can")
+                elif "lifesteal" in lower_att or "attack" in lower_att or "+saldırı" in lower_att or "saldırı" in lower_att:
+                    score += 24.0
+                    tags.insert(0, f"❤️ {att_name}" if att_name else "❤️ Lifesteal & +Saldırı")
+                elif "reborn" in lower_att or "yeniden doğuş" in lower_att:
+                    score += 22.0
+                    tags.insert(0, "✨ Reborn")
+                elif "poisonous" in lower_att or "zehirli" in lower_att:
+                    score += 24.0
+                    tags.insert(0, "☠️ Zehirli")
+                else:
+                    score += 18.0
+                    tags.insert(0, f"🎁 {att_name}" if att_name else "🎁 Güçlendirme")
 
             # 9. Kart Nadirliği
             if rarity == "LEGENDARY":

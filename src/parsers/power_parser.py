@@ -138,13 +138,34 @@ class PowerParser:
                     elif e.get("controller") == self.state.opponent_id and not o_weid:
                         o_weid = e.get("id")
         
+        attachments = {}
+        if hasattr(self, "current_discover_eids") and self.current_discover_eids:
+            for deid in self.current_discover_eids:
+                dent = self._get_entity(deid)
+                dcid = dent.get("card_id", "")
+                gift_cid = dent.get("dark_gift_cid", "")
+                gift_eid = dent.get("dark_gift_eid")
+                if not gift_cid and gift_eid:
+                    gent = self._get_entity(gift_eid)
+                    gift_cid = gent.get("card_id", "")
+                gift_name = dent.get("dark_gift_name", "")
+                if not gift_name and gift_cid:
+                    cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                    gift_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                if gift_cid:
+                    att_info = {"card_id": gift_cid, "name": gift_name}
+                    if dcid:
+                        attachments[dcid] = att_info
+                    attachments[str(deid)] = att_info
+
         return {
             "source_cid": getattr(self, "current_discover_source_cid", ""),
             "source_name": getattr(self, "current_discover_source_name", ""),
             "friendly_weapon": self._get_weapon_info(f_weid),
             "opponent_weapon": self._get_weapon_info(o_weid),
             "recent_hand_cards": list(getattr(self, "recent_friendly_hand_cards", [])),
-            "recent_summons": list(getattr(self, "recent_friendly_summons", []))
+            "recent_summons": list(getattr(self, "recent_friendly_summons", [])),
+            "attachments": attachments
         }
 
     def _is_discoverable_card(self, cid: str) -> bool:
@@ -207,6 +228,10 @@ class PowerParser:
                     if ccls != "NEUTRAL" and ccls != friendly_class and friendly_class not in classes:
                         has_mismatch = True
                         break
+
+        # Eğer mevcut deste zaten kahraman sınıfına uyuyorsa ASLA değiştirme!
+        if not has_mismatch and self.state.initial_deck and self.state.deck_name not in ("Seçili Deste", "Bilinmeyen Deste", ""):
+            return
                         
         if has_mismatch or not self.state.initial_deck or self.state.deck_name in ("Seçili Deste", "Bilinmeyen Deste", ""):
             if not self.all_saved_decks:
@@ -217,6 +242,23 @@ class PowerParser:
                     pass
                     
             if self.all_saved_decks:
+                # 1. Öncelik: deck_id eşleşmesi
+                cur_id = getattr(self.state, "deck_id", "")
+                if cur_id:
+                    for d in self.all_saved_decks:
+                        if str(d.get("id")) == str(cur_id) and (d.get("hero_class") or "").upper() == friendly_class:
+                            self.state.set_deck(d["name"], d["cards"], d.get("deckstring", ""), deck_id=d.get("id", ""))
+                            return
+
+                # 2. Öncelik: deste adı eşleşmesi
+                cur_name = getattr(self.state, "deck_name", "")
+                if cur_name and cur_name not in ("Seçili Deste", "Bilinmeyen Deste", ""):
+                    for d in self.all_saved_decks:
+                        if d.get("name") == cur_name and (d.get("hero_class") or "").upper() == friendly_class:
+                            self.state.set_deck(d["name"], d["cards"], d.get("deckstring", ""), deck_id=d.get("id", ""))
+                            return
+
+                # 3. Son çare: o sınıfa ait ilk deste
                 for d in self.all_saved_decks:
                     d_cls = (d.get("hero_class") or "").upper()
                     if d_cls == friendly_class:
@@ -348,19 +390,40 @@ class PowerParser:
             return
 
         # 0.9 C'Thun Yetenekleri (BE_013t1..t4, t6 - Wrath, Domain, Glare, Servants)
-        if "BE_013t" in line:
-            m_cthun_cid = re.search(r'\bcardId=(BE_013t\d+)\b', line)
-            if m_cthun_cid and ("BlockType=POWER" in line or "EntitiesChosen" in line or "tag=ZONE value=PLAY" in line or "tag=ZONE value=GRAVEYARD" in line):
+        if re.search(r'BE_013t', line, re.I) and "DebugPrintEntityChoices" not in line and "FULL_ENTITY - Creating" not in line:
+            m_cthun_cid = re.search(r'\bcardId=(BE_013t\d+)\b', line, re.I)
+            if m_cthun_cid and ("BlockType=POWER" in line or "EntitiesChosen" in line or "SendChoices" in line or "SHOW_ENTITY" in line or "value=PLAY" in line or "value=GRAVEYARD" in line):
                 cid_val = m_cthun_cid.group(1)
-                m_plr = re.search(r'\bplayer=(\d+)\b', line)
+                m_plr = re.search(r'\bplayer=(\d+)\b', line, re.I)
                 plr_val = int(m_plr.group(1)) if m_plr else None
-                if plr_val == self.state.friendly_id:
+                if plr_val == self.state.friendly_id and self.state.friendly_id > 0:
                     self.state.record_cthun_ability(cid_val, is_friendly=True)
-                elif plr_val == self.state.opponent_id:
+                elif plr_val == self.state.opponent_id and self.state.opponent_id > 0:
                     self.state.record_cthun_ability(cid_val, is_friendly=False)
                 elif plr_val is None:
                     is_friendly = (getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0))
                     self.state.record_cthun_ability(cid_val, is_friendly=is_friendly)
+
+        # 0.95 Timethief Rafaam Sayaç Takibi (TIME_005 ve TIME_005t1..t9)
+        if re.search(r'TIME_005', line, re.I) and "DONT_PICK_FROM_SUBSETS" not in line and "FULL_ENTITY - Creating" not in line:
+            m_raf_cid = re.search(r'\bcardId=(TIME_005(?:t\d)?)\b', line, re.I)
+            is_valid_raf_line = ("SHOW_ENTITY" in line or "BlockType=POWER" in line or "BlockType=PLAY" in line or "value=PLAY" in line)
+            if "Target=" in line:
+                t_idx = line.find("Target=")
+                m_sub = re.search(r'\bcardId=(TIME_005(?:t\d)?)\b', line[:t_idx], re.I)
+                if not m_sub:
+                    is_valid_raf_line = False
+            if m_raf_cid and is_valid_raf_line:
+                r_cid = m_raf_cid.group(1)
+                m_plr = re.search(r'\bplayer=(\d+)\b', line, re.I)
+                plr_val = int(m_plr.group(1)) if m_plr else None
+                if plr_val == self.state.friendly_id and self.state.friendly_id > 0:
+                    self.state.record_rafaam_played(r_cid, is_friendly=True)
+                elif plr_val == self.state.opponent_id and self.state.opponent_id > 0:
+                    self.state.record_rafaam_played(r_cid, is_friendly=False)
+                elif plr_val is None:
+                    is_friendly = (getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0))
+                    self.state.record_rafaam_played(r_cid, is_friendly=is_friendly)
 
         # 1.0 Start of Game Kart Algılama (Prince Renathal, Baku, Genn, Malchezaar, Benedictus vb.)
         if "START_OF_GAME" in line or "DECK_RULE_MOD_DECK_SIZE" in line:
@@ -720,7 +783,33 @@ class PowerParser:
                         elif sval == "DECK" and cid_val:
                             cr_name = ent.get("creator_name", "")
                             self.state.record_opponent_deck_card(self.current_entity_id, cid_val, creator_name=cr_name)
-                        elif sval in ("PLAY", "SECRET", "GRAVEYARD", "DECK", "SETASIDE"):
+                        elif sval in ("PLAY", "SECRET"):
+                            if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
+                                self.opponent_coin_eid = None
+                            self.state.opponent_card_removed_from_hand(self.current_entity_id)
+                            self._sync_opponent_hand_now()
+                            if cid_val:
+                                self.state.card_played_by_opponent(cid_val)
+                                cid_lower = cid_val.lower()
+                                if cid_lower.startswith("be_013t"):
+                                    self.state.record_cthun_ability(cid_val, is_friendly=False)
+                                elif cid_lower.startswith("time_005"):
+                                    self.state.record_rafaam_played(cid_val, is_friendly=False)
+                                elif cid_lower.startswith("dmf_254t"):
+                                    self.state.record_shattered_cthun_piece(cid_val, is_friendly=False)
+                        elif sval == "GRAVEYARD":
+                            if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
+                                self.opponent_coin_eid = None
+                            self.state.opponent_card_removed_from_hand(self.current_entity_id)
+                            self._sync_opponent_hand_now()
+                            if cid_val:
+                                cinfo = self.card_db.get_by_id(cid_val) if self.card_db else None
+                                ctype = cinfo.get("type", "") if cinfo else ent.get("card_type", "")
+                                if ctype == "MINION":
+                                    self.state.record_opponent_minion_died(self.current_entity_id, cid_val, self.state.turn)
+                                elif ctype == "SPELL":
+                                    self.state.record_opponent_spell_cast(self.current_entity_id, cid_val, self.state.turn)
+                        elif sval in ("DECK", "SETASIDE"):
                             if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
                                 self.opponent_coin_eid = None
                             self.state.opponent_card_removed_from_hand(self.current_entity_id)
@@ -760,6 +849,9 @@ class PowerParser:
                             ctrl = ent.get("controller") or self.current_player_pid
                             if ctrl == self.state.opponent_id:
                                 self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=self.current_entity_id)
+                        if getattr(self, "in_discover_choices", False) and self.current_discover_cids:
+                            ctx = self._build_discover_context()
+                            self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
                     except ValueError:
                         pass
                 elif stag == "IS_NIGHTMARE_BONUS":
@@ -853,11 +945,11 @@ class PowerParser:
                         "card_id": cid,
                         "class": cinfo.get("cardClass", "UNKNOWN")
                     }
-                    if plr == self.state.friendly_id:
+                    if plr and plr == self.state.friendly_id and self.state.friendly_id > 0:
                         self.state.friendly_hero = hero_data
                         self.state.notify()
                         self._validate_and_realign_friendly_deck()
-                    elif plr == self.state.opponent_id:
+                    elif plr and plr == self.state.opponent_id and self.state.opponent_id > 0:
                         self.state.update_opponent_hero(hero_data)
             return
 
@@ -909,11 +1001,11 @@ class PowerParser:
                     "card_id": cid,
                     "class": cinfo.get("cardClass", "UNKNOWN")
                 }
-                if plr == self.state.friendly_id:
+                if plr and plr == self.state.friendly_id and self.state.friendly_id > 0:
                     self.state.friendly_hero = hero_data
                     self.state.notify()
                     self._validate_and_realign_friendly_deck()
-                elif plr == self.state.opponent_id:
+                elif plr and plr == self.state.opponent_id and self.state.opponent_id > 0:
                     self.state.update_opponent_hero(hero_data)
                 return
 
@@ -1233,6 +1325,9 @@ class PowerParser:
                         ctrl = ent.get("controller") or self._extract_player(estr)
                         if ctrl == self.state.opponent_id:
                             self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=eid)
+                    if getattr(self, "in_discover_choices", False) and self.current_discover_cids:
+                        ctx = self._build_discover_context()
+                        self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
                 except ValueError:
                     pass
 
@@ -1633,9 +1728,14 @@ class PowerParser:
                                         self.state.opponent_has_godfrey = True
                             self.state.remove_opponent_deck_card(eid)
 
-                    if val == "GRAVEYARD" and old_zone == "PLAY" and cid:
+                    if val == "GRAVEYARD" and old_zone in ("PLAY", "HAND") and cid:
                         cinfo = self.card_db.get_by_id(cid) if cid else None
                         if cinfo:
+                            ctype = cinfo.get("type", "")
+                            if ctype == "MINION" or ent.get("card_type") == "MINION":
+                                self.state.record_opponent_minion_died(eid, cid, turn=self.state.turn)
+                            elif ctype == "SPELL" or ent.get("card_type") == "SPELL":
+                                self.state.record_opponent_spell_cast(eid, cid, turn=self.state.turn)
                             txt = (cinfo.get("text", "") or "").lower()
                             mech = [m.lower() for m in (cinfo.get("mechanics") or [])]
                             if "starship piece" in txt or "starship piece" in mech:

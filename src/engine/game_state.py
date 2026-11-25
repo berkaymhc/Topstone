@@ -72,6 +72,8 @@ class GameState:
             self.player_graveyard: Dict[str, int] = {}
             self.friendly_dead_minions: List[Dict[str, Any]] = []
             self.friendly_spells_cast: List[Dict[str, Any]] = []
+            self.opponent_dead_minions: List[Dict[str, Any]] = []
+            self.opponent_spells_cast: List[Dict[str, Any]] = []
             
             self.mulligan_active = False
             self.mulligan_cards: List[str] = []
@@ -154,6 +156,8 @@ class GameState:
             self.player_graveyard.clear()
             self.friendly_dead_minions.clear()
             self.friendly_spells_cast.clear()
+            self.opponent_dead_minions.clear()
+            self.opponent_spells_cast.clear()
             if hasattr(self, "quests_mgr"):
                 self.quests_mgr.quests = self.quests_mgr._load()
             
@@ -220,6 +224,8 @@ class GameState:
             self.player_graveyard.clear()
             self.friendly_dead_minions.clear()
             self.friendly_spells_cast.clear()
+            self.opponent_dead_minions.clear()
+            self.opponent_spells_cast.clear()
             if hasattr(self, "quests_mgr"):
                 self.quests_mgr.quests = self.quests_mgr._load()
             self.opponent_played_cards.clear()
@@ -254,6 +260,8 @@ class GameState:
             self.player_graveyard.clear()
             self.friendly_dead_minions.clear()
             self.friendly_spells_cast.clear()
+            self.opponent_dead_minions.clear()
+            self.opponent_spells_cast.clear()
             if hasattr(self, "quests_mgr"):
                 self.quests_mgr.quests = self.quests_mgr._load()
             self.opponent_played_cards.clear()
@@ -690,6 +698,57 @@ class GameState:
                 self.friendly_starship_pieces.append(dead_data)
         self.notify()
 
+    def record_opponent_minion_died(self, entity_id: int, card_id: str, turn: int = 0):
+        """Ölen rakip minyonu kaydeder (Firestone Reborn/Resurrect/Deathrattle/Graveyard havuzu)."""
+        with self.lock:
+            if not card_id or (card_id.startswith("HERO_") or "HERO_SKINS" in card_id):
+                return
+            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+            if not cinfo or cinfo.get("type") != "MINION":
+                return
+            name = cinfo.get("name", card_id)
+            cost = cinfo.get("cost", 0)
+            race = (cinfo.get("race") or "").upper()
+            races = [r.upper() for r in (cinfo.get("races") or [])]
+            if race and race not in races:
+                races.append(race)
+            mechanics = [m.lower() for m in (cinfo.get("mechanics") or [])]
+            text = (cinfo.get("text") or "").lower()
+            
+            atk = cinfo.get("attack", 0)
+            hp = cinfo.get("health", 0)
+            is_starship_piece = "starship piece" in text or "starship piece" in mechanics or card_id.startswith("GDB_100t") or card_id in (
+                "GDB_100", "GDB_101", "GDB_103", "GDB_104", "GDB_105", "GDB_106", "GDB_107", "GDB_108", "GDB_109", "GDB_110", "GDB_111", "GDB_112", "GDB_466",
+                "SC_403a", "SC_403b", "SC_403c", "SC_403d", "SC_403f", "SC_405", "SC_406", "SC_409"
+            )
+            
+            has_reborn = "reborn" in mechanics or "reborn" in text
+            has_deathrattle = "deathrattle" in mechanics or "deathrattle" in text
+            has_taunt = "taunt" in mechanics or "taunt" in text
+            
+            dead_data = {
+                "entity_id": entity_id,
+                "card_id": card_id,
+                "name": name,
+                "cost": cost,
+                "attack": atk,
+                "health": hp,
+                "race": race,
+                "races": races,
+                "mechanics": mechanics,
+                "text": text,
+                "has_reborn": has_reborn,
+                "has_deathrattle": has_deathrattle,
+                "has_taunt": has_taunt,
+                "is_starship_piece": is_starship_piece,
+                "turn": turn
+            }
+            self.opponent_dead_minions.append(dead_data)
+            
+            if is_starship_piece:
+                self.opponent_starship_pieces.append(dead_data)
+        self.notify()
+
     def record_starship_piece(self, entity_id: int, card_id: str, is_friendly: bool = True):
         """Ölen bir Starship parçasını oyuncu veya rakip uzay gemisine ekler."""
         with self.lock:
@@ -718,24 +777,39 @@ class GameState:
 
     def record_rafaam_played(self, card_id: str, is_friendly: bool = True):
         """Oynanan Rafaam kartını (TIME_005 veya TIME_005t1-t9) kaydeder."""
+        cid = (card_id or "").strip()
+        cid_lower = cid.lower()
+        if cid_lower.startswith("time_005t"):
+            cid = "TIME_005t" + cid[9:].lower()
+        elif cid_lower == "time_005":
+            cid = "TIME_005"
+        
+        valid_rafaams = {
+            "TIME_005", "TIME_005t1", "TIME_005t2", "TIME_005t3", "TIME_005t4",
+            "TIME_005t5", "TIME_005t6", "TIME_005t7", "TIME_005t8", "TIME_005t9"
+        }
+        if cid not in valid_rafaams:
+            return
+            
         with self.lock:
             target = self.friendly_rafaams_played if is_friendly else self.opponent_rafaams_played
-            if card_id not in target:
-                target.append(card_id)
+            if cid not in target:
+                target.append(cid)
         self.notify()
 
     def record_cthun_ability(self, card_id: str, is_friendly: bool = True):
         """BE_013 C'Thun yeteneğini (Wrath, Domain, Glare, Servants) kanonik isimle kaydeder."""
         canonical_map = {
-            "BE_013t1": "Wrath of C'Thun",
-            "BE_013t2": "Domain of C'Thun",
-            "BE_013t3": "Glare of C'Thun",
-            "BE_013t6": "Glare of C'Thun",
-            "BE_013t4": "Servants of C'Thun"
+            "be_013t1": "Wrath of C'Thun",
+            "be_013t2": "Domain of C'Thun",
+            "be_013t3": "Glare of C'Thun",
+            "be_013t6": "Glare of C'Thun",
+            "be_013t4": "Servants of C'Thun"
         }
-        if card_id not in canonical_map:
+        cid_lower = (card_id or "").strip().lower()
+        if cid_lower not in canonical_map:
             return
-        ability_name = canonical_map[card_id]
+        ability_name = canonical_map[cid_lower]
         with self.lock:
             target = self.friendly_cthun_abilities if is_friendly else self.opponent_cthun_abilities
             if ability_name not in target:
@@ -809,6 +883,27 @@ class GameState:
             cost = cinfo.get("cost", 0)
             school = (cinfo.get("spellSchool") or "").upper()
             self.friendly_spells_cast.append({
+                "entity_id": entity_id,
+                "card_id": card_id,
+                "name": name,
+                "cost": cost,
+                "school": school,
+                "turn": turn
+            })
+        self.notify()
+
+    def record_opponent_spell_cast(self, entity_id: int, card_id: str, turn: int = 0):
+        """Rakip tarafından oynanan büyüleri kaydeder."""
+        with self.lock:
+            if not card_id:
+                return
+            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+            if not cinfo or cinfo.get("type") != "SPELL":
+                return
+            name = cinfo.get("name", card_id)
+            cost = cinfo.get("cost", 0)
+            school = (cinfo.get("spellSchool") or "").upper()
+            self.opponent_spells_cast.append({
                 "entity_id": entity_id,
                 "card_id": card_id,
                 "name": name,
@@ -1055,6 +1150,8 @@ class GameState:
                 self.player_graveyard.clear()
                 self.friendly_dead_minions.clear()
                 self.friendly_spells_cast.clear()
+                self.opponent_dead_minions.clear()
+                self.opponent_spells_cast.clear()
                 self.deck_created_cards.clear()
                 self.player_hand.clear()
                 self.player_hand_cards.clear()
@@ -1062,8 +1159,9 @@ class GameState:
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()
                 self.opponent_hand_count = 0
-                self.discover_active = False
-                self.discover_advice.clear()
+                if not getattr(self, "discover_active", False):
+                    self.discover_active = False
+                    self.discover_advice.clear()
 
         try:
             from src.cards.image_cache import CardImageManager
@@ -1416,20 +1514,43 @@ class GameState:
             o_star_hp = sum(p.get("health", 0) for p in self.opponent_starship_pieces)
             o_star_armor = sum(4 for p in self.opponent_starship_pieces if "gain 4 armor" in p.get("text", "")) + sum(5 for p in self.opponent_starship_pieces if "gain 5 armor" in p.get("text", ""))
 
+            f_sub_rafaams = [c for c in self.friendly_rafaams_played if c.startswith("TIME_005t")]
+            o_sub_rafaams = [c for c in self.opponent_rafaams_played if c.startswith("TIME_005t")]
+
+            has_friendly_rafaam = bool(
+                self.friendly_rafaams_played or 
+                any("TIME_005" in c for c in (self.initial_deck or {})) or
+                any(e.get("controller") == self.friendly_id and (e.get("card_id") == "TIME_005" or (e.get("card_id") or "").startswith("TIME_005t")) for e in self.entities.values())
+            )
+            has_opponent_rafaam = bool(
+                self.opponent_rafaams_played or
+                any(e.get("controller") == self.opponent_id and (e.get("card_id") == "TIME_005" or (e.get("card_id") or "").startswith("TIME_005t")) for e in self.entities.values())
+            )
+
+            has_friendly_cthun = bool(
+                self.friendly_cthun_abilities or 
+                any(c in (self.initial_deck or {}) for c in ("BE_013", "BE_726", "BE_778")) or 
+                any(e.get("controller") == self.friendly_id and e.get("card_id") in ("BE_013", "BE_726", "BE_778") for e in self.entities.values())
+            )
+            has_opponent_cthun = bool(
+                self.opponent_cthun_abilities or 
+                any(e.get("controller") == self.opponent_id and e.get("card_id") in ("BE_013", "BE_726", "BE_778") for e in self.entities.values())
+            )
+
             player_counters = {
                 "rafaam": {
-                    "played": len(self.friendly_rafaams_played),
+                    "played": len(f_sub_rafaams),
                     "total": 9,
-                    "remaining": max(0, 9 - len(self.friendly_rafaams_played)),
-                    "ready": len(self.friendly_rafaams_played) >= 9,
+                    "remaining": max(0, 9 - len(f_sub_rafaams)),
+                    "ready": len(f_sub_rafaams) >= 9,
                     "played_ids": list(self.friendly_rafaams_played)
-                } if (self.friendly_rafaams_played or any("TIME_005" in c for c in (self.initial_deck or {}))) else None,
+                } if has_friendly_rafaam else None,
                 "cthun_empire": {
                     "count": len(self.friendly_cthun_abilities),
                     "total": 4,
                     "quadrupled": len(self.friendly_cthun_abilities) >= 4,
                     "abilities": list(self.friendly_cthun_abilities)
-                } if (self.friendly_cthun_abilities or any(c in (self.initial_deck or {}) for c in ("BE_013", "BE_726", "BE_778")) or any(e.get("card_id") in ("BE_013", "BE_726", "BE_778") for e in self.entities.values())) else None,
+                } if has_friendly_cthun else None,
                 "cthun_stats": self.friendly_cthun_stats if (self.friendly_cthun_stats["attack"] > 6 or self.friendly_cthun_stats["health"] > 6 or "OG_279" in (self.initial_deck or {})) else None,
                 "cthun_shattered": {
                     "count": len(self.friendly_shattered_cthun_pieces),
@@ -1452,18 +1573,18 @@ class GameState:
 
             opponent_counters = {
                 "rafaam": {
-                    "played": len(self.opponent_rafaams_played),
+                    "played": len(o_sub_rafaams),
                     "total": 9,
-                    "remaining": max(0, 9 - len(self.opponent_rafaams_played)),
-                    "ready": len(self.opponent_rafaams_played) >= 9,
+                    "remaining": max(0, 9 - len(o_sub_rafaams)),
+                    "ready": len(o_sub_rafaams) >= 9,
                     "played_ids": list(self.opponent_rafaams_played)
-                } if self.opponent_rafaams_played else None,
+                } if has_opponent_rafaam else None,
                 "cthun_empire": {
                     "count": len(self.opponent_cthun_abilities),
                     "total": 4,
                     "quadrupled": len(self.opponent_cthun_abilities) >= 4,
                     "abilities": list(self.opponent_cthun_abilities)
-                } if (self.opponent_cthun_abilities or any(e.get("card_id") in ("BE_013", "BE_726", "BE_778") for e in self.entities.values())) else None,
+                } if has_opponent_cthun else None,
                 "cthun_stats": self.opponent_cthun_stats if (self.opponent_cthun_stats["attack"] > 6 or self.opponent_cthun_stats["health"] > 6) else None,
                 "cthun_shattered": {
                     "count": len(self.opponent_shattered_cthun_pieces),
@@ -1537,6 +1658,8 @@ class GameState:
                     "hand_size": len(self.opponent_hand_cards),
                     "hand_cards": list(self.opponent_hand_cards),
                     "deck_size": self.opponent_deck_count,
+                    "dead_minions": list(self.opponent_dead_minions),
+                    "spells_cast": list(self.opponent_spells_cast),
                     "played_cards": opp_played,
                     "other": opp_other,
                     "counters": opponent_counters,

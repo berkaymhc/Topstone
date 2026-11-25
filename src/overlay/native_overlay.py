@@ -424,7 +424,7 @@ class CardPreviewPopup(QWidget):
             return
         curr = self.current_card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
         cid = card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
-        if curr == cid or card_id == self.current_card_id or card_id in self.current_card_id or self.current_card_id in card_id:
+        if curr == cid or card_id == self.current_card_id:
             self._render_pixmap(path)
 
     def show_preview(self, card_id: str, item_global_pos: QPoint, item_w: int, item_h: int, side: str = "left"):
@@ -461,7 +461,7 @@ class CardPreviewPopup(QWidget):
                 # Anında zengin yerel kart önizlemesini göster ve arka planda resmi çekmeyi dene
                 mockup = self._generate_card_mockup_pixmap(card_id)
                 self._display_pixmap(mockup)
-                self.img_mgr.get_render(card_id)
+                self.img_mgr.get_render(card_id, on_ready=self._on_render_signal)
             
         self.show()
 
@@ -1828,9 +1828,9 @@ class DiscoverScreenOverlay(QWidget):
             game_y = wy + (wh - game_h) / 2.0
 
         # Discover kartları Hearthstone'da ekranın ortasında dikey olarak 0.20 * game_h ile 0.65 * game_h arasındadır.
-        # Tavsiye rozetleri kartların hemen üst kısmında (0.170 * game_h) tam pikseliyle oturur.
-        oy = int(game_y + game_h * 0.170)
-        oh = int(max(52, min(80, game_h * 0.082)))
+        # Tavsiye rozetleri kartların hemen alt kısmında (0.690 * game_h) kartları engellemeyecek şekilde oturur.
+        oy = int(game_y + game_h * 0.690)
+        oh = int(max(56, min(86, game_h * 0.088)))
         self.setGeometry(int(game_x), oy, int(game_w), oh)
         self.game_w = game_w
         self.game_h = game_h
@@ -3547,6 +3547,13 @@ class CounterBadgeWidget(QWidget):
         self.layout.setContentsMargins(2, 2, 2, 2)
         self.layout.setSpacing(4)
         self.labels: Dict[str, QLabel] = {}
+        self.card_db = None
+        try:
+            from src.cards.fetcher import CardDatabase
+            self.card_db = CardDatabase()
+            self.card_db.load()
+        except Exception:
+            pass
         self.hide()
 
     def update_counters(self, counters: Dict[str, Any]):
@@ -3566,7 +3573,16 @@ class CounterBadgeWidget(QWidget):
             color = "#fde047" if is_ready else "#e9d5ff"
             lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             lbl.setText(f"👑 Rafaam: {r_data['played']}/{r_data['total']}")
-            lbl.setToolTip(f"Timethief Rafaam Sayaç: {r_data['played']}/9 Oynandı\nKalan: {r_data['remaining']} Rafaam kartı")
+            played_ids = r_data.get("played_ids", [])
+            played_names = []
+            if self.card_db:
+                for pid in played_ids:
+                    c = self.card_db.get_by_id(pid)
+                    played_names.append(c.get("name", pid) if c else pid)
+            elif played_ids:
+                played_names = [str(x) for x in played_ids]
+            p_str = "\n• " + "\n• ".join(played_names) if played_names else "\n(Henüz oynanmadı)"
+            lbl.setToolTip(f"Timethief Rafaam Sayaç: {r_data['played']}/9 Oynandı\nKalan: {r_data['remaining']} Rafaam kartı\nOynananlar:{p_str}")
             lbl.show()
         elif "rafaam" in self.labels:
             self.labels["rafaam"].hide()
@@ -4046,16 +4062,48 @@ class PlayerDeckOverlay(ResizableOverlay):
             
         # 3. Kartları maliyet ve isme göre sırala
         card_lines = []
+        if not cards_list and deckstring:
+            try:
+                from src.cards.deckstrings import parse_deckstring
+                p_deck = parse_deckstring(deckstring)
+                if p_deck and p_deck.get("cards"):
+                    cards_list = p_deck.get("cards")
+            except Exception:
+                pass
+
         if cards_list:
             formatted_cards = []
-            for c in cards_list:
-                cid = c.get("card_id") or c.get("id") or ""
-                cnt = c.get("count", 1)
-                cinfo = card_db.get_by_id(cid) if card_db else None
-                name = c.get("name") or (cinfo.get("name") if cinfo else cid)
-                cost = c.get("cost") if "cost" in c else (cinfo.get("cost", 0) if cinfo else 0)
-                formatted_cards.append((cost, name, cnt))
-                
+            if isinstance(cards_list, dict):
+                raw_items = list(cards_list.items())
+            else:
+                raw_items = []
+                for item in cards_list:
+                    if isinstance(item, dict):
+                        raw_items.append((item.get("card_id") or item.get("id") or item.get("dbf_id"), item.get("count", 1)))
+                    elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                        raw_items.append((item[0], item[1]))
+                    else:
+                        raw_items.append((item, 1))
+
+            for c_ref, cnt in raw_items:
+                cinfo = None
+                cid = ""
+                if isinstance(c_ref, int):
+                    cinfo = card_db.get_by_dbfid(c_ref) if card_db else None
+                    cid = cinfo.get("id", str(c_ref)) if cinfo else str(c_ref)
+                elif isinstance(c_ref, str):
+                    cid = c_ref
+                    cinfo = card_db.get_by_id(cid) if card_db else None
+                elif isinstance(c_ref, dict):
+                    cid = c_ref.get("card_id") or c_ref.get("id") or ""
+                    cnt = c_ref.get("count", cnt)
+                    cinfo = card_db.get_by_id(cid) if card_db else None
+
+                name = cinfo.get("name") if cinfo else (cid or "Unknown Card")
+                cost = cinfo.get("cost", 0) if cinfo else 0
+                if name:
+                    formatted_cards.append((cost, name, cnt))
+
             formatted_cards.sort(key=lambda x: (x[0], x[1]))
             for cost, name, cnt in formatted_cards:
                 card_lines.append(f"# {cnt}x ({cost}) {name}")
@@ -4242,6 +4290,8 @@ class PlayerDeckOverlay(ResizableOverlay):
         if impact_data:
             preview = get_shared_preview_popup()
             get_shared_impact_popup().show_impact(impact_data, QCursor.pos(), preview.x(), preview.width(), preview.y())
+        else:
+            get_shared_impact_popup().hide_impact()
 
     def on_card_unhovered(self):
         for item in self.card_items:
@@ -4539,6 +4589,8 @@ class OpponentDeckOverlay(ResizableOverlay):
         if impact_data:
             preview = get_shared_preview_popup()
             get_shared_impact_popup().show_impact(impact_data, QCursor.pos(), preview.x(), preview.width(), preview.y())
+        else:
+            get_shared_impact_popup().hide_impact()
 
     def on_card_unhovered(self):
         get_shared_impact_popup().hide_impact()
