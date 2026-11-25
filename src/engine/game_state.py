@@ -1546,7 +1546,13 @@ class GameState:
                     cost = cinfo.get("cost", c_cost) if cinfo else c_cost
                     rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     disp_name = f"{name} [{gift_name}]" if gift_name else name
-                    tag_str = f"Elde ({gift_name})" if gift_name else (f"Elde ({cr_name})" if cr_name else "Elde (Açığa Çıktı)")
+                    if cid.startswith("DMF_254t"):
+                        tag_str = "⚡ Shattered (C'Thun Parçası)"
+                        disp_name = f"{name} (⚡ Shattered)"
+                    elif cid == "BE_153t":
+                        tag_str = "Sun's Reckoning (Final Reckoning)"
+                    else:
+                        tag_str = f"Elde ({gift_name})" if gift_name else (f"Elde ({cr_name})" if cr_name else "Elde (Açığa Çıktı)")
                     opp_other.append({
                         "card_id": cid,
                         "name": disp_name,
@@ -1555,18 +1561,21 @@ class GameState:
                         "rarity": rarity,
                         "is_created": is_cr,
                         "in_hand": True,
+                        "creator_name": cr_name,
                         "tag": tag_str
                     })
                 elif is_cr:
                     desc_name = f"Oluşturulan Kart [{cr_name}]" if cr_name else f"Oluşturulan Kart (T{turn_num})"
+                    virtual_id = f"CREATED_BY_{cr_name}" if cr_name else "CREATED_UNKNOWN"
                     opp_other.append({
-                        "card_id": None,
+                        "card_id": virtual_id,
                         "name": desc_name,
                         "cost": c_cost,
                         "count": 1,
                         "rarity": "COMMON",
                         "is_created": True,
                         "in_hand": True,
+                        "creator_name": cr_name,
                         "tag": f"Oluşturuldu ({cr_name})" if cr_name else f"Oluşturuldu (Tur {turn_num})"
                     })
 
@@ -1582,6 +1591,13 @@ class GameState:
                     dc_cost = cinfo.get("cost", dc.get("cost", 0)) if cinfo else dc.get("cost", 0)
                     dc_rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     cr_name = dc.get("creator_name", "")
+                    if dc_cid.startswith("DMF_254t"):
+                        d_tag = "⚡ Shattered (C'Thun Parçası)"
+                        dc_name = f"{dc_name} (⚡ Shattered)"
+                    elif dc_cid == "BE_153t":
+                        d_tag = "Sun's Reckoning (Final Reckoning)"
+                    else:
+                        d_tag = f"Destede ({cr_name})" if cr_name else "Destede (Oluşturuldu)"
                     deck_card_counts[dc_cid] = {
                         "card_id": dc_cid,
                         "name": dc_name,
@@ -1591,7 +1607,7 @@ class GameState:
                         "is_created": True,
                         "in_deck": True,
                         "creator_name": cr_name,
-                        "tag": f"Destede ({cr_name})" if cr_name else "Destede (Oluşturuldu)"
+                        "tag": d_tag
                     }
                 else:
                     deck_card_counts[dc_cid]["count"] += 1
@@ -1663,12 +1679,12 @@ class GameState:
 
             has_friendly_cthun = bool(
                 self.friendly_cthun_abilities or 
-                any(c in (self.initial_deck or {}) for c in ("BE_013", "BE_726", "BE_778")) or 
-                any(e.get("controller") == self.friendly_id and e.get("card_id") in ("BE_013", "BE_726", "BE_778") for e in self.entities.values())
+                any(c in (self.initial_deck or {}) for c in ("BE_013", "BE_014", "BE_726", "BE_778")) or 
+                any(e.get("controller") == self.friendly_id and (e.get("card_id") in ("BE_013", "BE_014", "BE_726", "BE_778") or (e.get("card_id") or "").startswith("BE_013t")) for e in self.entities.values())
             )
             has_opponent_cthun = bool(
                 self.opponent_cthun_abilities or 
-                any(e.get("controller") == self.opponent_id and e.get("card_id") in ("BE_013", "BE_726", "BE_778") for e in self.entities.values())
+                any(e.get("controller") == self.opponent_id and (e.get("card_id") in ("BE_013", "BE_014", "BE_726", "BE_778") or (e.get("card_id") or "").startswith("BE_013t")) for e in self.entities.values())
             )
 
             player_counters = {

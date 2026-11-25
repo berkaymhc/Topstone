@@ -22,7 +22,55 @@ class CardImpactDetector:
         hangi mezarlık veya etki havuzunu ilgilendirdiğini tespit eder.
         Eğer bir etki havuzuyla ilgiliyse veriyi sözlük olarak döner; aksi halde None.
         """
-        if not source_cid or not self.card_db:
+        if not source_cid:
+            return None
+
+        # 0.1 Virtual Creator Predictor (OTHER kartları için)
+        if source_cid.startswith("CREATED_BY_"):
+            creator_name = source_cid[len("CREATED_BY_"):].strip()
+            return self._build_created_prediction(creator_name)
+        elif source_cid == "CREATED_UNKNOWN":
+            return {
+                "type": "CREATED_CARD",
+                "title": "🔮 OLUŞTURULAN KART",
+                "subtitle": "Rakibin Elinde Üretilen Kart",
+                "total_count": 1,
+                "unique_count": 1,
+                "cards": [
+                    {"name": "Bilinmeyen Oluşturulan Kart", "cost": 0, "count": 1, "prob": 100.0, "effect": "Rakip bir efekt ile üretti"}
+                ],
+                "advice": "Rakip bu kartı henüz oynamadı. Sınıf kartı veya değer kartı olabilir."
+            }
+
+        # 0.2 C'Thun the Shattered Parçaları
+        if source_cid == "DMF_254" or source_cid.startswith("DMF_254t"):
+            return self._build_cthun_shattered_pool()
+
+        # 0.3 Nightmare Lord Xavius & Kabus Seçenekleri
+        if source_cid == "EDR_845":
+            return self._build_xavius_pool()
+
+        # 0.4 Dark Gifts (Karanlık Armağanlar)
+        if source_cid.startswith("EDR_100t") or source_cid in ("EDR_102", "EDR_102t"):
+            return self._build_dark_gifts_pool()
+
+        # 0.5 Timethief Rafaam & Zaman Çizelgesi Kartları
+        if source_cid == "TIME_005" or source_cid.startswith("TIME_005t"):
+            return self._build_rafaam_pool()
+
+        # 0.6 Portal to Argus Dizisi & Kaçan Minyonlar
+        if source_cid.startswith("TIME_020"):
+            return self._build_argus_pool()
+
+        # 0.7 Sun's Reckoning & Final Reckoning
+        if source_cid in ("BE_153", "BE_153t"):
+            return self._build_suns_reckoning_pool()
+
+        # 0.8 Vibrant Squirrel & Acorn
+        if source_cid in ("SW_439", "CORE_SW_439", "SW_439t"):
+            return self._build_squirrel_pool()
+
+        if not self.card_db:
             return None
 
         cinfo = self.card_db.get_by_id(source_cid)
@@ -391,4 +439,162 @@ class CardImpactDetector:
             "unique_count": len(card_list),
             "cards": card_list,
             "empty_msg": empty_msg
+        }
+
+    def _build_cthun_shattered_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "C_THUN_SHATTERED",
+            "title": "⚡ C'THUN PARÇALARI",
+            "subtitle": "4 Parça Oynanınca 10-Mana 30 Hasar C'Thun Oluşur",
+            "total_count": 4,
+            "unique_count": 4,
+            "cards": [
+                {"card_id": "DMF_254t", "name": "Body of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "6/6 Taunt"},
+                {"card_id": "DMF_254t2", "name": "Eye of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "7 Hasar (Rastgele)"},
+                {"card_id": "DMF_254t3", "name": "Heart of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "Tüm Minyonlara 3 Hasar"},
+                {"card_id": "DMF_254t4", "name": "Claw of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "6 Hasar & 6 Zırh"}
+            ],
+            "advice": "Tüm 4 parça oynandığında C'Thun, the Shattered (10-Mana 30 Hasar) desteye eklenir."
+        }
+
+    def _build_xavius_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "XAVIUS_CHOICES",
+            "title": "🌙 XAVIUS KABUS HAVUZU",
+            "subtitle": "Nightmare Lord Xavius Olası Seçenekleri",
+            "total_count": 5,
+            "unique_count": 5,
+            "cards": [
+                {"card_id": "DREAM_01", "name": "Laughing Sister", "cost": 3, "count": 1, "prob": 20.0, "effect": "3/5 Elusive Minyon"},
+                {"card_id": "DREAM_02", "name": "Ysera Awakens", "cost": 2, "count": 1, "prob": 20.0, "effect": "Tüm karakterlere 5 hasar (Ysera hariç)"},
+                {"card_id": "DREAM_03", "name": "Emerald Drake", "cost": 4, "count": 1, "prob": 20.0, "effect": "7/6 Ejderha"},
+                {"card_id": "DREAM_04", "name": "Dream", "cost": 0, "count": 1, "prob": 20.0, "effect": "Bir minyonu sahibinin eline döndür"},
+                {"card_id": "DREAM_05", "name": "Nightmare", "cost": 1, "count": 1, "prob": 20.0, "effect": "Bir minyona +5/+5 ver, turun sonunda yok et"}
+            ],
+            "advice": "Xavius'un ürettiği kabus kartları ve seçtiği Dark Gift etkilerini göz önünde bulundurun."
+        }
+
+    def _build_dark_gifts_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "DARK_GIFTS",
+            "title": "🔮 DARK GIFT HAVUZU",
+            "subtitle": "Karanlık Armağan Olasılıkları",
+            "total_count": 8,
+            "unique_count": 8,
+            "cards": [
+                {"card_id": "EDR_100t13", "name": "Harpy's Talons", "cost": 0, "count": 1, "prob": 12.5, "effect": "Divine Shield, Windfury"},
+                {"card_id": "EDR_100t6", "name": "Sleepwalker", "cost": 0, "count": 1, "prob": 12.5, "effect": "Charge (Hücum)"},
+                {"card_id": "EDR_100t5", "name": "Living Nightmare", "cost": 0, "count": 1, "prob": 12.5, "effect": "2/2 kopyasını çağırır"},
+                {"card_id": "EDR_100t", "name": "Waking Terror", "cost": 0, "count": 1, "prob": 12.5, "effect": "+3 Saldırı & Lifesteal"},
+                {"card_id": "EDR_100t1", "name": "Well Rested", "cost": 0, "count": 1, "prob": 12.5, "effect": "+2/+2 & Elusive"},
+                {"card_id": "EDR_100t3", "name": "Bundled Up", "cost": 0, "count": 1, "prob": 12.5, "effect": "+4 Can & Taunt"},
+                {"card_id": "EDR_100t4", "name": "Inner Demons", "cost": 0, "count": 1, "prob": 12.5, "effect": "Deathrattle: 2 kart çek"},
+                {"card_id": "EDR_100t9", "name": "Persisting Horror", "cost": 0, "count": 1, "prob": 12.5, "effect": "Reborn (Tam can & bufflarla)"}
+            ],
+            "advice": "Rakibin minyonuna eklenen Dark Gift yeteneğine göre tempo ve savunma hamlelerinizi planlayın."
+        }
+
+    def _build_rafaam_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "RAFAAM_POOL",
+            "title": "👑 RAFAAM HAVUZU",
+            "subtitle": "Timethief Rafaam Zaman Çizelgesi Kartları",
+            "total_count": 8,
+            "unique_count": 8,
+            "cards": [
+                {"card_id": "TIME_005t1", "name": "Tiny Rafaam", "cost": 1, "count": 1, "prob": 12.5, "effect": "1-Mana Rafaam"},
+                {"card_id": "TIME_005t2", "name": "Green Rafaam", "cost": 2, "count": 1, "prob": 12.5, "effect": "2-Mana Rafaam"},
+                {"card_id": "TIME_005t3", "name": "Explorer Rafaam", "cost": 3, "count": 1, "prob": 12.5, "effect": "3-Mana Rafaam"},
+                {"card_id": "TIME_005t4", "name": "Warchief Rafaam", "cost": 4, "count": 1, "prob": 12.5, "effect": "4-Mana Rafaam"},
+                {"card_id": "TIME_005t6", "name": "Calamitous Rafaam", "cost": 6, "count": 1, "prob": 12.5, "effect": "6-Mana Rafaam"},
+                {"card_id": "TIME_005t7", "name": "Giant Rafaam", "cost": 7, "count": 1, "prob": 12.5, "effect": "7-Mana Rafaam"},
+                {"card_id": "TIME_005t8", "name": "Murloc Rafaam", "cost": 8, "count": 1, "prob": 12.5, "effect": "8-Mana Rafaam"},
+                {"card_id": "TIME_005t9", "name": "Archmage Rafaam", "cost": 9, "count": 1, "prob": 12.5, "effect": "9-Mana Rafaam"}
+            ],
+            "advice": "Tüm farklı Rafaam'lar oynandığında güçlü nihai etki tetiklenir."
+        }
+
+    def _build_argus_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "PORTAL_ARGUS",
+            "title": "🌀 PORTAL TO ARGUS",
+            "subtitle": "Portal İlerleyişi & Kaçan Minyonlar",
+            "total_count": 4,
+            "unique_count": 4,
+            "cards": [
+                {"card_id": "TIME_020t2", "name": "First Portal", "cost": 2, "count": 1, "prob": 100.0, "effect": "Rakibe 2/4 Fleeing Ur'zul verir"},
+                {"card_id": "TIME_020t3", "name": "Second Portal", "cost": 3, "count": 1, "prob": 100.0, "effect": "Rakibe 4/4 Fleeing Incubus verir"},
+                {"card_id": "TIME_020t4", "name": "Third Portal", "cost": 4, "count": 1, "prob": 100.0, "effect": "Rakibe 6/6 Fleeing Wrathguard verir"},
+                {"card_id": "TIME_020t5", "name": "Final Portal", "cost": 5, "count": 1, "prob": 100.0, "effect": "Rakibe 8/8 Fleeing Terrorguard verir"}
+            ],
+            "advice": "Portallar oynandıkça rakibin sahasına kaçan minyonlar çıkar, sonraki portal daha güçlü minyonlar çağırır."
+        }
+
+    def _build_suns_reckoning_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "SUNS_RECKONING",
+            "title": "☀️ SUN'S RECKONING",
+            "subtitle": "Desteye Karıştırılan Özel Kart",
+            "total_count": 1,
+            "unique_count": 1,
+            "cards": [
+                {"card_id": "BE_153t", "name": "Final Reckoning", "cost": 3, "count": 1, "prob": 100.0, "effect": "Lifesteal • Düşman minyonlara 3 hasar"}
+            ],
+            "advice": "Bu kart oynandığında desteye 3 Hasar & Lifesteal taşıyan Final Reckoning karıştırılır."
+        }
+
+    def _build_squirrel_pool(self) -> Dict[str, Any]:
+        return {
+            "type": "VIBRANT_SQUIRREL",
+            "title": "🐿️ VIBRANT SQUIRREL",
+            "subtitle": "Desteye Karıştırılan Acorn Kartları",
+            "total_count": 4,
+            "unique_count": 1,
+            "cards": [
+                {"card_id": "SW_439t", "name": "Acorn", "cost": 1, "count": 4, "prob": 100.0, "effect": "Cast When Drawn: 2/1 Sincap çağırır"}
+            ],
+            "advice": "Deathrattle ile desteye 4 adet Acorn atılır. Çekildiğinde anında tahtaya minyon sürer."
+        }
+
+    def _build_created_prediction(self, creator_name: str) -> Optional[Dict[str, Any]]:
+        c_low = creator_name.lower()
+        if "sun's reckoning" in c_low or "sun reckoning" in c_low:
+            return self._build_suns_reckoning_pool()
+        if "xavius" in c_low:
+            return self._build_xavius_pool()
+        if "c'thun" in c_low:
+            return self._build_cthun_shattered_pool()
+        if "rafaam" in c_low:
+            return self._build_rafaam_pool()
+        if "portal to argus" in c_low or "argus" in c_low:
+            return self._build_argus_pool()
+        if "squirrel" in c_low or "acorn" in c_low:
+            return self._build_squirrel_pool()
+        if "dark gift" in c_low:
+            return self._build_dark_gifts_pool()
+        if "marin" in c_low:
+            return {
+                "type": "MARIN_TREASURES",
+                "title": "💰 MARIN HAZİNELERİ",
+                "subtitle": f"Oluşturan: {creator_name}",
+                "total_count": 4,
+                "unique_count": 4,
+                "cards": [
+                    {"card_id": "LOOT_357t1", "name": "Golden Kobold", "cost": 3, "count": 1, "prob": 25.0, "effect": "Tüm elinizi Efsanevi kartlara dönüştürür"},
+                    {"card_id": "LOOT_357t2", "name": "Tol'vir Goblet", "cost": 3, "count": 1, "prob": 25.0, "effect": "Bir kart çekip elinizi kopyalarıyla doldurur"},
+                    {"card_id": "LOOT_357t3", "name": "Zarog's Crown", "cost": 3, "count": 1, "prob": 25.0, "effect": "Discover: Efsanevi minyon seç ve 2 kopyasını çağır"},
+                    {"card_id": "LOOT_357t4", "name": "Wondrous Wand", "cost": 3, "count": 1, "prob": 25.0, "effect": "3 kart çek, maliyetlerini (0) yap"}
+                ],
+                "advice": "Rakibin Marin hazinesi el temposunu anında patlatabilir, tetikte olun."
+            }
+        return {
+            "type": "CREATED_CARD",
+            "title": "🔮 OLUŞTURULAN KART TAHMİNİ",
+            "subtitle": f"Oluşturan: {creator_name}",
+            "total_count": 1,
+            "unique_count": 1,
+            "cards": [
+                {"name": f"{creator_name} Kaynaklı Kart", "cost": 0, "count": 1, "prob": 100.0, "effect": "Rakibin elinde henüz oynanmamış özel kart"}
+            ],
+            "advice": f"Bu kart {creator_name} tarafından üretildi."
         }

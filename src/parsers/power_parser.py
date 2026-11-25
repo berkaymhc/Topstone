@@ -83,6 +83,32 @@ class PowerParser:
                 return n
         return None
 
+    def _is_real_playable_card(self, cid: str, cinfo: Optional[Dict[str, Any]] = None) -> bool:
+        """Gerçek oynanabilir kart kontrolü (Başlangıç kahramanları, skinler, büyü efektleri ve çağırma tokenlarını filtreler)."""
+        if not cid:
+            return False
+        if cid == "GAME_005" or "COIN" in cid.upper():
+            return True
+        # Portal to Argus kaçan minyon tokenları (rakip oynamaz, dost büyü çağırır: TIME_020t2t..t5t)
+        if cid.startswith("TIME_020t") and cid.endswith("t"):
+            return False
+        if cid.startswith("HERO_"):
+            if not cinfo and self.card_db:
+                cinfo = self.card_db.get_by_id(cid)
+            # Başlangıç kahramanları (HERO_01..HERO_11) ve skinler oynanan kart değildir
+            if not cinfo or cinfo.get("set") in ("BASIC", "VANILLA", "LEGACY", "CORE", "HERO_SKINS") or cinfo.get("rarity") == "FREE" or not cinfo.get("collectible", False):
+                return False
+        if not cinfo and self.card_db:
+            cinfo = self.card_db.get_by_id(cid)
+        if not cinfo:
+            return True
+        ctype = cinfo.get("type", "")
+        if ctype in ("ENCHANTMENT", "HERO_POWER"):
+            return False
+        if ctype == "HERO" and (cinfo.get("set") in ("BASIC", "VANILLA", "LEGACY", "CORE", "HERO_SKINS") or cinfo.get("rarity") == "FREE"):
+            return False
+        return ctype in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")
+
     def _get_entity(self, eid: int) -> Dict[str, Any]:
         if eid not in self.entities:
             self.entities[eid] = {
@@ -791,23 +817,22 @@ class PowerParser:
                                 self.opponent_coin_eid = None
                             self.state.opponent_card_removed_from_hand(self.current_entity_id)
                             self._sync_opponent_hand_now()
+                            if sval in ("PLAY", "SECRET") and cid_val:
+                                cinfo = self.card_db.get_by_id(cid_val) if self.card_db else None
+                                if self._is_real_playable_card(cid_val, cinfo):
+                                    if self.current_entity_id not in self.seen_opponent_entities:
+                                        self.seen_opponent_entities.add(self.current_entity_id)
+                                        self.state.card_played_by_opponent(cid_val)
+                                    cid_lower = cid_val.lower()
+                                    if cid_lower.startswith("be_013t"):
+                                        self.state.record_cthun_ability(cid_val, is_friendly=False)
+                                    elif cid_lower.startswith("time_005"):
+                                        self.state.record_rafaam_played(cid_val, is_friendly=False)
+                                    elif cid_lower.startswith("dmf_254t"):
+                                        self.state.record_shattered_cthun_piece(cid_val, is_friendly=False)
                         elif sval == "DECK" and cid_val:
                             cr_name = ent.get("creator_name", "")
                             self.state.record_opponent_deck_card(self.current_entity_id, cid_val, creator_name=cr_name)
-                        elif sval in ("PLAY", "SECRET"):
-                            if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
-                                self.opponent_coin_eid = None
-                            self.state.opponent_card_removed_from_hand(self.current_entity_id)
-                            self._sync_opponent_hand_now()
-                            if cid_val:
-                                self.state.card_played_by_opponent(cid_val)
-                                cid_lower = cid_val.lower()
-                                if cid_lower.startswith("be_013t"):
-                                    self.state.record_cthun_ability(cid_val, is_friendly=False)
-                                elif cid_lower.startswith("time_005"):
-                                    self.state.record_rafaam_played(cid_val, is_friendly=False)
-                                elif cid_lower.startswith("dmf_254t"):
-                                    self.state.record_shattered_cthun_piece(cid_val, is_friendly=False)
                         elif sval == "GRAVEYARD":
                             if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
                                 self.opponent_coin_eid = None
@@ -1099,7 +1124,7 @@ class PowerParser:
                     self._sync_deck_counts_now()
 
             # Rakip kart oynadığında / açığa çıktığında (Opponent)
-            elif plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and is_real_card:
+            elif plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and self._is_real_playable_card(cid, cinfo):
                 if cid in START_OF_GAME_CARD_IDS:
                     self.state.record_opponent_start_of_game(cid, ent.get("name", ""))
                 if not self.state.mulligan_active and self.state.turn > 0:
@@ -1109,10 +1134,11 @@ class PowerParser:
                     m_zone = re.search(r'\bzone=(\w+)\b', estr)
                     if m_zone:
                         ezone = m_zone.group(1)
-                    # Yalnızca doğrudan sahaya veya sır bölgesine açılan kartlar oynanmış sayılır
-                    # SETASIDE (Discover/Dredge/Joust) veya HAND/DECK kesinlikle oynanmış kart değildir!
+                    # Yalnızca elden oynanan kartlar oynanmış sayılır
+                    # Tokens (Fleeing Ur'zul vb.) ve Başlangıç kahramanları ASLA oynanmış kart değildir!
                     if ezone in ("PLAY", "SECRET"):
-                        if eid and eid not in self.seen_opponent_entities:
+                        is_from_hand = (ent.get("zone") == "HAND") or ("zone=HAND" in estr)
+                        if is_from_hand and eid and eid not in self.seen_opponent_entities:
                             self.seen_opponent_entities.add(eid)
                             self.state.card_played_by_opponent(cid)
                         if eid:
@@ -1724,7 +1750,7 @@ class PowerParser:
                             self.opponent_coin_eid = None
                         self.state.opponent_card_removed_from_hand(eid)
                         cinfo = self.card_db.get_by_id(cid) if cid else None
-                        is_playable = cid and (cinfo is None or cinfo.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")) and not (cinfo and cinfo.get("type") == "ENCHANTMENT")
+                        is_playable = self._is_real_playable_card(cid, cinfo)
                         if val in ("PLAY", "SECRET") and is_playable and eid not in self.seen_opponent_entities:
                             self.seen_opponent_entities.add(eid)
                             self.state.card_played_by_opponent(cid)
@@ -1743,22 +1769,9 @@ class PowerParser:
                         if cid and (cid.startswith("EDR_100t") or ent.get("is_nightmare_bonus")):
                             gname = ent.get("name") or (cinfo.get("name", cid) if cinfo else cid)
                             self.state.record_opponent_dark_gift(eid, cid, name=gname)
-                        else:
-                            is_playable = cid and (cinfo is None or cinfo.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")) and not (cinfo and cinfo.get("type") == "ENCHANTMENT")
-                            if is_playable and eid and eid not in self.seen_opponent_entities:
-                                self.seen_opponent_entities.add(eid)
-                                self.state.card_played_by_opponent(cid)
-                                if cid:
-                                    cname = (cinfo.get("name") or "").lower() if cinfo else ""
-                                    if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
-                                        self.state.record_rafaam_played(cid, is_friendly=False)
-                                    elif cid.startswith("BE_013t"):
-                                        self.state.record_cthun_ability(cid, is_friendly=False)
-                                    elif cid.startswith("DMF_254t"):
-                                        self.state.record_shattered_cthun_piece(cid, is_friendly=False)
-                                    elif cid == "JAIL_509":
-                                        self.state.opponent_has_godfrey = True
-                            self.state.remove_opponent_deck_card(eid)
+                        # old_zone != "HAND" olan minyonlar (Fleeing Ur'zul vb.), başlangıç kahramanları (HERO_04)
+                        # ve çağırma tokenları ASLA rakip tarafından oynanmış sayılamaz!
+                        self.state.remove_opponent_deck_card(eid)
 
                     if val == "GRAVEYARD" and old_zone in ("PLAY", "HAND") and cid:
                         cinfo = self.card_db.get_by_id(cid) if cid else None

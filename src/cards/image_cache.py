@@ -13,23 +13,20 @@ RENDER_DIR = os.path.join(CACHE_ROOT, "renders")
 TILE_DIR = os.path.join(CACHE_ROOT, "tiles")
 
 TILE_URL_TEMPLATES = [
+    "https://art.hearthstonejson.com/v1/tiles/{}.png",
     "https://wsrv.nl/?url=art.hearthstonejson.com/v1/tiles/{}.png",
     "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/tiles/{}.png",
     "https://cdn.jsdelivr.net/gh/HearthSim/hs-card-tiles@master/Tiles/{}.png",
     "https://raw.githubusercontent.com/HearthSim/hs-card-tiles/master/Tiles/{}.png",
-    "https://art.hearthstonejson.com/v1/tiles/{}.png",
 ]
 
 RENDER_URL_TEMPLATES = [
+    "https://art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
+    "https://art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
     "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
     "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
     "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
-    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
-    "https://art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
-    "https://art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
     "https://media.services.zamimg.com/v1/media/byName/hs/cards/enus/{}.png",
-    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/256x/{}.jpg",
-    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/256x/{}.jpg",
     "https://art.hearthstonejson.com/v1/256x/{}.jpg",
     "https://art.hearthstonejson.com/v1/orig/{}.png"
 ]
@@ -260,10 +257,12 @@ class CardImageManager:
                 
                 for cid in cids_to_fetch:
                     if not self.has_tile(cid):
-                        self.get_tile(cid)
+                        local_t = self.get_tile_path(cid)
+                        self._download_worker("tile", cid, local_t, f"tile_{cid}")
                     if not self.has_render(cid):
-                        self.get_render(cid)
-                    time.sleep(0.08)
+                        local_r = self.get_render_path(cid)
+                        self._download_worker("render", cid, local_r, f"render_{cid}")
+                    time.sleep(0.04)
             except Exception:
                 pass
 

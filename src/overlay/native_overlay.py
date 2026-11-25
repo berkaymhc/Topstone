@@ -530,6 +530,7 @@ class CardImpactPopup(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setFixedWidth(240)
         self.setMaximumHeight(380)
+        self.img_mgr = CardImageManager.get_instance()
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -662,6 +663,33 @@ class CardImpactPopup(QWidget):
                 mana_lbl.setStyleSheet("background: #0284c7; color: #ffffff; font-size: 8.5px; font-weight: 800; border-radius: 8px; border: none;")
                 r_box.addWidget(mana_lbl)
 
+                # Dairesel görsel baloncuk (Önizleme / Art Bubble)
+                cid = c.get("card_id", "")
+                if cid:
+                    art_lbl = QLabel()
+                    art_lbl.setFixedSize(18, 18)
+                    art_lbl.setStyleSheet("background: transparent; border: none;")
+                    pix = self.img_mgr.get_cached_tile_pixmap(cid)
+                    if not pix or pix.isNull():
+                        t_path = self.img_mgr.get_tile_path(cid)
+                        if self.img_mgr.has_tile(cid):
+                            pix = QPixmap(t_path)
+                        else:
+                            self.img_mgr.get_tile(cid)
+                    if pix and not pix.isNull():
+                        circ = QPixmap(18, 18)
+                        circ.fill(Qt.transparent)
+                        p = QPainter(circ)
+                        p.setRenderHint(QPainter.Antialiasing)
+                        p.setRenderHint(QPainter.SmoothPixmapTransform)
+                        pth = QPainterPath()
+                        pth.addEllipse(0, 0, 18, 18)
+                        p.setClipPath(pth)
+                        p.drawPixmap(0, 0, 18, 18, pix.scaled(18, 18, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+                        p.end()
+                        art_lbl.setPixmap(circ)
+                    r_box.addWidget(art_lbl)
+
                 name_lbl = QLabel(c.get("name", ""))
                 name_lbl.setStyleSheet("color: #f1f5f9; font-size: 9.5px; font-weight: 600; border: none; background: transparent;")
                 r_box.addWidget(name_lbl, 1)
@@ -683,11 +711,16 @@ class CardImpactPopup(QWidget):
         screen = QApplication.primaryScreen()
         screen_geo = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
 
-        x = preview_x - self.width() - 8
-        if x < screen_geo.left():
-            x = preview_x + preview_w + 8
-
-        y = max(screen_geo.top() + 10, min(preview_y, screen_geo.bottom() - self.height() - 10))
+        if preview_w <= 0 or preview_x <= 0:
+            x = global_pos.x() - self.width() - 8
+            if x < screen_geo.left():
+                x = global_pos.x() + 150 + 8
+            y = max(screen_geo.top() + 10, min(global_pos.y() - 30, screen_geo.bottom() - self.height() - 10))
+        else:
+            x = preview_x - self.width() - 8
+            if x < screen_geo.left():
+                x = preview_x + preview_w + 8
+            y = max(screen_geo.top() + 10, min(preview_y, screen_geo.bottom() - self.height() - 10))
         self.move(x, y)
         self.show()
 
@@ -1058,9 +1091,12 @@ class MinimalCardItem(QFrame):
             self.update()
 
     def _on_tile_signal(self, card_id: str, path: str):
-        if self.card_id and (card_id == self.card_id or card_id in self.card_id or self.card_id in card_id):
-            self._load_tile(path)
-            self.update()
+        if self.card_id:
+            c1 = self.card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
+            c2 = card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
+            if self.card_id == card_id or c1 == c2:
+                self._load_tile(path)
+                self.update()
 
     def _on_tile_ready(self, card_id, path):
         if card_id == self.card_id and os.path.exists(path):
@@ -1077,7 +1113,7 @@ class MinimalCardItem(QFrame):
     def enterEvent(self, event):
         self.is_hovered = True
         self.update()
-        if self.preview_popup and self.card_id:
+        if self.preview_popup and self.card_id and not self.card_id.startswith("CREATED_"):
             g_pos = self.mapToGlobal(QPoint(0, 0))
             self.preview_popup.show_preview(
                 self.card_id, g_pos, self.width(), self.height(), side=self.side
@@ -3565,12 +3601,13 @@ class CounterBadgeWidget(QWidget):
             pass
         self.hide()
 
-    def update_counters(self, counters: Dict[str, Any]):
+    def update_counters(self, counters: Dict[str, Any], is_friendly: bool = True):
         if not counters:
             self.hide()
             return
         
         has_any = False
+        pfx = "" if is_friendly else "Rakip "
         # 1. Rafaam Sayaç
         r_data = counters.get("rafaam")
         if r_data:
@@ -3581,7 +3618,7 @@ class CounterBadgeWidget(QWidget):
             border = "#eab308" if is_ready else "#a855f7"
             color = "#fde047" if is_ready else "#e9d5ff"
             lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"👑 Rafaam: {r_data['played']}/{r_data['total']}")
+            lbl.setText(f"👑 {pfx}Rafaam: {r_data['played']}/{r_data['total']}")
             played_ids = r_data.get("played_ids", [])
             played_names = []
             if self.card_db:
@@ -3591,7 +3628,7 @@ class CounterBadgeWidget(QWidget):
             elif played_ids:
                 played_names = [str(x) for x in played_ids]
             p_str = "\n• " + "\n• ".join(played_names) if played_names else "\n(Henüz oynanmadı)"
-            lbl.setToolTip(f"Timethief Rafaam Sayaç: {r_data['played']}/9 Oynandı\nKalan: {r_data['remaining']} Rafaam kartı\nOynananlar:{p_str}")
+            lbl.setToolTip(f"{pfx}Timethief Rafaam Sayaç: {r_data['played']}/9 Oynandı\nKalan: {r_data['remaining']} Rafaam kartı\nOynananlar:{p_str}")
             lbl.show()
         elif "rafaam" in self.labels:
             self.labels["rafaam"].hide()
@@ -3608,8 +3645,8 @@ class CounterBadgeWidget(QWidget):
             lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             abilities_list = c_data.get("abilities", [])
             ab_str = "\n• " + "\n• ".join(abilities_list) if abilities_list else "\n(Henüz yetenek tetiklenmedi)"
-            lbl.setText(f"👁️ C'Thun: {c_data['count']}/{c_data['total']}")
-            lbl.setToolTip(f"C'Thun, Eye of the Empire (4x Güçlenme)\nTetiklenen Yetenekler ({c_data['count']}/4):{ab_str}")
+            lbl.setText(f"👁️ {pfx}C'Thun: {c_data['count']}/{c_data['total']}")
+            lbl.setToolTip(f"{pfx}C'Thun, Eye of the Empire (4x Güçlenme)\nTetiklenen Yetenekler ({c_data['count']}/4):{ab_str}")
             lbl.show()
         elif "cthun_empire" in self.labels:
             self.labels["cthun_empire"].hide()
@@ -3620,8 +3657,8 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("cthun_stats")
             lbl.setStyleSheet("background: rgba(147, 51, 234, 0.2); border: 1px solid #a855f7; border-radius: 3px; color: #e9d5ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"👁️ C'Thun: {cs_data.get('attack', 6)}/{cs_data.get('health', 6)}")
-            lbl.setToolTip(f"Klasik C'Thun İstatistikleri: {cs_data.get('attack', 6)} Saldırı / {cs_data.get('health', 6)} Can")
+            lbl.setText(f"👁️ {pfx}C'Thun: {cs_data.get('attack', 6)}/{cs_data.get('health', 6)}")
+            lbl.setToolTip(f"{pfx}Klasik C'Thun İstatistikleri: {cs_data.get('attack', 6)} Saldırı / {cs_data.get('health', 6)} Can")
             lbl.show()
         elif "cthun_stats" in self.labels:
             self.labels["cthun_stats"].hide()
@@ -3632,8 +3669,8 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("cthun_shattered")
             lbl.setStyleSheet("background: rgba(168, 85, 247, 0.2); border: 1px solid #c084fc; border-radius: 3px; color: #f3e8ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"👁️ Parçalar: {csh_data['count']}/4")
-            lbl.setToolTip(f"C'Thun the Shattered: {csh_data['count']}/4 Parça Oynandı")
+            lbl.setText(f"👁️ {pfx}Parçalar: {csh_data['count']}/4")
+            lbl.setToolTip(f"{pfx}C'Thun the Shattered: {csh_data['count']}/4 Parça Oynandı")
             lbl.show()
         elif "cthun_shattered" in self.labels:
             self.labels["cthun_shattered"].hide()
@@ -3644,8 +3681,8 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("excavate")
             lbl.setStyleSheet("background: rgba(245, 158, 11, 0.2); border: 1px solid #f59e0b; border-radius: 3px; color: #fde68a; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"⛏️ Kazı: K{ex_data['tier']}")
-            lbl.setToolTip(f"Excavate Seviyesi: Kademe {ex_data['tier']}/4")
+            lbl.setText(f"⛏️ {pfx}Kazı: K{ex_data['tier']}")
+            lbl.setToolTip(f"{pfx}Excavate Seviyesi: Kademe {ex_data['tier']}/4")
             lbl.show()
         elif "excavate" in self.labels:
             self.labels["excavate"].hide()
@@ -3657,8 +3694,8 @@ class CounterBadgeWidget(QWidget):
             lbl = self._get_label("starship")
             lbl.setStyleSheet("background: rgba(14, 165, 233, 0.2); border: 1px solid #0ea5e9; border-radius: 3px; color: #bae6fd; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             arm = f" (+{st_data['armor']})" if st_data.get('armor', 0) > 0 else ""
-            lbl.setText(f"🚀 Gemi: {st_data['attack']}/{st_data['health']}{arm}")
-            lbl.setToolTip(f"Montajlanan Starship: {st_data['count']} Parça • {st_data['attack']}/{st_data['health']}{arm}")
+            lbl.setText(f"🚀 {pfx}Gemi: {st_data['attack']}/{st_data['health']}{arm}")
+            lbl.setToolTip(f"{pfx}Montajlanan Starship: {st_data['count']} Parça • {st_data['attack']}/{st_data['health']}{arm}")
             lbl.show()
         elif "starship" in self.labels:
             self.labels["starship"].hide()
@@ -4368,7 +4405,7 @@ class PlayerDeckOverlay(ResizableOverlay):
             self.wr_vs_lbl.setText(f"{vs_cls}: {vs_wr}   {vs_rec}")
         
         # 3.5 Özel Mekanik Sayaçları (Rafaam, C'Thun, Excavate, Starship, Overdrawn)
-        self.counters_bar.update_counters(p.get("counters", {}))
+        self.counters_bar.update_counters(p.get("counters", {}), is_friendly=True)
         
         # 4. Kart Listeleri
         in_deck_cards = p.get("in_deck", p.get("cards", []))
@@ -4727,7 +4764,7 @@ class OpponentDeckOverlay(ResizableOverlay):
                 self.pred_text.setText(pred_display)
             
         # Özel Mekanik Sayaçları (Rafaam, C'Thun, Excavate, Starship, Overdrawn)
-        self.counters_bar.update_counters(opp.get("counters", {}))
+        self.counters_bar.update_counters(opp.get("counters", {}), is_friendly=False)
             
         played = opp.get("played_cards", [])
         other = opp.get("other", [])
