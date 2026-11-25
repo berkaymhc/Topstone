@@ -425,7 +425,7 @@ class CardPreviewPopup(QWidget):
         curr = self.current_card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
         cid = card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
         if curr == cid or card_id == self.current_card_id:
-            self._render_pixmap(path)
+            QTimer.singleShot(0, lambda: self._render_pixmap(path))
 
     def show_preview(self, card_id: str, item_global_pos: QPoint, item_w: int, item_h: int, side: str = "left"):
         if not card_id:
@@ -1370,7 +1370,7 @@ class EndTurnTimerOverlay(QWidget):
         if not cfg.get("show_end_turn_timer", True):
             self.hide()
 
-    def update_position(self):
+    def update_position(self, is_discover_active: bool = False):
         try:
             hs_rect = get_hearthstone_window_rect()
             if hs_rect:
@@ -1394,9 +1394,14 @@ class EndTurnTimerOverlay(QWidget):
 
             # Hearthstone 16:9 tahtasında 'END TURN' / 'ENEMY TURN' butonu:
             # Buton sol kenarı: game_x + game_w * 0.785, dikey merkezi: game_y + game_h * 0.460
-            # Canlı süre sayacı tam butonun sol bitişiğinde yer alır (ASLA deste listesiyle çakışmaz):
-            tx = int(game_x + game_w * 0.782 - self.width() - 8)
-            ty = int(game_y + game_h * 0.460 - (self.height() / 2))
+            if is_discover_active:
+                # Discover/Choose One sırasında 3. kartın üzerine binmemesi için sayacı butonun hemen üst kısmına güvenle yerleştir
+                tx = int(game_x + game_w * 0.785)
+                ty = int(game_y + game_h * 0.380)
+            else:
+                # Canlı süre sayacı tam butonun sol bitişiğinde yer alır (ASLA deste listesiyle çakışmaz):
+                tx = int(game_x + game_w * 0.782 - self.width() - 8)
+                ty = int(game_y + game_h * 0.460 - (self.height() / 2))
             self.move(tx, ty)
         except Exception:
             pass
@@ -1827,10 +1832,10 @@ class DiscoverScreenOverlay(QWidget):
             game_x = wx
             game_y = wy + (wh - game_h) / 2.0
 
-        # Discover kartları Hearthstone'da ekranın ortasında dikey olarak 0.20 * game_h ile 0.65 * game_h arasındadır.
-        # Tavsiye rozetleri kartların hemen alt kısmında (0.690 * game_h) kartları engellemeyecek şekilde oturur.
-        oy = int(game_y + game_h * 0.690)
-        oh = int(max(56, min(86, game_h * 0.088)))
+        # Discover / Choose One kartları Hearthstone'da ekranın ortasında dikey olarak 0.20 * game_h ile 0.65 * game_h arasındadır.
+        # Tavsiye rozetleri kartların hemen üst taç kısmında (0.150 * game_h) kartları ve butonları engellemeyecek şekilde oturur.
+        oy = int(game_y + game_h * 0.150)
+        oh = int(max(54, min(80, game_h * 0.080)))
         self.setGeometry(int(game_x), oy, int(game_w), oh)
         self.game_w = game_w
         self.game_h = game_h
@@ -1847,70 +1852,74 @@ class DiscoverScreenOverlay(QWidget):
         if not self.advice_items:
             return
             
-        num_cards = len(self.advice_items)
-        w = self.width()
-        h = self.height()
-        ref_h = getattr(self, "game_h", h)
-        scale = min(1.0, max(0.68, ref_h / 900.0))
-        
-        card_w = int(200 * scale) if num_cards == 2 else int(160 * scale)
-        card_h = int(46 * scale)
-        card_y = max(2, int((h - card_h) / 2))
-        
-        if num_cards == 2:
-            centers_ratio = [0.380, 0.620]
-        elif num_cards <= 3:
-            # Hearthstone 16:9 Discover kartlarının birebir dikey eksenleri (Sol: 0.282, Orta: 0.500, Sağ: 0.718)
-            centers_ratio = [0.282, 0.500, 0.718][:num_cards]
-        else:
-            centers_ratio = [0.230, 0.410, 0.590, 0.770][:num_cards]
-            
-        painter = QPainter(self)
         try:
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setRenderHint(QPainter.TextAntialiasing)
+            num_cards = len(self.advice_items)
+            w = self.width()
+            h = self.height()
+            ref_h = getattr(self, "game_h", h)
+            scale = min(1.0, max(0.68, ref_h / 900.0))
             
-            for idx, adv in enumerate(self.advice_items):
-                if idx >= len(centers_ratio):
-                    break
-                cx = int(w * centers_ratio[idx])
-                rx = cx - (card_w // 2)
-                rect = QRect(rx, card_y, card_w, card_h)
+            card_w = int(200 * scale) if num_cards == 2 else int(160 * scale)
+            card_h = int(46 * scale)
+            card_y = max(2, int((h - card_h) / 2))
+            
+            if num_cards == 2:
+                centers_ratio = [0.380, 0.620]
+            elif num_cards <= 3:
+                # Hearthstone 16:9 Discover kartlarının birebir dikey eksenleri (Sol: 0.282, Orta: 0.500, Sağ: 0.718)
+                centers_ratio = [0.282, 0.500, 0.718][:num_cards]
+            else:
+                centers_ratio = [0.230, 0.410, 0.590, 0.770][:num_cards]
                 
-                pct = adv.get("percentage", 50)
-                lbl = adv.get("label", "ÖNERİ")
-                col_hex = adv.get("color", "#10b981")
-                border_hex = adv.get("border_color", "#34d399")
-                tags = adv.get("tags", ["Genel Sinerji"])
-                tags_text = " • ".join(tags[:2])
+            painter = QPainter(self)
+            try:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setRenderHint(QPainter.TextAntialiasing)
                 
-                # Arka plan kutusu (Koyu cam efektli)
-                painter.setPen(QPen(QColor(border_hex), 1.4))
-                painter.setBrush(QColor(10, 15, 26, 235))
-                painter.drawRoundedRect(rect, 6, 6)
-                
-                # Üst satır: Tavsiye Etiketi ve Yüzde / Etki
-                f_top_sz = max(7.0, 8.5 * scale)
-                f_pct_sz = max(8.5, 10.5 * scale)
-                f_sub_sz = max(6.5, 7.5 * scale)
-                
-                top_rect = QRect(rx + 8, card_y + 4, card_w - 16, int(18 * scale))
-                painter.setFont(QFont("Segoe UI", f_top_sz, QFont.Bold))
-                painter.setPen(QColor(col_hex))
-                painter.drawText(top_rect, Qt.AlignLeft | Qt.AlignVCenter, lbl)
-                
-                pct_rect = QRect(rx + 8, card_y + 3, card_w - 16, int(20 * scale))
-                painter.setFont(QFont("Segoe UI", f_pct_sz, QFont.Bold))
-                painter.setPen(QColor(col_hex))
-                painter.drawText(pct_rect, Qt.AlignRight | Qt.AlignVCenter, f"%{pct}")
-                
-                # Alt satır: Sinerji Etiketleri
-                sub_rect = QRect(rx + 8, card_y + int(23 * scale), card_w - 16, int(16 * scale))
-                painter.setFont(QFont("Segoe UI", f_sub_sz, QFont.DemiBold))
-                painter.setPen(QColor("#93c5fd"))
-                painter.drawText(sub_rect, Qt.AlignLeft | Qt.AlignVCenter, tags_text)
-        finally:
-            painter.end()
+                for idx, adv in enumerate(self.advice_items):
+                    if idx >= len(centers_ratio):
+                        break
+                    cx = int(w * centers_ratio[idx])
+                    rx = cx - (card_w // 2)
+                    rect = QRect(rx, card_y, card_w, card_h)
+                    
+                    pct = adv.get("percentage", 50)
+                    lbl = adv.get("label", "ÖNERİ")
+                    col_hex = adv.get("color", "#10b981")
+                    border_hex = adv.get("border_color", "#34d399")
+                    tags = adv.get("tags", ["Genel Sinerji"])
+                    tags_text = " • ".join(tags[:2])
+                    
+                    # Arka plan kutusu (Koyu cam efektli)
+                    painter.setPen(QPen(QColor(border_hex), 1.4))
+                    painter.setBrush(QColor(10, 15, 26, 235))
+                    painter.drawRoundedRect(rect, 6, 6)
+                    
+                    # Üst satır: Tavsiye Etiketi ve Yüzde / Etki
+                    f_top_sz = int(max(7.0, 8.5 * scale))
+                    f_pct_sz = int(max(8.5, 10.5 * scale))
+                    f_sub_sz = int(max(6.5, 7.5 * scale))
+                    
+                    top_rect = QRect(rx + 8, card_y + 4, card_w - 16, int(18 * scale))
+                    painter.setFont(QFont("Segoe UI", f_top_sz, QFont.Bold))
+                    painter.setPen(QColor(col_hex))
+                    painter.drawText(top_rect, Qt.AlignLeft | Qt.AlignVCenter, lbl)
+                    
+                    pct_rect = QRect(rx + 8, card_y + 3, card_w - 16, int(20 * scale))
+                    painter.setFont(QFont("Segoe UI", f_pct_sz, QFont.Bold))
+                    painter.setPen(QColor(col_hex))
+                    painter.drawText(pct_rect, Qt.AlignRight | Qt.AlignVCenter, f"%{pct}")
+                    
+                    # Alt satır: Sinerji Etiketleri
+                    sub_rect = QRect(rx + 8, card_y + int(23 * scale), card_w - 16, int(16 * scale))
+                    painter.setFont(QFont("Segoe UI", f_sub_sz, QFont.DemiBold))
+                    painter.setPen(QColor("#93c5fd"))
+                    painter.drawText(sub_rect, Qt.AlignLeft | Qt.AlignVCenter, tags_text)
+            finally:
+                if painter.isActive():
+                    painter.end()
+        except Exception:
+            pass
 
 
 _COIN_PIXMAP: Optional[QPixmap] = None
@@ -4305,8 +4314,18 @@ class PlayerDeckOverlay(ResizableOverlay):
         cfg = get_config().get("overlay", {})
         
         # 1. Deste Adı ve Dropdown
-        deck_name = p.get("deck_name", "Detecting Deck...")
-        if p.get("deckstring"):
+        raw_deck_name = p.get("deck_name", "Detecting Deck...")
+        is_brawl = p.get("is_brawl", False) or p.get("game_mode") == "TAVERN_BRAWL" or "Tavern Brawl" in raw_deck_name
+        is_bg = p.get("game_mode") == "BATTLEGROUNDS" or "Battlegrounds" in raw_deck_name
+
+        if is_brawl:
+            deck_name = "⚔️ Tavern Brawl"
+        elif is_bg:
+            deck_name = "⚔️ Battlegrounds"
+        else:
+            deck_name = raw_deck_name
+
+        if p.get("deckstring") and not is_brawl and not is_bg:
             self.current_deckstring = p["deckstring"]
         if self.deck_name_lbl.text() != deck_name:
             self.deck_name_lbl.setText(deck_name)
@@ -4318,7 +4337,7 @@ class PlayerDeckOverlay(ResizableOverlay):
                 idx = self.deck_selector.findText(deck_name)
                 if idx >= 0:
                     self.deck_selector.setCurrentIndex(idx)
-                    if idx < len(self.all_decks):
+                    if idx < len(self.all_decks) and not is_brawl and not is_bg:
                         self.current_deckstring = self.all_decks[idx].get("deckstring", "")
                 else:
                     self.deck_selector.addItem(deck_name)
@@ -4333,13 +4352,20 @@ class PlayerDeckOverlay(ResizableOverlay):
         
         # 3. Winrate İstatistikleri
         stats = p.get("winrate_stats", {})
-        d_wr = stats.get("deck_winrate", "56.3%")
-        d_rec = stats.get("deck_record", "9 / 7")
-        vs_cls = stats.get("vs_class", "vs Priest")
-        vs_wr = stats.get("vs_winrate", "100.0%")
-        vs_rec = stats.get("vs_record", "1 / 0")
-        self.wr_deck_lbl.setText(f"Deck's winrate: {d_wr}   {d_rec}")
-        self.wr_vs_lbl.setText(f"{vs_cls}: {vs_wr}   {vs_rec}")
+        if is_brawl:
+            self.wr_deck_lbl.setText("Özel Etkinlik Modu")
+            self.wr_vs_lbl.setText("⚔️ Tavern Brawl")
+        elif is_bg:
+            self.wr_deck_lbl.setText("Savaş Meydanı")
+            self.wr_vs_lbl.setText("⚔️ Battlegrounds")
+        else:
+            d_wr = stats.get("deck_winrate", "56.3%")
+            d_rec = stats.get("deck_record", "9 / 7")
+            vs_cls = stats.get("vs_class", "vs Priest")
+            vs_wr = stats.get("vs_winrate", "100.0%")
+            vs_rec = stats.get("vs_record", "1 / 0")
+            self.wr_deck_lbl.setText(f"Deck's winrate: {d_wr}   {d_rec}")
+            self.wr_vs_lbl.setText(f"{vs_cls}: {vs_wr}   {vs_rec}")
         
         # 3.5 Özel Mekanik Sayaçları (Rafaam, C'Thun, Excavate, Starship, Overdrawn)
         self.counters_bar.update_counters(p.get("counters", {}))
@@ -4363,11 +4389,16 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.card_items.clear()
             
         # In Deck Bölümü
-        total_remaining = p.get("total_remaining", deck_size)
-        if deck_size > total_remaining and total_remaining > 0:
-            self.sec_in_deck.set_title(f"IN DECK ({total_remaining} / {deck_size})")
+        if is_brawl and p.get("is_dynamic_deck", False):
+            self.sec_in_deck.set_title(f"GÖRÜLEN KARTLAR ({len(in_deck_cards)})")
+        elif is_bg:
+            self.sec_in_deck.set_title("BATTLEGROUNDS")
         else:
-            self.sec_in_deck.set_title(f"IN DECK ({deck_size})")
+            total_remaining = p.get("total_remaining", deck_size)
+            if deck_size > total_remaining and total_remaining > 0:
+                self.sec_in_deck.set_title(f"IN DECK ({total_remaining} / {deck_size})")
+            else:
+                self.sec_in_deck.set_title(f"IN DECK ({deck_size})")
         self.sec_in_deck.clear_content()
         for c in in_deck_cards:
             w = MinimalCardItem(
@@ -4926,11 +4957,12 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                     opponent_overlay.hide()
                     
             # 3. End Turn Canlı Süre Sayacı (Yalnızca tur aşamasında, mulligan değilken)
+            disc_active = getattr(game_state, "discover_active", False)
             if is_in_game and not game_state.mulligan_active and game_state.turn > 0 and cfg.get("show_end_turn_timer", True):
                 turn_start = game_state.turn_start_time
                 is_friendly = (game_state.active_player_id == game_state.friendly_id)
                 turn_timeout = getattr(game_state, "turn_timeout", 75)
-                end_turn_timer.update_position()
+                end_turn_timer.update_position(is_discover_active=disc_active)
                 end_turn_timer.update_time(turn_start, is_friendly, turn_timeout)
             else:
                 if end_turn_timer.isVisible():

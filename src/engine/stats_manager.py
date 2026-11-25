@@ -298,7 +298,8 @@ class StatsManager:
         result: str,
         deck_signature: str = "",
         deck_id: str = "",
-        cards: Dict[Any, int] = None
+        cards: Dict[Any, int] = None,
+        game_mode: str = "TOURNAMENT"
     ):
         """Maç sonucunu içerik imzasına bağlayarak kaydeder (result: 'WON' veya 'LOST')."""
         if not deck_name or deck_name == "Detecting Deck...":
@@ -309,6 +310,24 @@ class StatsManager:
             opp_cls = "PRIEST"
             
         is_win = (result.upper() in ("WON", "WIN"))
+
+        # Tavern Brawl veya Battlegrounds ise constructed deste istatistiklerine karıştırma!
+        if game_mode in ("TAVERN_BRAWL", "BATTLEGROUNDS") or deck_name in ("Tavern Brawl", "Battlegrounds", "⚔️ Tavern Brawl", "⚔️ Battlegrounds") or str(deck_id) in ("TAVERN_BRAWL", "BATTLEGROUNDS"):
+            history = self.stats.setdefault("history", [])
+            history.append({
+                "timestamp": time.time(),
+                "deck_signature": str(deck_id) or "BRAWL",
+                "deck_id": str(deck_id) or "BRAWL",
+                "deck_name": deck_name or "Tavern Brawl",
+                "friendly_class": friendly_class,
+                "opponent_class": opp_cls,
+                "result": "WON" if is_win else "LOST",
+                "game_mode": game_mode
+            })
+            if len(history) > 200:
+                self.stats["history"] = history[-200:]
+            self._save()
+            return
         
         sig, deck_data = self._resolve_deck_entry(deck_name, deck_signature, deck_id, cards)
         if deck_data is None:
@@ -360,6 +379,26 @@ class StatsManager:
         cards: Dict[Any, int] = None
     ) -> Dict[str, str]:
         """Deck overlay'in başlığında gösterilmek üzere winrate formatı döner."""
+        if deck_name in ("Tavern Brawl", "⚔️ Tavern Brawl") or str(deck_id) == "TAVERN_BRAWL":
+            return {
+                "deck_winrate": "BRAWL",
+                "deck_record": "",
+                "vs_class": "Tavern Brawl",
+                "vs_winrate": "Özel Mod",
+                "vs_record": "",
+                "deck_signature": "TAVERN_BRAWL",
+                "deck_name": "Tavern Brawl"
+            }
+        if deck_name in ("Battlegrounds", "⚔️ Battlegrounds") or str(deck_id) == "BATTLEGROUNDS":
+            return {
+                "deck_winrate": "BG",
+                "deck_record": "",
+                "vs_class": "Battlegrounds",
+                "vs_winrate": "Savaş Meydanı",
+                "vs_record": "",
+                "deck_signature": "BATTLEGROUNDS",
+                "deck_name": "Battlegrounds"
+            }
         sig, deck_data = self._resolve_deck_entry(deck_name, deck_signature, deck_id, cards)
         w = deck_data.get("wins", 0)
         l = deck_data.get("losses", 0)

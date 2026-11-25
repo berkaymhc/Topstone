@@ -193,39 +193,57 @@ def get_all_decks(logs_dir: str):
     return []
 
 def get_latest_queued_deck(logs_dir: str):
-    """Decks.log'daki en son 'Finding Game With Deck:' satırını bulur."""
-    session_dirs = [d for d in os.listdir(logs_dir) if d.startswith("Hearthstone_")]
-    session_dirs.sort(reverse=True)
-    for s in session_dirs:
-        candidate = os.path.join(logs_dir, s, "Decks.log")
-        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
-            with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
-                lines = f.readlines()
-            # Tersten ara
-            for i in range(len(lines) - 1, -1, -1):
-                if "Finding Game With Deck:" in lines[i]:
-                    cur_name = None
-                    cur_deck_id = None
-                    for j in range(i + 1, min(i + 8, len(lines))):
-                        line = lines[j].strip()
-                        parts = line.split(" ", 2)
-                        content = parts[2] if len(parts) >= 3 and parts[0] in ("D", "I", "W", "E") else line
-                        if content.startswith("### "):
-                            cur_name = content.replace("### ", "").strip()
-                        elif content.startswith("# Deck ID:"):
-                            cur_deck_id = content.replace("# Deck ID:", "").strip()
-                        elif content.startswith("AAE") and cur_name:
-                            try:
-                                parsed = parse_deckstring(content.strip())
-                                return {
-                                    "id": cur_deck_id or cur_name,
-                                    "name": cur_name,
-                                    "hero_class": get_deck_class_from_parsed(parsed),
-                                    "deckstring": content.strip(),
-                                    "cards": parsed["cards"]
-                                }
-                            except Exception:
-                                pass
+    """Decks.log'daki en son 'Finding Game With Deck:' satırını bulur. Kahraman kuyruğu varsa (Tavern Brawl / BG) deste döndürmez."""
+    try:
+        session_dirs = [d for d in os.listdir(logs_dir) if d.startswith("Hearthstone_")]
+        session_dirs.sort(reverse=True)
+        if not session_dirs:
+            return None
+        latest_session = session_dirs[0]
+        candidate = os.path.join(logs_dir, latest_session, "Decks.log")
+        if not (os.path.exists(candidate) and os.path.getsize(candidate) > 0):
+            return None
+            
+        with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
+            lines = f.readlines()
+            
+        last_hero_queue_idx = -1
+        last_deck_queue_idx = -1
+        for idx, line in enumerate(lines):
+            if "Finding Game With Hero:" in line:
+                last_hero_queue_idx = idx
+            elif "Finding Game With Deck:" in line:
+                last_deck_queue_idx = idx
+                
+        # Eğer oyuncu en son Hero ile sıraya girdiyse (Tavern Brawl / BG) eski oturumların desteleri asla yüklenemez!
+        if last_hero_queue_idx > last_deck_queue_idx and last_hero_queue_idx >= 0:
+            return None
+            
+        if last_deck_queue_idx >= 0:
+            cur_name = None
+            cur_deck_id = None
+            for j in range(last_deck_queue_idx + 1, min(last_deck_queue_idx + 8, len(lines))):
+                line = lines[j].strip()
+                parts = line.split(" ", 2)
+                content = parts[2] if len(parts) >= 3 and parts[0] in ("D", "I", "W", "E") else line
+                if content.startswith("### "):
+                    cur_name = content.replace("### ", "").strip()
+                elif content.startswith("# Deck ID:"):
+                    cur_deck_id = content.replace("# Deck ID:", "").strip()
+                elif content.startswith("AAE") and cur_name:
+                    try:
+                        parsed = parse_deckstring(content.strip())
+                        return {
+                            "id": cur_deck_id or cur_name,
+                            "name": cur_name,
+                            "hero_class": get_deck_class_from_parsed(parsed),
+                            "deckstring": content.strip(),
+                            "cards": parsed["cards"]
+                        }
+                    except Exception:
+                        pass
+    except Exception:
+        pass
     return None
 
 def get_latest_screen_mode(logs_dir: str) -> str:
@@ -263,6 +281,12 @@ def decks_log_watcher(logs_dir: str, game_state: GameState):
                     finding_game = True
                     cur_name = None
                     cur_deck_id = None
+                elif "Finding Game With Hero:" in content:
+                    finding_game = False
+                    cur_name = None
+                    cur_deck_id = None
+                    print(f"[Decks.log] Oyuna Kahraman Seçimi ile Girildi (Özel Mod / Brawl): {content.strip()}")
+                    game_state.set_hero_queued_mode()
                 elif finding_game and content.startswith("### "):
                     cur_name = content.replace("### ", "").strip()
                 elif finding_game and content.startswith("# Deck ID:"):
@@ -320,20 +344,37 @@ def loading_screen_watcher(logs_dir: str, game_state: GameState):
         try:
             tailer = LogTailer(logs_dir)
             for line in tailer.tail("LoadingScreen.log", poll_interval=0.20, from_end=True):
+                prev_mode = None
+                curr_mode = None
+                if "prevMode=" in line:
+                    try:
+                        prev_mode = line.split("prevMode=")[1].split()[0]
+                    except Exception:
+                        pass
                 if "currMode=" in line:
-                    parts = line.split("currMode=")
-                    if len(parts) > 1:
-                        mode = parts[1].strip().split()[0]
-                        game_state.set_screen_mode(mode)
-                        if mode == "JOURNAL":
-                            now = time.time()
-                            if now - last_journal_scan > 3.0:
-                                last_journal_scan = now
-                                threading.Thread(target=trigger_journal_quest_sync, daemon=True).start()
+                    try:
+                        curr_mode = line.split("currMode=")
+                        if len(curr_mode) > 1:
+                            curr_mode = curr_mode[1].strip().split()[0]
+                    except Exception:
+                        pass
+
+                if curr_mode:
+                    game_state.set_screen_mode(curr_mode, prev_mode=prev_mode)
+                    if curr_mode == "JOURNAL":
+                        now = time.time()
+                        if now - last_journal_scan > 3.0:
+                            last_journal_scan = now
+                            threading.Thread(target=trigger_journal_quest_sync, daemon=True).start()
+                elif prev_mode and "nextMode=GAMEPLAY" in line:
+                    game_state.set_screen_mode("GAMEPLAY", prev_mode=prev_mode)
+
                 if "BoardStandardGame" in line:
-                    game_state.game_format = "STANDARD"
+                    if not getattr(game_state, "is_brawl", False):
+                        game_state.game_format = "STANDARD"
                 elif "BoardWildGame" in line:
-                    game_state.game_format = "WILD"
+                    if not getattr(game_state, "is_brawl", False):
+                        game_state.game_format = "WILD"
         except Exception:
             time.sleep(1)
 

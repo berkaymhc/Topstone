@@ -37,7 +37,7 @@ class GameState:
         self.deck_id: str = ""
         self.deck_signature: str = ""
         self.deck_cards_dict: Dict[int, int] = {}
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.reset()
         self._listeners = []
 
@@ -83,7 +83,13 @@ class GameState:
             self.discover_advice: List[Dict[str, Any]] = []
             self.discover_start_time: float = 0.0
             self.screen_mode = "TOURNAMENT"
+            self.prev_screen_mode = ""
+            self.game_mode = "TOURNAMENT"
+            self.game_type = "GT_RANKED"
             self.game_format = "STANDARD"
+            self.is_brawl = False
+            self.is_dynamic_deck = False
+            self.dynamic_drawn_cards: Dict[str, int] = {}
             
             # Anlık Kullanılabilir Mana ve Yetkili Deste Sayacı
             self.mana_resources = 1
@@ -145,7 +151,26 @@ class GameState:
             self.entities.clear()
             
             # Başlangıç destesi varsa kalan kartları başlangıç kopyasına eşitle
-            self.remaining_deck = dict(self.initial_deck)
+            if getattr(self, "is_brawl", False) or getattr(self, "game_mode", "") == "TAVERN_BRAWL":
+                self.deck_name = "Tavern Brawl"
+                self.deck_id = "TAVERN_BRAWL"
+                self.game_format = "BRAWL"
+                self.is_brawl = True
+                self.is_dynamic_deck = True
+                self.initial_deck.clear()
+                self.remaining_deck.clear()
+                self.deck_created_cards.clear()
+                self.dynamic_drawn_cards.clear()
+            elif getattr(self, "game_mode", "") == "BATTLEGROUNDS":
+                self.deck_name = "Battlegrounds"
+                self.deck_id = "BATTLEGROUNDS"
+                self.game_format = "BATTLEGROUNDS"
+                self.initial_deck.clear()
+                self.remaining_deck.clear()
+                self.dynamic_drawn_cards.clear()
+            else:
+                self.remaining_deck = dict(self.initial_deck)
+                self.dynamic_drawn_cards.clear()
             self.friendly_deck_count = None
             self.friendly_hand_count = None
             
@@ -1018,16 +1043,31 @@ class GameState:
             self.friendly_hand_count = len(self.player_hand_cards)
         self.notify()
 
-    def set_screen_mode(self, mode: str):
+    def set_screen_mode(self, mode: str, prev_mode: Optional[str] = None):
         """Hearthstone'un güncel ekran modunu günceller (HUB, TOURNAMENT, GAMEPLAY vb.)."""
         with self.lock:
             old_mode = self.screen_mode
             self.screen_mode = mode
-            if mode in ("TOURNAMENT", "HUB", "COLLECTIONMANAGER", "DRAFT") and self.game_status in ("IN_GAME", "MATCH_OVER"):
+            if prev_mode:
+                self.prev_screen_mode = prev_mode
+            if prev_mode == "TAVERN_BRAWL" or mode == "TAVERN_BRAWL":
+                self.set_brawl_mode()
+            elif prev_mode == "BACON" or mode == "BACON":
+                self.set_battlegrounds_mode()
+
+            if mode in ("TOURNAMENT", "HUB", "COLLECTIONMANAGER", "DRAFT", "TAVERN_BRAWL", "BACON") and self.game_status in ("IN_GAME", "MATCH_OVER"):
                 self.game_status = "WAITING"
                 self.friendly_deck_count = None
                 self.friendly_hand_count = None
-                self.remaining_deck = dict(self.initial_deck)
+                if mode == "TOURNAMENT":
+                    self.game_mode = "TOURNAMENT"
+                    self.is_brawl = False
+                    self.is_dynamic_deck = False
+                    self.remaining_deck = dict(self.initial_deck)
+                elif mode == "TAVERN_BRAWL":
+                    self.set_brawl_mode()
+                elif mode == "BACON":
+                    self.set_battlegrounds_mode()
                 self.player_hand.clear()
                 self.player_hand_cards.clear()
                 self.player_other_cards.clear()
@@ -1043,6 +1083,74 @@ class GameState:
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()
                 self.opponent_hand_count = 0
+        self.notify()
+
+    def set_brawl_mode(self, brawl_deck_name: Optional[str] = None):
+        """Tavern Brawl moduna geçildiğinde desteyi Tavern Brawl olarak ayarlar."""
+        with self.lock:
+            self.game_mode = "TAVERN_BRAWL"
+            self.game_format = "BRAWL"
+            self.is_brawl = True
+            b_name = brawl_deck_name or "Tavern Brawl"
+            self.deck_name = b_name
+            self.deck_id = "TAVERN_BRAWL"
+            self.deck_signature = "TAVERN_BRAWL"
+            if not brawl_deck_name:
+                self.is_dynamic_deck = True
+                self.initial_deck.clear()
+                self.remaining_deck.clear()
+                self.deck_created_cards.clear()
+                self.dynamic_drawn_cards.clear()
+        self.notify()
+
+    def set_battlegrounds_mode(self):
+        """Battlegrounds moduna geçildiğinde durumu ayarlar."""
+        with self.lock:
+            self.game_mode = "BATTLEGROUNDS"
+            self.game_format = "BATTLEGROUNDS"
+            self.deck_name = "Battlegrounds"
+            self.deck_id = "BATTLEGROUNDS"
+            self.is_brawl = False
+            self.is_dynamic_deck = False
+            self.initial_deck.clear()
+            self.remaining_deck.clear()
+            self.deck_created_cards.clear()
+            self.dynamic_drawn_cards.clear()
+        self.notify()
+
+    def set_hero_queued_mode(self):
+        """Decks.log'da 'Finding Game With Hero:' görüldüğünde çağrılır."""
+        with self.lock:
+            if self.screen_mode in ("TAVERN_BRAWL", "GAMEPLAY") or getattr(self, "prev_screen_mode", "") == "TAVERN_BRAWL":
+                self.set_brawl_mode()
+            elif self.screen_mode in ("BACON", "BATTLEGROUNDS") or getattr(self, "prev_screen_mode", "") == "BACON":
+                self.set_battlegrounds_mode()
+            else:
+                self.is_dynamic_deck = True
+                self.deck_name = "Özel Mod"
+                self.deck_id = "HERO_MODE"
+                self.initial_deck.clear()
+                self.remaining_deck.clear()
+        self.notify()
+
+    def set_game_type(self, gt: str):
+        """Power.log'dan GameType tespit edildiğinde çağrılır."""
+        with self.lock:
+            self.game_type = gt
+            if gt in ("GT_TAVERNBRAWL", "GT_TB_1P_VS_AI", "GT_TB_2P_CO_OP", "GT_FSG_BRAWL_VS_FRIEND", "GT_FSG_BRAWL", "GT_FSG_BRAWL_1P_VS_AI", "GT_FSG_BRAWL_2P_CO_OP"):
+                self.set_brawl_mode()
+            elif gt in ("GT_BATTLEGROUNDS", "GT_BATTLEGROUNDS_FRIENDLY", "GT_BATTLEGROUNDS_DUO"):
+                self.set_battlegrounds_mode()
+            elif gt == "GT_ARENA":
+                self.game_mode = "ARENA"
+                self.game_format = "ARENA"
+                self.is_brawl = False
+            elif gt == "GT_RANKED":
+                self.game_mode = "RANKED"
+                self.is_brawl = False
+            elif gt == "GT_CASUAL":
+                self.game_mode = "CASUAL"
+                self.is_brawl = False
         self.notify()
 
     def friendly_card_removed_from_hand(self, entity_id: int, new_zone: str, card_id: str = ""):
@@ -1183,20 +1291,25 @@ class GameState:
                 result,
                 deck_signature=getattr(self, "deck_signature", ""),
                 deck_id=getattr(self, "deck_id", ""),
-                cards=getattr(self, "deck_cards_dict", {})
+                cards=getattr(self, "deck_cards_dict", {}),
+                game_mode=getattr(self, "game_mode", "TOURNAMENT")
             )
             is_win = (result.upper() in ("WON", "WIN"))
-            is_ranked = (self.game_format != "CASUAL")
+            is_ranked = (getattr(self, "game_mode", "") == "RANKED" or self.game_format != "CASUAL")
             if hasattr(self, "quests_mgr") and self.quests_mgr:
                 self.quests_mgr.on_game_completed(f_cls, is_win, is_ranked)
         self.notify()
 
     def card_drawn_by_friendly(self, card_id: str):
-        """Oyuncu kendi destesinden kart çektiğinde destedeki sayıyı azaltır."""
+        """Oyuncu kendi destesinden kart çektiğinde destedeki sayıyı azaltır veya dinamik desteye ekler."""
         with self.lock:
-            matched = self._find_matching_deck_cid(card_id)
-            if matched and self.remaining_deck.get(matched, 0) > 0:
-                self.remaining_deck[matched] -= 1
+            if getattr(self, "is_dynamic_deck", False) and not self.initial_deck:
+                if card_id and not card_id.startswith("HERO_") and "COIN" not in card_id.upper():
+                    self.dynamic_drawn_cards[card_id] = self.dynamic_drawn_cards.get(card_id, 0) + 1
+            else:
+                matched = self._find_matching_deck_cid(card_id)
+                if matched and self.remaining_deck.get(matched, 0) > 0:
+                    self.remaining_deck[matched] -= 1
         self.notify()
 
     def card_played_by_opponent(self, card_id: str):
@@ -1235,32 +1348,53 @@ class GameState:
             
             # 1. In Deck: Destede kalan kartlar
             cards_view = []
-            all_cids = list(self.initial_deck.keys()) if self.initial_deck else list(self.remaining_deck.keys())
-            for cid in all_cids:
-                init_cnt = self.initial_deck.get(cid, 0)
-                rem_cnt = self.remaining_deck.get(cid, 0)
-                drawn_cnt = max(0, init_cnt - rem_cnt)
-                
-                cinfo = self.card_db.get_by_id(cid)
-                name = cinfo.get("name", cid) if cinfo else cid
-                cost = cinfo.get("cost", 0) if cinfo else 0
-                rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
-                cset = cinfo.get("set", "") if cinfo else ""
-                prob = min(100.0, max(0.0, round((rem_cnt / total_for_prob * 100), 1))) if (total_for_prob > 0 and rem_cnt > 0) else 0.0
-                
-                cards_view.append({
-                    "card_id": cid,
-                    "name": name,
-                    "cost": cost,
-                    "count": rem_cnt,
-                    "initial_count": init_cnt,
-                    "drawn_count": drawn_cnt,
-                    "is_drawn": rem_cnt == 0,
-                    "is_created": False,
-                    "rarity": rarity,
-                    "set": cset,
-                    "probability": prob
-                })
+            if getattr(self, "is_dynamic_deck", False) and not self.initial_deck:
+                for cid, cnt in self.dynamic_drawn_cards.items():
+                    cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    name = cinfo.get("name", cid) if cinfo else cid
+                    cost = cinfo.get("cost", 0) if cinfo else 0
+                    rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
+                    cset = cinfo.get("set", "") if cinfo else ""
+                    cards_view.append({
+                        "card_id": cid,
+                        "name": name,
+                        "cost": cost,
+                        "count": cnt,
+                        "initial_count": cnt,
+                        "drawn_count": cnt,
+                        "is_drawn": False,
+                        "is_created": False,
+                        "rarity": rarity,
+                        "set": cset,
+                        "probability": 0.0
+                    })
+            else:
+                all_cids = list(self.initial_deck.keys()) if self.initial_deck else list(self.remaining_deck.keys())
+                for cid in all_cids:
+                    init_cnt = self.initial_deck.get(cid, 0)
+                    rem_cnt = self.remaining_deck.get(cid, 0)
+                    drawn_cnt = max(0, init_cnt - rem_cnt)
+                    
+                    cinfo = self.card_db.get_by_id(cid)
+                    name = cinfo.get("name", cid) if cinfo else cid
+                    cost = cinfo.get("cost", 0) if cinfo else 0
+                    rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
+                    cset = cinfo.get("set", "") if cinfo else ""
+                    prob = min(100.0, max(0.0, round((rem_cnt / total_for_prob * 100), 1))) if (total_for_prob > 0 and rem_cnt > 0) else 0.0
+                    
+                    cards_view.append({
+                        "card_id": cid,
+                        "name": name,
+                        "cost": cost,
+                        "count": rem_cnt,
+                        "initial_count": init_cnt,
+                        "drawn_count": drawn_cnt,
+                        "is_drawn": rem_cnt == 0,
+                        "is_created": False,
+                        "rarity": rarity,
+                        "set": cset,
+                        "probability": prob
+                    })
 
             # Desteye sonradan eklenen kartlar (Created by Azalina Soulsever, Bombs vb.)
             for cid, cnt in self.deck_created_cards.items():
@@ -1611,6 +1745,8 @@ class GameState:
             return {
                 "status": self.game_status,
                 "screen_mode": self.screen_mode,
+                "game_mode": getattr(self, "game_mode", "TOURNAMENT"),
+                "game_type": getattr(self, "game_type", "GT_RANKED"),
                 "game_format": self.game_format,
                 "has_coin": self.has_coin,
                 "turn": self.turn,
@@ -1631,6 +1767,9 @@ class GameState:
                     "hero": self.friendly_hero,
                     "deck_name": self.deck_name,
                     "deckstring": self.deckstring,
+                    "is_brawl": getattr(self, "is_brawl", False),
+                    "is_dynamic_deck": getattr(self, "is_dynamic_deck", False),
+                    "game_mode": getattr(self, "game_mode", "TOURNAMENT"),
                     "total_remaining": effective_deck_size,
                     "cards": cards_view,
                     "in_deck": cards_view,

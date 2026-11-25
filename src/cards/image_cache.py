@@ -25,10 +25,11 @@ RENDER_URL_TEMPLATES = [
     "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
     "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
     "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
-    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/256x/{}.jpg",
-    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/256x/{}.jpg",
     "https://art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
     "https://art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
+    "https://media.services.zamimg.com/v1/media/byName/hs/cards/enus/{}.png",
+    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/256x/{}.jpg",
+    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/256x/{}.jpg",
     "https://art.hearthstonejson.com/v1/256x/{}.jpg",
     "https://art.hearthstonejson.com/v1/orig/{}.png"
 ]
@@ -243,17 +244,16 @@ class CardImageManager:
                 std_sets = {
                     "CORE", "RETURN_OF_THE_LICH_KING", "BATTLE_OF_THE_BANDS", "TITANS",
                     "WILD_WEST", "WHIZBANGS_WORKSHOP", "ISLAND_VACATION", "SPACE",
-                    "THE_GREAT_DARK_BEYOND", "ESCAPEFROM_VIOLET_HOLD", "EVENT", "STARCRAFT"
+                    "THE_GREAT_DARK_BEYOND", "ESCAPEFROM_VIOLET_HOLD", "EVENT", "STARCRAFT",
+                    "EMERALD_DREAM", "CATACLYSM", "TIME_TRAVEL", "BE"
                 }
                 cids_to_fetch = []
                 for c in all_cards:
                     cid = str(c.get("id", ""))
-                    is_special_or_std = (
-                        c.get("collectible") and (
-                            c.get("set") in std_sets or 
-                            cid.startswith(("BE_", "EDR_", "GDB_", "JAIL_", "TIME_", "SC_", "END_", "CATA_", "CAP_"))
-                        )
-                    ) or (cid.startswith("TIME_005t") and not cid.endswith("e"))
+                    is_special_prefix = cid.startswith(("BE_", "EDR_", "GDB_", "JAIL_", "TIME_", "SC_", "END_", "CATA_", "CAP_"))
+                    is_std_set = c.get("set") in std_sets
+                    is_token = cid.endswith(("t", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "te"))
+                    is_special_or_std = is_special_prefix or (is_std_set and (c.get("collectible") or is_token))
                     if is_special_or_std:
                         if cid and (not self.has_tile(cid) or not self.has_render(cid)):
                             cids_to_fetch.append(cid)
@@ -321,9 +321,13 @@ class CardImageManager:
             except Exception:
                 pass
 
-            # 2. Varsa callback fonksiyonlarını çağır
+            # 2. Varsa callback fonksiyonlarını GUI thread'inde güvenle çağır
             for cb in cbs:
                 try:
-                    cb(card_id, dest_path)
+                    from PySide6.QtCore import QTimer
+                    QTimer.singleShot(0, lambda c=cb, cid=card_id, dp=dest_path: c(cid, dp))
                 except Exception:
-                    pass
+                    try:
+                        cb(card_id, dest_path)
+                    except Exception:
+                        pass

@@ -203,6 +203,8 @@ class PowerParser:
     def _refresh_active_deck(self):
         """Yeni maç başladığında Decks.log'daki en güncel 'Finding Game With Deck:' destesini yükler."""
         try:
+            if getattr(self.state, "is_brawl", False) or getattr(self.state, "game_mode", "") in ("TAVERN_BRAWL", "BATTLEGROUNDS", "MERCENARIES"):
+                return
             from main import get_latest_queued_deck
             latest = get_latest_queued_deck(self.logs_dir)
             if latest:
@@ -213,6 +215,8 @@ class PowerParser:
 
     def _validate_and_realign_friendly_deck(self):
         """Kahraman sınıfı açığa çıktığında deste sınıfı ile kahraman sınıfının uyumunu denetler ve gerekirse düzeltir."""
+        if getattr(self.state, "is_brawl", False) or getattr(self.state, "game_mode", "") in ("TAVERN_BRAWL", "BATTLEGROUNDS", "MERCENARIES") or getattr(self.state, "is_dynamic_deck", False):
+            return
         friendly_class = (self.state.friendly_hero.get("class") or "").upper()
         if not friendly_class or friendly_class == "UNKNOWN":
             return
@@ -290,6 +294,8 @@ class PowerParser:
 
     def _match_deck_from_drawn_cards(self):
         """Çekilen kartlar ile Decks.log'daki kayıtlı desteleri karşılaştırarak desteyi otomatik tespit eder."""
+        if getattr(self.state, "is_brawl", False) or getattr(self.state, "game_mode", "") in ("TAVERN_BRAWL", "BATTLEGROUNDS", "MERCENARIES") or getattr(self.state, "is_dynamic_deck", False):
+            return
         # Eğer aktif deste zaten tanımlanmış ve geçerli bir deste ise, kesinlikle ezme!
         if self.state.initial_deck and self.state.deck_name and self.state.deck_name not in ("Seçili Deste", "Bilinmeyen Deste", ""):
             return
@@ -359,7 +365,12 @@ class PowerParser:
             self.recent_friendly_hand_cards.clear()
             self.recent_friendly_summons.clear()
             self.state.clear_discover_choices()
-            self._refresh_active_deck()
+            if getattr(self.state, "is_brawl", False) or getattr(self.state, "game_mode", "") == "TAVERN_BRAWL" or getattr(self.state, "screen_mode", "") == "TAVERN_BRAWL":
+                self.state.set_brawl_mode()
+            elif getattr(self.state, "game_mode", "") == "BATTLEGROUNDS" or getattr(self.state, "screen_mode", "") == "BACON":
+                self.state.set_battlegrounds_mode()
+            else:
+                self._refresh_active_deck()
             self.state.reset_for_new_game()
             self.entities.clear()
             self.hero_entity_to_player.clear()
@@ -862,6 +873,27 @@ class PowerParser:
             return
 
         # 2. PlayerID ve Oyuncu İsmi Tanımı (GameState.DebugPrintGame)
+        if "GameType=" in line:
+            m_gt = re.search(r'GameType=(GT_[A-Z0-9_]+)', line)
+            if m_gt:
+                gt = m_gt.group(1)
+                self.state.set_game_type(gt)
+            return
+
+        if "FormatType=" in line:
+            m_ft = re.search(r'FormatType=(FT_[A-Z0-9_]+)', line)
+            if m_ft:
+                ft = m_ft.group(1)
+                fmt_map = {
+                    "FT_STANDARD": "STANDARD",
+                    "FT_WILD": "WILD",
+                    "FT_CLASSIC": "CLASSIC",
+                    "FT_TWIST": "TWIST"
+                }
+                if ft in fmt_map and not getattr(self.state, "is_brawl", False):
+                    self.state.game_format = fmt_map[ft]
+            return
+
         if "PlayerID=" in line and "PlayerName=" in line:
             m_gp = self.re_game_player.search(line)
             if m_gp:
