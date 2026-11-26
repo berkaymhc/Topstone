@@ -332,6 +332,22 @@ class GameState:
         """Oyun motorunun zone=DECK varlık sayımından gelen kesin deste büyüklüğünü ayarlar."""
         with self.lock:
             self.friendly_deck_count = max(0, count)
+            if self.friendly_deck_count == 0 and self.game_status == "IN_GAME":
+                for cid in self.remaining_deck:
+                    self.remaining_deck[cid] = 0
+                self.deck_created_cards.clear()
+        self.notify()
+
+    def record_fatigue(self, is_friendly: bool = True):
+        """Yorgunluk (Fatigue) hasarı alındığında destenin tükendiğini kesinleştirir."""
+        with self.lock:
+            if is_friendly:
+                self.friendly_deck_count = 0
+                for cid in self.remaining_deck:
+                    self.remaining_deck[cid] = 0
+                self.deck_created_cards.clear()
+            else:
+                self.opponent_deck_count = 0
         self.notify()
 
     def update_entity_card(self, entity_id: int, card_id: str = "", card_name: str = ""):
@@ -388,12 +404,13 @@ class GameState:
             self.discover_start_time = 0.0
         self.notify()
 
-    def _find_matching_deck_cid(self, card_id: str) -> Optional[str]:
+    def _find_matching_deck_cid(self, card_id: str, target_dict: Optional[Dict[str, int]] = None) -> Optional[str]:
         """Kart kimliğini (Core, Vanilla, Wonders, Forged ve isim varyasyonları dahil) destedeki kimlikle eşleştirir."""
         if not card_id:
             return None
+        deck = target_dict if target_dict is not None else self.remaining_deck
         # 1. Doğrudan eşleşme
-        if card_id in self.remaining_deck:
+        if card_id in deck:
             return card_id
             
         # 2. Ön ek varyasyonları (CORE_, VAN_, WON_, TB_Champs_)
@@ -404,32 +421,33 @@ class GameState:
                 raw_id = card_id[len(pfx):]
                 break
 
-        if raw_id in self.remaining_deck:
+        if raw_id in deck:
             return raw_id
             
         for pfx in prefixes:
-            if (pfx + raw_id) in self.remaining_deck:
+            if (pfx + raw_id) in deck:
                 return pfx + raw_id
 
         # 3. Forged ve Token Eklerini Temizleme (_t, t1, e1 vb.)
         import re
         stripped_id = re.sub(r'(_t\d*|t\d*|_e\d*|e\d*)$', '', card_id)
         if stripped_id and stripped_id != card_id:
-            if stripped_id in self.remaining_deck:
+            if stripped_id in deck:
                 return stripped_id
             for pfx in prefixes:
                 alt = pfx + stripped_id
-                if alt in self.remaining_deck:
+                if alt in deck:
                     return alt
 
         # 4. İsim bazlı eşleştirme fallback'i (Her türlü reprint, promo, core ve vanilla varyasyonunu %100 çözer)
-        cinfo = self.card_db.get_by_id(card_id)
-        if cinfo and cinfo.get("name"):
-            target_name = cinfo.get("name", "").strip().lower()
-            for dcid in self.remaining_deck.keys():
-                dinfo = self.card_db.get_by_id(dcid)
-                if dinfo and dinfo.get("name", "").strip().lower() == target_name:
-                    return dcid
+        if self.card_db:
+            cinfo = self.card_db.get_by_id(card_id)
+            if cinfo and cinfo.get("name"):
+                target_name = cinfo.get("name", "").strip().lower()
+                for dcid in deck.keys():
+                    dinfo = self.card_db.get_by_id(dcid)
+                    if dinfo and dinfo.get("name", "").strip().lower() == target_name:
+                        return dcid
 
         return None
 
@@ -869,13 +887,23 @@ class GameState:
         self.notify()
 
     def record_overdrawn_card(self, card_id: str, is_friendly: bool = False, name: str = ""):
-        """El doluyken desteden çekilip yakılan (Overdrawn) kartı kaydeder."""
+        """El doluyken desteden çekilip yakılan veya desteden direkt mezara giden (Overdrawn/Milled) kartı kaydeder."""
         with self.lock:
             cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
             cname = name or (cinfo.get("name", card_id) if cinfo else card_id)
             cost = cinfo.get("cost", 0) if cinfo else 0
             if is_friendly:
                 self.friendly_overdrawn_cards.append(card_id)
+                # Desteden düşür
+                matched = self._find_matching_deck_cid(card_id)
+                if matched and self.remaining_deck.get(matched, 0) > 0:
+                    self.remaining_deck[matched] -= 1
+                else:
+                    matched_cr = self._find_matching_deck_cid(card_id, target_dict=self.deck_created_cards)
+                    if matched_cr and self.deck_created_cards.get(matched_cr, 0) > 0:
+                        self.deck_created_cards[matched_cr] -= 1
+                        if self.deck_created_cards[matched_cr] <= 0:
+                            del self.deck_created_cards[matched_cr]
             else:
                 self.opponent_overdrawn_cards.append(card_id)
                 self.opponent_overdrawn_queue.append(card_id)
@@ -1310,6 +1338,12 @@ class GameState:
                 matched = self._find_matching_deck_cid(card_id)
                 if matched and self.remaining_deck.get(matched, 0) > 0:
                     self.remaining_deck[matched] -= 1
+                else:
+                    matched_cr = self._find_matching_deck_cid(card_id, target_dict=self.deck_created_cards)
+                    if matched_cr and self.deck_created_cards.get(matched_cr, 0) > 0:
+                        self.deck_created_cards[matched_cr] -= 1
+                        if self.deck_created_cards[matched_cr] <= 0:
+                            del self.deck_created_cards[matched_cr]
         self.notify()
 
     def card_played_by_opponent(self, card_id: str):
@@ -1344,7 +1378,11 @@ class GameState:
             physical_deck = self.friendly_deck_count if (self.friendly_deck_count is not None and self.game_status == "IN_GAME") else None
             total_remaining = sum(self.remaining_deck.values()) + sum(self.deck_created_cards.values())
             effective_deck_size = physical_deck if physical_deck is not None else max(0, total_remaining)
-            total_for_prob = max(1, effective_deck_size)
+            
+            # Eğer fiziksel deste 0 ise veya oyun içinde deste bittiyse (Fatigue)
+            if (physical_deck is not None and physical_deck <= 0) or effective_deck_size <= 0:
+                effective_deck_size = 0
+                total_remaining = 0
             
             # 1. In Deck: Destede kalan kartlar
             cards_view = []
@@ -1373,23 +1411,30 @@ class GameState:
                 for cid in all_cids:
                     init_cnt = self.initial_deck.get(cid, 0)
                     rem_cnt = self.remaining_deck.get(cid, 0)
-                    drawn_cnt = max(0, init_cnt - rem_cnt)
+                    
+                    if effective_deck_size <= 0:
+                        eff_rem = 0
+                        drawn_cnt = init_cnt
+                        prob = 0.0
+                    else:
+                        eff_rem = min(rem_cnt, effective_deck_size)
+                        drawn_cnt = max(0, init_cnt - eff_rem)
+                        prob = min(100.0, max(0.0, round((eff_rem / effective_deck_size * 100), 1))) if eff_rem > 0 else 0.0
                     
                     cinfo = self.card_db.get_by_id(cid)
                     name = cinfo.get("name", cid) if cinfo else cid
                     cost = cinfo.get("cost", 0) if cinfo else 0
                     rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     cset = cinfo.get("set", "") if cinfo else ""
-                    prob = min(100.0, max(0.0, round((rem_cnt / total_for_prob * 100), 1))) if (total_for_prob > 0 and rem_cnt > 0) else 0.0
                     
                     cards_view.append({
                         "card_id": cid,
                         "name": name,
                         "cost": cost,
-                        "count": rem_cnt,
+                        "count": eff_rem,
                         "initial_count": init_cnt,
                         "drawn_count": drawn_cnt,
-                        "is_drawn": rem_cnt == 0,
+                        "is_drawn": eff_rem == 0,
                         "is_created": False,
                         "rarity": rarity,
                         "set": cset,
@@ -1397,24 +1442,27 @@ class GameState:
                     })
 
             # Desteye sonradan eklenen kartlar (Created by Azalina Soulsever, Bombs vb.)
-            for cid, cnt in self.deck_created_cards.items():
-                cinfo = self.card_db.get_by_id(cid)
-                name = cinfo.get("name", cid) if cinfo else cid
-                cost = cinfo.get("cost", 0) if cinfo else 0
-                rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
-                cards_view.append({
-                    "card_id": cid,
-                    "name": name,
-                    "cost": cost,
-                    "count": cnt,
-                    "initial_count": cnt,
-                    "drawn_count": 0,
-                    "is_drawn": False,
-                    "is_created": True,
-                    "rarity": rarity,
-                    "set": "",
-                    "probability": 0.0
-                })
+            if effective_deck_size > 0:
+                for cid, cnt in self.deck_created_cards.items():
+                    cinfo = self.card_db.get_by_id(cid)
+                    name = cinfo.get("name", cid) if cinfo else cid
+                    cost = cinfo.get("cost", 0) if cinfo else 0
+                    rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
+                    eff_cnt = min(cnt, effective_deck_size)
+                    cr_prob = min(100.0, max(0.0, round((eff_cnt / effective_deck_size * 100), 1))) if eff_cnt > 0 else 0.0
+                    cards_view.append({
+                        "card_id": cid,
+                        "name": name,
+                        "cost": cost,
+                        "count": eff_cnt,
+                        "initial_count": cnt,
+                        "drawn_count": 0,
+                        "is_drawn": eff_cnt == 0,
+                        "is_created": True,
+                        "rarity": rarity,
+                        "set": "",
+                        "probability": cr_prob
+                    })
             cards_view.sort(key=lambda c: (c["cost"], c["name"]))
 
             # 2. In Hand: Oyuncunun elindeki kartlar (Firestone In Hand - Temiz ve Gruplu)

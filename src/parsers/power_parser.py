@@ -1150,6 +1150,16 @@ class PowerParser:
                         self._sync_opponent_hand_now()
             return
 
+        # 6.0 BLOCK_START BlockType=FATIGUE (Yorgunluk hasarı başladığında deste sıfırlanır)
+        if "BLOCK_START BlockType=FATIGUE" in line:
+            m_p = re.search(r'player=(\d+)', line)
+            if m_p:
+                f_pid = int(m_p.group(1))
+                is_f = (f_pid == getattr(self.state, "friendly_id", 1))
+                self.state.record_fatigue(is_friendly=is_f)
+            else:
+                self.state.record_fatigue(is_friendly=True)
+
         # 6. BLOCK_START BlockType=ATTACK (Saldırı başladığında Discover kapanır)
         if "BLOCK_START BlockType=ATTACK" in line:
             if getattr(self.state, "discover_active", False):
@@ -1305,6 +1315,13 @@ class PowerParser:
             elif tag in ("1037", "CTHUN_HEALTH"):
                 try:
                     self.state.update_cthun_stats(health=int(val), is_friendly=is_friendly_player)
+                except ValueError:
+                    pass
+
+            if tag in ("FATIGUE", "22"):
+                try:
+                    if int(val) > 0:
+                        self.state.record_fatigue(is_friendly=is_friendly_player)
                 except ValueError:
                     pass
 
@@ -1595,6 +1612,13 @@ class PowerParser:
 
                 # Oyuncu elindeki ve destesindeki kart takibi (Firestone Deck Tracker)
                 if ctrl == self.state.friendly_id:
+                    # Kart DECK bölgesinden ayrıldıysa (Elden çekildi, mezara yakıldı/milled, tahtaya çağrıldı veya secret oldu)
+                    if old_zone == "DECK" and val != "DECK" and not self.state.mulligan_active:
+                        if cid and not ent.get("is_created", False):
+                            self._mark_card_drawn(eid, cid)
+                        if val == "GRAVEYARD" and cid:
+                            self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
+
                     if val == "HAND" and old_zone != "HAND":
                         is_coin = "COIN" in (cid or "").upper() or ent.get("name") == "The Coin"
                         is_in_deck = bool(cid and self.state.initial_deck and (
@@ -1619,8 +1643,6 @@ class PowerParser:
                             })
                             if len(self.recent_friendly_hand_cards) > 10:
                                 self.recent_friendly_hand_cards = self.recent_friendly_hand_cards[-10:]
-                            if old_zone == "DECK" and not self.state.mulligan_active and not is_created:
-                                self._mark_card_drawn(eid, cid)
                     elif old_zone == "HAND" and val != "HAND":
                         self.state.friendly_card_removed_from_hand(eid, val, cid or "")
                         if val in ("PLAY", "GRAVEYARD", "SECRET"):

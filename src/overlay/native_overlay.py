@@ -4457,7 +4457,9 @@ class PlayerDeckOverlay(ResizableOverlay):
             self.sec_in_deck.set_title("BATTLEGROUNDS")
         else:
             total_remaining = p.get("total_remaining", deck_size)
-            if deck_size > total_remaining and total_remaining > 0:
+            if deck_size <= 0:
+                self.sec_in_deck.set_title("IN DECK (0 • FATIGUE)")
+            elif deck_size > total_remaining and total_remaining > 0:
                 self.sec_in_deck.set_title(f"IN DECK ({total_remaining} / {deck_size})")
             else:
                 self.sec_in_deck.set_title(f"IN DECK ({deck_size})")
