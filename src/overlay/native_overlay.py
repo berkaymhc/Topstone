@@ -376,8 +376,34 @@ class CardPreviewPopup(QWidget):
         painter.setPen(QColor("#94a3b8"))
         painter.drawText(QRect(14, 64, w - 28, 16), Qt.AlignLeft, type_str.upper())
 
-        # İç Metin Kutusu (Parşömen / Koyu Slate)
-        inner_rect = QRect(14, 84, w - 28, 150)
+        # Varsa Tile görselini çiz
+        tile_path = self.img_mgr.get_tile_path(card_id)
+        has_tile = self.img_mgr.has_tile(card_id)
+        if has_tile and os.path.exists(tile_path):
+            t_pix = QPixmap(tile_path)
+            if not t_pix.isNull():
+                art_rect = QRect(14, 82, w - 28, 70)
+                painter.save()
+                clip_p = QPainterPath()
+                clip_p.addRoundedRect(art_rect, 6, 6)
+                painter.setClipPath(clip_p)
+                scaled_art = t_pix.scaled(art_rect.width(), art_rect.height(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                painter.drawPixmap(art_rect.x(), art_rect.y(), scaled_art)
+                painter.restore()
+                
+                painter.setPen(QPen(QColor(border_col).darker(120), 1.0))
+                painter.drawRoundedRect(art_rect, 6, 6)
+                
+                # Metin Kutusu alt yarıya yerleşir
+                inner_rect = QRect(14, 156, w - 28, 80)
+                desc_rect = QRect(18, 158, w - 36, 76)
+            else:
+                inner_rect = QRect(14, 84, w - 28, 150)
+                desc_rect = QRect(20, 90, w - 40, 138)
+        else:
+            inner_rect = QRect(14, 84, w - 28, 150)
+            desc_rect = QRect(20, 90, w - 40, 138)
+
         painter.setBrush(QColor(10, 14, 22, 240))
         painter.setPen(QPen(QColor(border_col).darker(140), 1.2))
         painter.drawRoundedRect(inner_rect, 8, 8)
@@ -385,7 +411,6 @@ class CardPreviewPopup(QWidget):
         # Kart Açıklaması
         painter.setFont(QFont("Segoe UI", 8, QFont.Normal))
         painter.setPen(QColor("#e2e8f0"))
-        desc_rect = QRect(20, 90, w - 40, 138)
         painter.drawText(desc_rect, Qt.AlignCenter | Qt.TextWordWrap, clean_text if clean_text else "—")
 
         # Sol Üst: Mana Kristali
@@ -4654,7 +4679,7 @@ class OpponentDeckOverlay(ResizableOverlay):
         if not source_cid or not hasattr(self, "impact_detector") or not self.impact_detector:
             return
         impact_data = self.impact_detector.detect_impact(source_cid, self.game_state.to_dict(), is_friendly=False)
-        if impact_data:
+        if impact_data and impact_data.get("total_count", 0) > 0:
             preview = get_shared_preview_popup()
             get_shared_impact_popup().show_impact(impact_data, QCursor.pos(), preview.x(), preview.width(), preview.y())
         else:

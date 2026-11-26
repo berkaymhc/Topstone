@@ -70,6 +70,12 @@ class CardImpactDetector:
         if source_cid in ("SW_439", "CORE_SW_439", "SW_439t"):
             return self._build_squirrel_pool()
 
+        # 0.9 Holy Eggbearer (Deste İçi 0-Saldırılı Minyonlar)
+        if source_cid == "DINO_411":
+            target_player = game_state_dict.get("player" if is_friendly else "opponent", {})
+            deck_cards = target_player.get("in_deck", []) or target_player.get("cards", [])
+            return self._build_holy_eggbearer_pool(deck_cards)
+
         if not self.card_db:
             return None
 
@@ -80,17 +86,22 @@ class CardImpactDetector:
         stext = self._clean_text(cinfo.get("text", ""))
         smechanics = [m.lower() for m in (cinfo.get("mechanics") or [])]
 
+        if "0-attack minion" in stext:
+            target_player = game_state_dict.get("player" if is_friendly else "opponent", {})
+            deck_cards = target_player.get("in_deck", []) or target_player.get("cards", [])
+            return self._build_holy_eggbearer_pool(deck_cards)
+
         target_player = game_state_dict.get("player" if is_friendly else "opponent", {})
         dead_minions = target_player.get("dead_minions", [])
         spells_cast = target_player.get("spells_cast", [])
 
         # 1. RESURRECT & MEZARLIK HAVUZU (Dirilme Havuzu)
-        # Örnek: "Resurrect", "summon a friendly minion that died", "friendly minions that died this game", "Raise Dead"
-        is_resurrect = any(p in stext for p in [
+        # Sadece ölen minyonları çağıran / dirilten kartlar (Hasar veren veya alakasız kartlar DEĞİL)
+        is_resurrect = ("summon" in stext or "resurrect" in stext or "return" in stext or "raise dead" in stext) and any(p in stext for p in [
             "resurrect", "summon a friendly minion that died", 
             "summon 2 friendly minions that died", "summon 3 friendly minions that died",
             "summon all friendly minions that died", "friendly minions that died this game",
-            "died this game", "raise dead"
+            "minions that died this game", "died this game", "raise dead"
         ])
 
         if is_resurrect:
@@ -175,15 +186,16 @@ class CardImpactDetector:
             )
 
         # 3. DEATHRATTLE HAVUZU (Örn: N'Zoth, Da Undatakah, Vectus, Jewel of N'Zoth)
-        # Sadece ölen Deathrattle minyonlarını dirilten/etkileştiren kartlar (Vibrant Squirrel gibi kendi deathrattle'ı çağıran minyonlar DEĞİL!)
+        # Sadece ölen Deathrattle minyonlarını dirilten/tetikleyen kartlar (Kendi deathrattle'ı olan sıradan minyonlar DEĞİL!)
         is_deathrattle_pool = (
-            ("deathrattle" in stext and any(p in stext for p in [
+            (("trigger" in stext or "gain" in stext or "summon" in stext or "resurrect" in stext) and
+             "deathrattle" in stext and any(p in stext for p in [
                 "that died this game", "that died", "died this game", 
                 "trigger the deathrattles of", "gain the deathrattles of", 
                 "trigger each friendly deathrattle", "summon each friendly deathrattle",
                 "deathrattles of friendly minions that died"
             ])) or 
-            source_cid in ("OG_133", "SCH_162", "DMF_084", "BAR_735", "AV_207")
+            source_cid in ("OG_133", "SCH_162", "DMF_084", "BAR_735", "AV_207", "TRL_131")
         )
         if is_deathrattle_pool:
             eligible = [m for m in dead_minions if m.get("has_deathrattle")]
@@ -555,6 +567,32 @@ class CardImpactDetector:
             ],
             "advice": "Deathrattle ile desteye 4 adet Acorn atılır. Çekildiğinde anında tahtaya minyon sürer."
         }
+
+    def _build_holy_eggbearer_pool(self, deck_cards: List[Dict[str, Any]]) -> Dict[str, Any]:
+        eligible = []
+        for c in deck_cards:
+            cid = c.get("card_id", "")
+            cnt = c.get("count", 0)
+            if cnt <= 0 or not cid:
+                continue
+            info = self.card_db.get_by_id(cid) if self.card_db else None
+            if info and info.get("type") == "MINION" and info.get("attack") == 0:
+                for _ in range(cnt):
+                    eligible.append({
+                        "card_id": cid,
+                        "name": info.get("name", c.get("name", cid)),
+                        "cost": info.get("cost", c.get("cost", 0)),
+                        "attack": 0,
+                        "health": info.get("health", 0),
+                        "race": info.get("race", "")
+                    })
+        return self._build_pool_result(
+            pool_type="TUTOR_0_ATTACK",
+            title="🥚 HOLY EGG BEARER",
+            subtitle="Destedeki 0-Saldırılı Minyonlar (Çekilme Olasılığı)",
+            items=eligible,
+            empty_msg="Desteden çekilecek 0-saldırılı minyon yok"
+        )
 
     def _build_created_prediction(self, creator_name: str) -> Optional[Dict[str, Any]]:
         c_low = creator_name.lower()

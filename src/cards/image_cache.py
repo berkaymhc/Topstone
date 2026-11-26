@@ -26,7 +26,6 @@ RENDER_URL_TEMPLATES = [
     "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
     "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
     "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
-    "https://media.services.zamimg.com/v1/media/byName/hs/cards/enus/{}.png",
     "https://art.hearthstonejson.com/v1/256x/{}.jpg",
     "https://art.hearthstonejson.com/v1/orig/{}.png"
 ]
@@ -213,18 +212,24 @@ class CardImageManager:
         return None
 
     def preload_cards(self, card_ids: List[str]):
-        """Belirtilen kartların hem Tile hem Render görsellerini arka planda paralel önbelleğe alır."""
+        """Belirtilen kartların hem Tile hem Render görsellerini arka planda yüksek hızlı paralel havuzla önbelleğe alır."""
+        import concurrent.futures
+
+        def _fetch_one(cid: str):
+            if cid:
+                if not self.has_tile(cid):
+                    self.get_tile(cid)
+                if not self.has_render(cid):
+                    self.get_render(cid)
+
         def _worker():
-            for cid in card_ids:
-                if cid:
-                    if not self.has_tile(cid):
-                        self.get_tile(cid)
-                    if not self.has_render(cid):
-                        self.get_render(cid)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+                list(executor.map(_fetch_one, [c for c in card_ids if c]))
+
         threading.Thread(target=_worker, daemon=True).start()
 
     def start_standard_preloader(self):
-        """Arka planda Standart ve popüler meta kartlarını sessizce önbelleğe indirir."""
+        """Arka planda Standart ve popüler meta kartlarını sessizce ve paralel olarak önbelleğe indirir."""
         if getattr(self, "_preloader_started", False):
             return
         self._preloader_started = True
@@ -235,6 +240,7 @@ class CardImageManager:
                 if not os.path.exists(cards_p):
                     return
                 import json
+                import concurrent.futures
                 with open(cards_p, "r", encoding="utf-8") as f:
                     all_cards = json.load(f)
                 
@@ -255,14 +261,19 @@ class CardImageManager:
                         if cid and (not self.has_tile(cid) or not self.has_render(cid)):
                             cids_to_fetch.append(cid)
                 
-                for cid in cids_to_fetch:
-                    if not self.has_tile(cid):
-                        local_t = self.get_tile_path(cid)
-                        self._download_worker("tile", cid, local_t, f"tile_{cid}")
-                    if not self.has_render(cid):
-                        local_r = self.get_render_path(cid)
-                        self._download_worker("render", cid, local_r, f"render_{cid}")
-                    time.sleep(0.04)
+                def _fetch_std(cid: str):
+                    try:
+                        if not self.has_tile(cid):
+                            local_t = self.get_tile_path(cid)
+                            self._download_worker("tile", cid, local_t, f"tile_{cid}")
+                        if not self.has_render(cid):
+                            local_r = self.get_render_path(cid)
+                            self._download_worker("render", cid, local_r, f"render_{cid}")
+                    except Exception:
+                        pass
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
+                    list(executor.map(_fetch_std, cids_to_fetch))
             except Exception:
                 pass
 

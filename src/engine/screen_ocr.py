@@ -263,8 +263,8 @@ class ScreenDeckRecognizer:
                         "target_classes": best_match.get("target_classes", [])
                     })
                 else:
-                    # Şüpheli veya alakasız diyalog metinlerini yoksay
-                    print(f"[ScreenOCR] Eşleşmeyen şüpheli metin atlandı: '{clean_text}' (Skor: {best_ratio:.2f})")
+                    # Şüpheli veya alakasız diyalog metinlerini sessizce yoksay
+                    pass
 
             return quests_found
         except Exception as e:

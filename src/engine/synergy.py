@@ -124,6 +124,39 @@ class CardSynergyDetector:
         # Taunt Discover / Tutor
         tutor_taunt = ("taunt" in stext and any(p in stext for p in ["draw a taunt", "discover a taunt"]))
 
+        # Attack Tutor (Örn: Holy Eggbearer DINO_411 - "Draw a 0-Attack minion")
+        target_attack = None
+        m_atk = re.search(r'draw an?\s*(\d+)-attack\s+minion', stext)
+        if m_atk:
+            target_attack = int(m_atk.group(1))
+        elif source_cid == "DINO_411" or "holy eggbearer" in stext:
+            target_attack = 0
+
+        # Cost Tutor (Örn: "draw an 8-cost minion", "draw a 2-cost spell", "draw a 1-cost card")
+        target_cost = None
+        target_cost_type = None
+        m_cost = re.search(r'draw an?\s*(\d+)-cost\s+(minion|spell|weapon|card)', stext)
+        if m_cost:
+            target_cost = int(m_cost.group(1))
+            target_cost_type = m_cost.group(2).upper()
+            if target_cost_type == "CARD":
+                target_cost_type = None
+
+        # Keyword Tutor (Örn: "draw a rush minion", "draw a deathrattle minion", "draw a combo card")
+        target_kw = None
+        m_kw = re.search(r'draw an?\s*(rush|taunt|divine shield|deathrattle|battlecry|reborn|lifesteal|combo|outcast|charge|windfury|stealth)\s+(minion|card|spell)', stext)
+        if m_kw:
+            target_kw = m_kw.group(1).lower()
+
+        # Destedeki tüm minyonları/büyüleri etkileyen kartlar (Lor'themar, Keleseth, Embiggen vb.)
+        buffs_all_deck_minions = any(p in stext for p in [
+            "minions in your deck", "all minions in your deck", "deck have +", "deck gain",
+            "double the stats of all minions in your deck", "set the cost of all minions in your deck"
+        ])
+        buffs_all_deck_spells = any(p in stext for p in [
+            "spells in your deck", "all spells in your deck"
+        ])
+
         # Genel Desteden Kart Keşfetme veya Dredge (Destedeki tüm kartları aydınlatır)
         tutor_any_card_from_deck = is_dredge or (
             is_discover_deck and not (discover_spell or discover_minion or target_tribes or target_schools)
@@ -160,6 +193,47 @@ class CardSynergyDetector:
             trace = (tinfo.get("race") or "").upper()
             tschool = (tinfo.get("spellSchool") or "").upper()
             ttype = (tinfo.get("type") or "").upper()
+
+            # 2. Attack Tutor Eşleşmesi (Holy Eggbearer -> Nerubian Egg ve tüm 0-Atk minyonlar)
+            if target_attack is not None:
+                if ttype == "MINION" and tinfo.get("attack") == target_attack:
+                    matched.add(t_cid)
+                    continue
+
+            # 3. Cost Tutor Eşleşmesi
+            if target_cost is not None:
+                if tinfo.get("cost") == target_cost:
+                    if target_cost_type is None or ttype == target_cost_type:
+                        matched.add(t_cid)
+                        continue
+
+            # 4. Keyword Tutor Eşleşmesi
+            if target_kw is not None:
+                if target_kw in ttext or target_kw in tmechanics:
+                    matched.add(t_cid)
+                    continue
+
+            # 5. Destedeki tüm minyonları veya büyüleri güçlendiren/değiştiren kartlar
+            if buffs_all_deck_minions and ttype == "MINION":
+                matched.add(t_cid)
+                continue
+            if buffs_all_deck_spells and ttype == "SPELL":
+                matched.add(t_cid)
+                continue
+
+            # 6. Karşılıklı Tutor Aydınlatması (Bidirectional):
+            # Eğer destedeki 0-Saldırılı bir minyonun üzerine gelindiyse, eldeki/destedeki Holy Eggbearer da parlasın!
+            if stype == "MINION" and sinfo.get("attack") == 0:
+                if t_cid == "DINO_411" or "0-attack minion" in ttext:
+                    matched.add(t_cid)
+                    continue
+            if stype == "MINION":
+                s_atk = sinfo.get("attack")
+                if s_atk is not None:
+                    m_cand_atk = re.search(r'draw an?\s*(\d+)-attack\s+minion', ttext)
+                    if m_cand_atk and int(m_cand_atk.group(1)) == s_atk:
+                        matched.add(t_cid)
+                        continue
 
             # 2. Imbue Eşleşmesi (Firestone İkinci Görsel Örneği)
             if check_imbue and ("imbue" in ttext or "imbue" in tmechanics):

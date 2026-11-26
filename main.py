@@ -326,6 +326,12 @@ def loading_screen_watcher(logs_dir: str, game_state: GameState):
 
     def trigger_journal_quest_sync():
         nonlocal recognizer, last_journal_scan
+        try:
+            cfg = get_config().get("overlay", {})
+            if not cfg.get("show_quests", False):
+                return
+        except Exception:
+            return
         time.sleep(0.8) # Journal açılış ve sayfa animasyonunu bekle
         try:
             if recognizer is None:

@@ -13,15 +13,28 @@ class CardDatabase:
     dbfId / cardId (string) / name üzerinden O(1) hızında arama yapılmasını sağlar.
     Tüm setler, Core, Classic (VAN_), Caverns of Time (WON_), Token ve Forged varyasyonlarını destekler.
     """
+    _shared_cards_by_dbfid: Dict[int, Dict[str, Any]] = {}
+    _shared_cards_by_id: Dict[str, Dict[str, Any]] = {}
+    _shared_cards_by_name: Dict[str, Dict[str, Any]] = {}
+    _is_loaded: bool = False
+
     def __init__(self, cache_file: str = "data/cards.json", locale: str = "enUS"):
         self.cache_file = cache_file
         self.locale = locale
-        self.cards_by_dbfid: Dict[int, Dict[str, Any]] = {}
-        self.cards_by_id: Dict[str, Dict[str, Any]] = {}
-        self.cards_by_name: Dict[str, Dict[str, Any]] = {}
+        self.cards_by_dbfid: Dict[int, Dict[str, Any]] = CardDatabase._shared_cards_by_dbfid
+        self.cards_by_id: Dict[str, Dict[str, Any]] = CardDatabase._shared_cards_by_id
+        self.cards_by_name: Dict[str, Dict[str, Any]] = CardDatabase._shared_cards_by_name
+        if not CardDatabase._is_loaded and os.path.exists(self.cache_file):
+            self.load()
 
     def load(self, force_update: bool = False) -> None:
         """Önbellekten yükler, yoksa internetten indirir."""
+        if not force_update and CardDatabase._is_loaded and len(CardDatabase._shared_cards_by_id) > 0:
+            self.cards_by_dbfid = CardDatabase._shared_cards_by_dbfid
+            self.cards_by_id = CardDatabase._shared_cards_by_id
+            self.cards_by_name = CardDatabase._shared_cards_by_name
+            return
+
         if force_update or not os.path.exists(self.cache_file):
             self._download()
         else:
@@ -65,6 +78,11 @@ class CardDatabase:
                 # Tercihen oynanabilir (collectible) kartları isim indeksinde öncelikli tut
                 if norm_name not in self.cards_by_name or card.get("collectible", False):
                     self.cards_by_name[norm_name] = card
+
+        CardDatabase._shared_cards_by_dbfid = self.cards_by_dbfid
+        CardDatabase._shared_cards_by_id = self.cards_by_id
+        CardDatabase._shared_cards_by_name = self.cards_by_name
+        CardDatabase._is_loaded = True
 
     def get_by_dbfid(self, dbf_id: int) -> Optional[Dict[str, Any]]:
         return self.cards_by_dbfid.get(dbf_id)
