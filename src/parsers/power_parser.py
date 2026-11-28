@@ -422,24 +422,28 @@ class PowerParser:
                 if hasattr(self, "current_discover_eids"):
                     self.current_discover_eids.clear()
                 self.state.clear_discover_choices()
+            if "BE_013t" in line:
+                m_chosen = re.search(r'm_chosenEntities\[\d+\]=\[[^\]]*?\bcardId=(BE_013t[12346])\b[^\]]*?player=(\d+)', line, re.I)
+                if m_chosen:
+                    cid_val = m_chosen.group(1)
+                    plr_val = int(m_chosen.group(2))
+                    is_friendly = (plr_val == self.state.friendly_id) if self.state.friendly_id > 0 else (plr_val != self.state.opponent_id)
+                    self.state.record_cthun_ability(cid_val, is_friendly=is_friendly)
 
         if "DebugPrint" not in line:
             return
 
-        # 0.9 C'Thun Yetenekleri (BE_013t1..t4, t6 - Wrath, Domain, Glare, Servants)
-        if re.search(r'BE_013t', line, re.I) and "DebugPrintEntityChoices" not in line and "FULL_ENTITY - Creating" not in line:
-            m_cthun_cid = re.search(r'\bcardId=(BE_013t\d+)\b', line, re.I)
-            if m_cthun_cid and ("BlockType=POWER" in line or "EntitiesChosen" in line or "SendChoices" in line or "SHOW_ENTITY" in line or "value=PLAY" in line or "value=GRAVEYARD" in line):
-                cid_val = m_cthun_cid.group(1)
-                m_plr = re.search(r'\bplayer=(\d+)\b', line, re.I)
-                plr_val = int(m_plr.group(1)) if m_plr else None
-                if plr_val == self.state.friendly_id and self.state.friendly_id > 0:
-                    self.state.record_cthun_ability(cid_val, is_friendly=True)
-                elif plr_val == self.state.opponent_id and self.state.opponent_id > 0:
-                    self.state.record_cthun_ability(cid_val, is_friendly=False)
-                elif plr_val is None:
-                    is_friendly = (getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0))
-                    self.state.record_cthun_ability(cid_val, is_friendly=is_friendly)
+        # 0.9 C'Thun Yetenek Seçimi ve Kullanımı (BE_013t1..t4, t6 - Wrath, Domain, Glare, Servants)
+        # Not: SHOW_ENTITY, SETASIDE veya GRAVEYARD kesinlikle tetiklenmemelidir! Sadece seçilen veya doğrudan oynanan yetenek sayılır.
+        if "BE_013t" in line and ("DebugPrintEntitiesChosen" in line or "BLOCK_START BlockType=POWER Entity=[" in line):
+            m_cthun_chosen = re.search(r'Entities\[\d+\]=\[[^\]]*?\bcardId=(BE_013t[12346])\b[^\]]*?player=(\d+)', line, re.I)
+            m_cthun_cast = re.search(r'BLOCK_START\s+BlockType=POWER\s+Entity=\[[^\]]*?\bcardId=(BE_013t[12346])\b[^\]]*?player=(\d+)', line, re.I)
+            m_match = m_cthun_chosen or m_cthun_cast
+            if m_match:
+                cid_val = m_match.group(1)
+                plr_val = int(m_match.group(2))
+                is_friendly = (plr_val == self.state.friendly_id) if self.state.friendly_id > 0 else (plr_val != self.state.opponent_id)
+                self.state.record_cthun_ability(cid_val, is_friendly=is_friendly)
 
         # 0.95 Timethief Rafaam Sayaç Takibi (TIME_005 ve TIME_005t1..t9)
         if re.search(r'TIME_005', line, re.I) and "DONT_PICK_FROM_SUBSETS" not in line and "FULL_ENTITY - Creating" not in line:
@@ -824,11 +828,11 @@ class PowerParser:
                                         self.seen_opponent_entities.add(self.current_entity_id)
                                         self.state.card_played_by_opponent(cid_val)
                                     cid_lower = cid_val.lower()
-                                    if cid_lower.startswith("be_013t"):
+                                    if cid_lower in ("be_013t1", "be_013t2", "be_013t3", "be_013t4", "be_013t6"):
                                         self.state.record_cthun_ability(cid_val, is_friendly=False)
                                     elif cid_lower.startswith("time_005"):
                                         self.state.record_rafaam_played(cid_val, is_friendly=False)
-                                    elif cid_lower.startswith("dmf_254t"):
+                                    elif cid_lower in ("dmf_254t3", "dmf_254t4", "dmf_254t5", "dmf_254t7"):
                                         self.state.record_shattered_cthun_piece(cid_val, is_friendly=False)
                         elif sval == "DECK" and cid_val:
                             cr_name = ent.get("creator_name", "")
@@ -1317,6 +1321,18 @@ class PowerParser:
                     self.state.update_cthun_stats(health=int(val), is_friendly=is_friendly_player)
                 except ValueError:
                     pass
+            elif tag in ("CTHUN_ABILITY1_USED", "CTHUN_ABILITY2_USED", "CTHUN_ABILITY3_USED", "CTHUN_ABILITY4_USED"):
+                try:
+                    if int(val) > 0:
+                        tag_to_cid = {
+                            "CTHUN_ABILITY1_USED": "BE_013t1",
+                            "CTHUN_ABILITY2_USED": "BE_013t2",
+                            "CTHUN_ABILITY3_USED": "BE_013t3",
+                            "CTHUN_ABILITY4_USED": "BE_013t4",
+                        }
+                        self.state.record_cthun_ability(tag_to_cid[tag], is_friendly=is_friendly_player)
+                except ValueError:
+                    pass
 
             if tag in ("FATIGUE", "22"):
                 try:
@@ -1653,9 +1669,9 @@ class PowerParser:
                                 cname = (card_info.get("name") or "").lower()
                                 if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
                                     self.state.record_rafaam_played(cid, is_friendly=True)
-                                elif cid.startswith("BE_013t"):
+                                elif cid in ("BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4", "BE_013t6"):
                                     self.state.record_cthun_ability(cid, is_friendly=True)
-                                elif cid.startswith("DMF_254t"):
+                                elif cid.lower() in ("dmf_254t3", "dmf_254t4", "dmf_254t5", "dmf_254t7"):
                                     self.state.record_shattered_cthun_piece(cid, is_friendly=True)
                                 elif cid == "JAIL_509":
                                     self.state.has_godfrey = True
@@ -1780,9 +1796,9 @@ class PowerParser:
                                 cname = (cinfo.get("name") or "").lower() if cinfo else ""
                                 if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
                                     self.state.record_rafaam_played(cid, is_friendly=False)
-                                elif cid.startswith("BE_013t"):
+                                elif cid in ("BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4", "BE_013t6"):
                                     self.state.record_cthun_ability(cid, is_friendly=False)
-                                elif cid.startswith("DMF_254t"):
+                                elif cid.lower() in ("dmf_254t3", "dmf_254t4", "dmf_254t5", "dmf_254t7"):
                                     self.state.record_shattered_cthun_piece(cid, is_friendly=False)
                                 elif cid == "JAIL_509":
                                     self.state.opponent_has_godfrey = True

@@ -870,11 +870,15 @@ class GameState:
         self.notify()
 
     def record_shattered_cthun_piece(self, card_id: str, is_friendly: bool = True):
-        """DMF_254 C'Thun the Shattered parçasını kaydeder."""
+        """DMF_254 C'Thun the Shattered parçasını kaydeder (Eye, Heart, Body, Maw)."""
+        cid_lower = (card_id or "").strip().lower()
+        valid_shattered = {"dmf_254t3", "dmf_254t4", "dmf_254t5", "dmf_254t7"}
+        if cid_lower not in valid_shattered:
+            return
         with self.lock:
             target = self.friendly_shattered_cthun_pieces if is_friendly else self.opponent_shattered_cthun_pieces
-            if card_id not in target:
-                target.append(card_id)
+            if cid_lower not in target:
+                target.append(cid_lower)
         self.notify()
 
     def update_excavate_tier(self, tier: int, is_friendly: bool = True):
@@ -1728,11 +1732,11 @@ class GameState:
             has_friendly_cthun = bool(
                 self.friendly_cthun_abilities or 
                 any(c in (self.initial_deck or {}) for c in ("BE_013", "BE_014", "BE_726", "BE_778")) or 
-                any(e.get("controller") == self.friendly_id and (e.get("card_id") in ("BE_013", "BE_014", "BE_726", "BE_778") or (e.get("card_id") or "").startswith("BE_013t")) for e in self.entities.values())
+                any(e.get("controller") == self.friendly_id and (e.get("card_id") in ("BE_013", "BE_014", "BE_726", "BE_778") or (e.get("card_id") or "").lower() in ("be_013t1", "be_013t2", "be_013t3", "be_013t4", "be_013t6")) for e in self.entities.values())
             )
             has_opponent_cthun = bool(
                 self.opponent_cthun_abilities or 
-                any(e.get("controller") == self.opponent_id and (e.get("card_id") in ("BE_013", "BE_014", "BE_726", "BE_778") or (e.get("card_id") or "").startswith("BE_013t")) for e in self.entities.values())
+                any(e.get("controller") == self.opponent_id and (e.get("card_id") in ("BE_013", "BE_014", "BE_726", "BE_778") or (e.get("card_id") or "").lower() in ("be_013t1", "be_013t2", "be_013t3", "be_013t4", "be_013t6")) for e in self.entities.values())
             )
 
             player_counters = {
