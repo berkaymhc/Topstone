@@ -1,6 +1,6 @@
 import re
 import time
-from typing import Optional, Dict, Any, Set
+from typing import Optional, Dict, Any, Set, List
 from src.cards.deckstrings import parse_deckstring
 
 START_OF_GAME_CARD_IDS = {
@@ -64,6 +64,7 @@ class PowerParser:
         self.recent_friendly_summons: List[Dict[str, Any]] = []
         self.player_timeouts: Dict[int, int] = {}
         self.opponent_coin_eid: Optional[int] = None
+        self.block_source_stack: Dict[str, List[Dict[str, Any]]] = {"GS": [], "PTL": []}
 
     def _extract_id(self, entity_str: str) -> Optional[int]:
         s = entity_str.strip()
@@ -522,6 +523,15 @@ class PowerParser:
                 if cinfo:
                     cr_cid = cinfo.get("id", "")
 
+        if cr_cid and hasattr(self.state, "_resolve_creator_cid"):
+            resolved = self.state._resolve_creator_cid(cr_cid, cr_name)
+            if resolved:
+                cr_cid = resolved
+                if self.card_db:
+                    rinfo = self.card_db.get_by_id(resolved)
+                    if rinfo and rinfo.get("name"):
+                        cr_name = rinfo["name"]
+
         if cr_name and not ent.get("creator_name"):
             ent["creator_name"] = cr_name
         elif cr_name and tag_name == "DISPLAYED_CREATOR":
@@ -644,6 +654,7 @@ class PowerParser:
             self.friendly_hero_power_count = 0
             self.current_player_pid = None
             self.current_entity_id = None
+            self.block_source_stack = {"GS": [], "PTL": []}
             return
 
         if "GameState.SendChoices" in line:
@@ -729,7 +740,34 @@ class PowerParser:
                 if scid or sname:
                     self.state.record_opponent_start_of_game(scid, sname)
 
-        # Creator tracking handled uniformly via _apply_creator_tag in block & TAG_CHANGE handlers.
+        # Creator tracking via enclosing BLOCK_START (fallback when CREATOR tag is omitted, e.g. Looping Time)
+        _stream = "GS" if "GameState.DebugPrint" in line else "PTL"
+        if "BLOCK_START" in line:
+            m_bt = re.search(r'BlockType=(\w+)\s+Entity=(?P<ent>.+?)(?=\s+EffectCardId=|\s+EffectIndex=|\s+Target=|$)', line)
+            b_info: Dict[str, Any] = {"type": m_bt.group(1) if m_bt else "", "cid": "", "name": ""}
+            if m_bt:
+                b_ent_str = m_bt.group("ent")
+                b_eid = self._extract_id(b_ent_str)
+                b_cid = self._extract_card_id(b_ent_str) or ""
+                b_name = self._extract_entity_name(b_ent_str) or ""
+                if b_eid and b_eid in self.entities:
+                    b_ent = self.entities[b_eid]
+                    b_cid = b_cid or b_ent.get("card_id", "")
+                    b_name = b_name or b_ent.get("name", "")
+                if (b_cid or b_name) and hasattr(self.state, "_resolve_creator_cid"):
+                    res_cid = self.state._resolve_creator_cid(b_cid, b_name)
+                    if res_cid:
+                        b_cid = res_cid
+                        if self.card_db:
+                            rinfo = self.card_db.get_by_id(res_cid)
+                            if rinfo and rinfo.get("name"):
+                                b_name = rinfo["name"]
+                b_info["cid"] = b_cid
+                b_info["name"] = b_name
+            self.block_source_stack[_stream].append(b_info)
+        elif "BLOCK_END" in line:
+            if self.block_source_stack[_stream]:
+                self.block_source_stack[_stream].pop()
 
         if "SendChoices" in line or "DebugPrintEntitiesChosen" in line:
             self.in_mulligan_choices = False
@@ -1231,6 +1269,14 @@ class PowerParser:
                     ent["controller"] = plr
                 else:
                     plr = ent.get("controller", 0)
+                if "Creating ID=" in line and not ent.get("creator_cid") and not ent.get("creator_name"):
+                    _blk_stack = self.block_source_stack.get("GS" if "GameState.DebugPrint" in line else "PTL", [])
+                    for blk in reversed(_blk_stack):
+                        if blk.get("type") in ("TRIGGER", "POWER", "PLAY") and (blk.get("cid") or blk.get("name")):
+                            ent["creator_cid"] = blk.get("cid", "")
+                            ent["creator_name"] = blk.get("name", "")
+                            ent["is_created"] = True
+                            break
 
                 if getattr(self, "in_discover_choices", False) and hasattr(self, "current_discover_eids") and eid in self.current_discover_eids and cid:
                     if self._is_discoverable_card(cid) and cid not in self.current_discover_cids:
@@ -1279,6 +1325,14 @@ class PowerParser:
                     ent["controller"] = plr
                 else:
                     plr = ent.get("controller", 0)
+                if "Creating ID=" in line and not ent.get("creator_cid") and not ent.get("creator_name"):
+                    _blk_stack = self.block_source_stack.get("GS" if "GameState.DebugPrint" in line else "PTL", [])
+                    for blk in reversed(_blk_stack):
+                        if blk.get("type") in ("TRIGGER", "POWER", "PLAY") and (blk.get("cid") or blk.get("name")):
+                            ent["creator_cid"] = blk.get("cid", "")
+                            ent["creator_name"] = blk.get("name", "")
+                            ent["is_created"] = True
+                            break
 
                 if getattr(self, "in_discover_choices", False) and hasattr(self, "current_discover_eids") and eid in self.current_discover_eids and cid:
                     if self._is_discoverable_card(cid) and cid not in self.current_discover_cids:

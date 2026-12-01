@@ -71,8 +71,10 @@ class CardImpactDetector:
         if source_cid == "EDR_845":
             return self._build_xavius_pool()
 
-        # 0.4 Dark Gifts (Karanlık Armağanlar)
-        if source_cid.startswith("EDR_100t") or source_cid in ("EDR_102", "EDR_102t"):
+        # 0.4 Dark Gifts (Yalnızca genel Dark Gift üreticisinde havuzu göster; seçilmiş EDR_100t* kartında değil)
+        if source_cid.startswith("EDR_100t"):
+            return None
+        if source_cid in ("EDR_102", "EDR_102t"):
             return self._build_dark_gifts_pool()
 
         # 0.5 Timethief Rafaam & Zaman Çizelgesi Kartları
@@ -233,7 +235,7 @@ class CardImpactDetector:
         is_assemble = (
             "assemble a" in stext or 
             "assemble" in stext or
-            source_cid.startswith(("EDR_102", "EDR_100", "BE_004", "BE_044", "BE_045", "BE_087",
+            source_cid.startswith(("BE_004", "BE_044", "BE_045", "BE_087",
                                    "BE_114", "BE_229", "BE_257", "BE_262", "BE_553", "BE_571",
                                    "BE_702", "BE_740", "BE_851"))
         )

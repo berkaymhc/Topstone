@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import time
 import threading
 from typing import Dict, List, Any, Optional
@@ -527,35 +528,72 @@ class GameState:
         with self.lock:
             if not card_id:
                 return
-            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
-            g_name = cinfo.get("name", name or card_id) if cinfo else (name or card_id)
+            # Enchantment ID'lerini (örn. EDR_100t5e, EDR_100t5e5) ana Dark Gift spell ID'sine (EDR_100t5) indirge
+            norm_cid = card_id
+            m_dg = re.match(r'^(EDR_100t\d*)e\d*$', card_id)
+            if m_dg:
+                norm_cid = m_dg.group(1)
+            cinfo = self.card_db.get_by_id(norm_cid) if self.card_db else None
+            # Aynı Dark Gift seçeneğinin internal enchantment kopyalarını (250 + 252 + 256) aynı turda çoğaltma
+            cur_turn = getattr(self, "turn", 0)
+            for ex_eid, ex in list(self.opponent_known_dark_gifts.items()):
+                if ex.get("card_id") == norm_cid and (
+                    ex_eid == entity_id
+                    or (target_eid and ex.get("target_eid") == target_eid)
+                    or (abs(cur_turn - ex.get("turn", cur_turn)) <= 0 and (ex.get("raw_is_spell") or card_id != norm_cid))
+                ):
+                    if target_eid and not ex.get("target_eid"):
+                        ex["target_eid"] = target_eid
+                    if target_eid:
+                        for hc in self.opponent_hand_cards:
+                            if hc.get("entity_id") == target_eid:
+                                hc["dark_gift_name"] = ex.get("name", norm_cid)
+                                hc["dark_gift_cid"] = norm_cid
+                    return
+            g_name = cinfo.get("name", name or norm_cid) if cinfo else (name or norm_cid)
             g_cost = cinfo.get("cost", 0) if cinfo else 0
             g_rarity = cinfo.get("rarity", "EPIC") if cinfo else "EPIC"
             g_text = cinfo.get("text", "") if cinfo else ""
             self.opponent_known_dark_gifts[entity_id] = {
                 "entity_id": entity_id,
-                "card_id": card_id,
+                "card_id": norm_cid,
                 "name": g_name,
                 "cost": g_cost,
                 "rarity": g_rarity,
                 "text": g_text,
-                "target_eid": target_eid
+                "target_eid": target_eid,
+                "turn": cur_turn,
+                "raw_is_spell": (card_id == norm_cid),
             }
             if target_eid:
                 for hc in self.opponent_hand_cards:
                     if hc.get("entity_id") == target_eid:
                         hc["dark_gift_name"] = g_name
-                        hc["dark_gift_cid"] = card_id
+                        hc["dark_gift_cid"] = norm_cid
         self.notify()
 
     def _resolve_creator_cid(self, creator_cid: str = "", creator_name: str = "") -> str:
-        if creator_cid:
-            return creator_cid
+        cid = creator_cid or ""
+        if cid and self.card_db:
+            cinfo = self.card_db.get_by_id(cid)
+            if cinfo and (cinfo.get("type") or "").upper() == "ENCHANTMENT":
+                stripped = re.sub(r'e\d*$', '', cid)
+                if stripped and stripped != cid:
+                    parent = self.card_db.get_by_id(stripped)
+                    if parent and (parent.get("type") or "").upper() != "ENCHANTMENT":
+                        return parent["id"]
+                pname = cinfo.get("name") or creator_name
+                if pname:
+                    by_name = self.card_db.get_by_name(pname)
+                    if by_name and by_name.get("id") and (by_name.get("type") or "").upper() != "ENCHANTMENT":
+                        return by_name["id"]
+            elif cinfo:
+                return cid
         if creator_name and self.card_db:
             c = self.card_db.get_by_name(creator_name)
             if c and c.get("id"):
                 return c["id"]
-        return ""
+        return cid
 
     def opponent_card_added_to_hand(self, entity_id: int, turn: int, is_created: bool = False, is_coin: bool = False, card_id: str = "", creator_name: str = "", is_overdrawn: bool = False, creator_cid: str = ""):
         """Rakibin eline kart geldiğinde (çekildiğinde veya oluşturulduğunda) takip eder (Firestone)."""
@@ -1748,9 +1786,13 @@ class GameState:
                 opp_other.append(dc_data)
 
             # 4. Rakibin Seçtiği Özel Dark Gift Kartları (Harpy's Talons, Living Nightmare, Sleepwalker vb.)
+            dark_gift_groups: Dict[str, Dict[str, Any]] = {}
             for eid, gc in self.opponent_known_dark_gifts.items():
                 gc_cid = gc.get("card_id", "")
                 if not gc_cid:
+                    continue
+                if gc_cid in dark_gift_groups:
+                    dark_gift_groups[gc_cid]["count"] += 1
                     continue
                 cinfo = self.card_db.get_by_id(gc_cid) if self.card_db else None
                 gc_name = cinfo.get("name", gc.get("name", gc_cid)) if cinfo else gc.get("name", gc_cid)
@@ -1758,7 +1800,7 @@ class GameState:
                 gc_rarity = cinfo.get("rarity", "EPIC") if cinfo else "EPIC"
                 gc_text = cinfo.get("text", "") if cinfo else ""
                 clean_text = gc_text.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "").replace("$", "")
-                opp_other.append({
+                dark_gift_groups[gc_cid] = {
                     "card_id": gc_cid,
                     "name": gc_name,
                     "cost": gc_cost,
@@ -1767,7 +1809,9 @@ class GameState:
                     "is_created": True,
                     "is_dark_gift": True,
                     "tag": f"Dark Gift: {clean_text}" if clean_text else t("opponent.dark_gift_chosen")
-                })
+                }
+            for dg_row in dark_gift_groups.values():
+                opp_other.append(dg_row)
                     
             opp_other.sort(key=lambda c: (c.get("cost", 0), c.get("name", "")))
 

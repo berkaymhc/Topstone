@@ -479,12 +479,13 @@ class CardPreviewPopup(QWidget):
             return
         self._render_pixmap(path)
 
-    def show_preview(self, card_id: str, item_global_pos: QPoint, item_w: int, item_h: int, side: str = "left"):
+    def show_preview(self, card_id: str, item_global_pos: QPoint, item_w: int, item_h: int, side: str = "left", allow_hero_power: bool = False):
         if not card_id:
             return
 
         cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
-        if cinfo and (cinfo.get("type") or "").upper() in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID"):
+        blocked_types = ("ENCHANTMENT", "GAME_MODE_BUTTON", "INVALID") if allow_hero_power else ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID")
+        if cinfo and (cinfo.get("type") or "").upper() in blocked_types:
             self.hide_preview()
             return
             
@@ -768,7 +769,10 @@ class CardImpactPopup(QWidget):
         screen = QApplication.primaryScreen()
         screen_geo = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
 
-        if preview_w <= 0 or preview_x <= 0:
+        if preview_x == -2:
+            x = max(screen_geo.left() + 8, min(global_pos.x() - (self.width() // 2) + 14, screen_geo.right() - self.width() - 8))
+            y = max(screen_geo.top() + 10, min(global_pos.y() + 34, screen_geo.bottom() - self.height() - 10))
+        elif preview_w <= 0 or preview_x <= 0:
             x = global_pos.x() - self.width() - 8
             if x < screen_geo.left():
                 x = global_pos.x() + 150 + 8
@@ -809,6 +813,7 @@ class ResizableOverlay(QWidget):
             Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.setMouseTracking(True)
         
         self.panel_key: Optional[str] = None
@@ -2035,6 +2040,7 @@ class OpponentCardBadge(QFrame):
         self.card_db = card_db
         self.setFixedSize(28, 28)
         self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         
         self.is_coin = card_data.get("is_coin", False)
         self.is_overdrawn = card_data.get("is_overdrawn", False)
@@ -2085,16 +2091,51 @@ class OpponentCardBadge(QFrame):
 
     def enterEvent(self, event):
         preview_cid = self.card_id or (self.creator_cid if self.is_created else "")
+        popup = get_shared_preview_popup()
+        g_pos = self.mapToGlobal(QPoint(0, 0))
+        shown_card_preview = False
         if preview_cid and not self.is_coin:
-            popup = get_shared_preview_popup()
-            g_pos = self.mapToGlobal(QPoint(0, 0))
-            popup.show_preview(preview_cid, g_pos, self.width(), self.height(), side="left")
+            popup.show_preview(preview_cid, g_pos, self.width(), self.height(), side="left", allow_hero_power=True)
+            shown_card_preview = popup.isVisible()
+
+        if not shown_card_preview:
+            turn = self.card_data.get("turn", 0)
+            turn_str = t("replay.mulligan") if turn == 0 else t("replay.turn", turn=turn)
+            if self.is_coin:
+                info_payload = {
+                    "title": "🪙 " + (self.name or "The Coin"),
+                    "subtitle": turn_str,
+                    "cards": [{"card_id": "GAME_005", "name": "The Coin", "cost": 0, "count": 1, "prob": 0.0}],
+                }
+            else:
+                cr_label = self.creator_name or t("impact.unknown_generated")
+                row_name = (
+                    f"{self.name} ({self.card_id})" if (self.card_id and self.name)
+                    else (t("impact.created_from_name", creator=self.creator_name) if self.creator_name else t("impact.unknown_generated"))
+                )
+                sub_parts = [turn_str]
+                if self.creator_name:
+                    sub_parts.append(t("impact.marin_sub", creator=self.creator_name))
+                dg_name = self.card_data.get("dark_gift_name", "")
+                if dg_name:
+                    sub_parts.append(f"Dark Gift: {dg_name}")
+                info_payload = {
+                    "title": t("impact.created_pred_title") if self.is_created else cr_label,
+                    "subtitle": " • ".join(sub_parts),
+                    "cards": [{
+                        "card_id": self.card_id or self.creator_cid or "",
+                        "name": row_name,
+                        "cost": self.cost or 0,
+                        "count": 1,
+                        "prob": 0.0,
+                    }],
+                }
+            get_shared_impact_popup().show_impact(info_payload, g_pos, -2, 0, g_pos.y())
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        if self.card_id or (self.is_created and self.creator_cid):
-            popup = get_shared_preview_popup()
-            popup.hide_preview()
+        get_shared_preview_popup().hide_preview()
+        get_shared_impact_popup().hide_impact()
         super().leaveEvent(event)
 
     def _draw_circular_tile(self, painter: QPainter, rect: QRect, target_cid: str) -> bool:
@@ -2258,6 +2299,7 @@ class OpponentHandScreenOverlay(QWidget):
             Qt.Tool
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         self.setMouseTracking(True)
         self.badge_widgets: List[OpponentCardBadge] = []
         self.last_sync_key = None
