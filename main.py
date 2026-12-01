@@ -16,9 +16,16 @@ from src.parsers.tailer import LogTailer
 from src.parsers.power_parser import PowerParser
 from src.engine.game_state import GameState
 from src.overlay.native_overlay import start_overlay_app
+from src.utils.i18n import get_card_db_locale, load_locale_from_config, t
+from src.utils.paths import (
+    detect_hearthstone_logs_path,
+    ensure_user_config,
+    get_config_path,
+    get_writable_data_path,
+)
 
 def load_deleted_decks() -> set:
-    deleted_path = os.path.join(os.path.dirname(__file__), "data", "deleted_decks.json")
+    deleted_path = get_writable_data_path("deleted_decks.json", seed_from_bundle=False)
     if os.path.exists(deleted_path):
         try:
             with open(deleted_path, "r", encoding="utf-8") as f:
@@ -29,7 +36,7 @@ def load_deleted_decks() -> set:
     return set()
 
 def mark_deck_as_deleted(deck_id: str, deck_name: str):
-    deleted_path = os.path.join(os.path.dirname(__file__), "data", "deleted_decks.json")
+    deleted_path = get_writable_data_path("deleted_decks.json", seed_from_bundle=False)
     os.makedirs(os.path.dirname(deleted_path), exist_ok=True)
     deleted = load_deleted_decks()
     if deck_id:
@@ -43,11 +50,11 @@ def mark_deck_as_deleted(deck_id: str, deck_name: str):
         pass
 
 def reset_deleted_decks():
-    """Tüm gizlenen/silinen deste kayıtlarını temizleyip yalnızca oyunda silinmiş olan Custom Demon Hunter'ı bırakır."""
-    deleted_path = os.path.join(os.path.dirname(__file__), "data", "deleted_decks.json")
+    """Clears hidden deck records."""
+    deleted_path = get_writable_data_path("deleted_decks.json", seed_from_bundle=False)
     try:
         with open(deleted_path, "w", encoding="utf-8") as f:
-            json.dump(["2781616463", "Custom Demon Hunter"], f, indent=2, ensure_ascii=False)
+            json.dump([], f, indent=2, ensure_ascii=False)
     except Exception:
         pass
 
@@ -58,12 +65,13 @@ def get_shared_card_db():
     if _global_card_db is None:
         try:
             from src.cards.fetcher import CardDatabase
-            cfg_path = os.path.join(os.path.dirname(__file__), "config.json")
+            cfg_path = get_config_path()
             cache_path = "data/cards_all.json"
             if os.path.exists(cfg_path):
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cache_path = json.load(f).get("card_cache_path", cache_path)
-            _global_card_db = CardDatabase(os.path.join(os.path.dirname(__file__), cache_path))
+            resolved_cache = cache_path if os.path.isabs(cache_path) else get_writable_data_path(os.path.basename(cache_path))
+            _global_card_db = CardDatabase(resolved_cache)
             _global_card_db.load()
         except Exception:
             pass
@@ -285,7 +293,7 @@ def decks_log_watcher(logs_dir: str, game_state: GameState):
                     finding_game = False
                     cur_name = None
                     cur_deck_id = None
-                    print(f"[Decks.log] Oyuna Kahraman Seçimi ile Girildi (Özel Mod / Brawl): {content.strip()}")
+                    print(t("console.deck_brawl_hero", name=content.strip()))
                     game_state.set_hero_queued_mode()
                 elif finding_game and content.startswith("### "):
                     cur_name = content.replace("### ", "").strip()
@@ -295,9 +303,9 @@ def decks_log_watcher(logs_dir: str, game_state: GameState):
                     try:
                         parsed = parse_deckstring(content.strip())
                         game_state.set_deck(cur_name, parsed["cards"], content.strip(), deck_id=cur_deck_id or "")
-                        print(f"[Decks.log] Oyuna Girilen Deste Otomatik Algılandı: {cur_name} (ID: {cur_deck_id})")
+                        print(t("console.deck_detected", name=cur_name, deck_id=cur_deck_id))
                     except Exception as e:
-                        print(f"[Decks.log] Ayrıştırma Hatası: {e}")
+                        print(t("console.deck_parse_error", err=e))
                     finding_game = False
                     cur_name = None
                     cur_deck_id = None
@@ -386,27 +394,18 @@ def loading_screen_watcher(logs_dir: str, game_state: GameState):
 
 def main():
     print("=" * 60)
-    print("      TOPSTONE - NEXT-GEN HEARTHSTONE DECK TRACKER      ")
+    print(f"      TOPSTONE - {t('console.banner_subtitle')}      ")
     print("=" * 60)
 
-    config_path = os.path.join(os.path.dirname(__file__), "config.json")
-    if not os.path.exists(config_path):
-        example_path = os.path.join(os.path.dirname(__file__), "config.example.json")
-        if os.path.exists(example_path):
-            import shutil
-            shutil.copyfile(example_path, config_path)
-            print("[Config] config.json bulunamadı, config.example.json kopyalanarak oluşturuldu.")
-    
-    config = {}
-    if os.path.exists(config_path):
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = json.load(f)
-
-    logs_dir = config.get("logs_path", "d:/Hearthstone/Logs")
+    config = ensure_user_config()
+    config_path = get_config_path()
+    active_locale = load_locale_from_config(config_path)
+    logs_dir = config.get("logs_path") or detect_hearthstone_logs_path(config.get("game_path"))
 
     # 1. Kart Veritabanı
-    cache_path = os.path.join(os.path.dirname(__file__), config["card_cache_path"])
-    card_db = CardDatabase(cache_file=cache_path, locale=config.get("locale", "enUS"))
+    rel_cache = config.get("card_cache_path", "data/cards_all.json")
+    cache_path = rel_cache if os.path.isabs(rel_cache) else get_writable_data_path(os.path.basename(rel_cache))
+    card_db = CardDatabase(cache_file=cache_path, locale=get_card_db_locale(active_locale))
     card_db.load()
 
     # 2. Oyun Durumu
@@ -421,7 +420,7 @@ def main():
         
     if active_deck:
         game_state.set_deck(active_deck["name"], active_deck["cards"], active_deck.get("deckstring", ""), deck_id=active_deck.get("id", ""))
-        print(f"[Deck] Aktif Deste: {active_deck['name']}")
+        print(t("console.active_deck", name=active_deck["name"]))
 
     # 4. Decks.log Canlı İzleyici (Deste Değişimi Tespiti)
     decks_thread = threading.Thread(
@@ -457,15 +456,15 @@ def main():
         from src.engine.inspector import TopstoneInspector
         inspector = TopstoneInspector(game_state, logs_dir)
         inspector.start()
-        print("[Inspector] Canlı 360° Teşhis ve Hata Denetim Motoru Devrede.")
+        print(t("console.inspector_started"))
     except Exception as e:
-        print(f"[Inspector] Başlatılamadı: {e}")
+        print(t("console.inspector_failed", err=e))
 
     # 6. Minimalist, Şeffaf ve Büyütülebilir Overlay'i Başlat
-    print("\n[Overlay] Şeffaf oyun üstü paneller başlatılıyor...")
-    print("  * Sadece Hearthstone penceresi aktifken görünür.")
-    print("  * Seçilen deste otomatik algılanır, kartların üzerine gelindiğinde görsel önizleme açılır.")
-    print("  * Kenarlardan veya sağ alt köşeden paneller büyütülüp küçültülebilir.\n")
+    print(t("console.overlay_starting"))
+    print(t("console.overlay_tip_focus"))
+    print(t("console.overlay_tip_deck"))
+    print(t("console.overlay_tip_resize"))
     start_overlay_app(game_state, inspector=inspector, parser=power_parser)
 
 if __name__ == "__main__":

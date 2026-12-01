@@ -47,15 +47,15 @@ class StatsManager:
     Desteleri sadece isimleriyle DEĞİL, kart içerik imzalarıyla (signature) ve Deck ID ile takip eder.
     Böylece oyuncu destenin ismini değiştirdiğinde winrate sıfırlanmaz, geçmiş maç istatistikleri korunur.
     """
-    def __init__(self, data_file: str = "data/match_stats.json", card_db=None, logs_dir: str = "d:/Hearthstone/Logs"):
-        if not os.path.isabs(data_file):
-            base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            candidate = os.path.join(base_dir, data_file)
-            if os.path.exists(candidate) or os.path.exists(os.path.dirname(candidate)):
-                data_file = candidate
-        self.data_file = os.path.abspath(data_file)
+    def __init__(self, data_file: str = "data/match_stats.json", card_db=None, logs_dir: Optional[str] = None):
+        from src.utils.paths import detect_hearthstone_logs_path, get_writable_data_path
+
+        if os.path.isabs(data_file):
+            self.data_file = data_file
+        else:
+            self.data_file = get_writable_data_path(os.path.basename(data_file), seed_from_bundle=False)
         self.card_db = card_db
-        self.logs_dir = logs_dir
+        self.logs_dir = logs_dir or detect_hearthstone_logs_path()
         os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
         self.stats: Dict[str, Any] = self._load()
         self._migrate_and_link_decks()

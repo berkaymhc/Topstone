@@ -396,7 +396,9 @@ class QuestsManager:
     ekranda görev ilerlemelerini, ödülleri ve kalan sayıları canlı gösterir.
     """
     def __init__(self, data_file: str = "data/quests.json"):
-        self.data_file = os.path.abspath(data_file)
+        from src.utils.paths import get_writable_data_path
+
+        self.data_file = os.path.abspath(data_file) if os.path.isabs(data_file) else get_writable_data_path(os.path.basename(data_file))
         os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
         self.quests: List[Dict[str, Any]] = self._load()
         if self._is_corrupted(self.quests):

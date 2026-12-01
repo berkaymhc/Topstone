@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HS Deck Tracker HUD</title>
+  <title>Topstone HUD</title>
   <link rel="stylesheet" href="style.css">
   <style>
     body {
@@ -44,14 +44,14 @@
 </head>
 <body>
   <div class="tab-bar">
-    <button class="tab-btn active" id="tabPlayer" onclick="switchTab('player')">Destem</button>
-    <button class="tab-btn" id="tabOpponent" onclick="switchTab('opponent')">Rakip</button>
+    <button class="tab-btn active" id="tabPlayer" data-i18n="web.tab_my_deck" onclick="switchTab('player')">My Deck</button>
+    <button class="tab-btn" id="tabOpponent" data-i18n="web.tab_opponent" onclick="switchTab('opponent')">Opponent</button>
   </div>
 
   <div id="viewPlayer" class="panel">
     <div class="panel-header">
       <div>
-        <div class="panel-title" id="playerName" style="font-size:0.9rem;">Destem</div>
+        <div class="panel-title" id="playerName" style="font-size:0.9rem;" data-i18n="web.tab_my_deck">My Deck</div>
         <div class="hero-class" id="playerDeckName">Standard</div>
       </div>
       <div class="card-counter">
@@ -59,22 +59,22 @@
       </div>
     </div>
     <div class="card-list" id="playerCardList">
-      <div class="empty-state">Destede kalan kart yok.</div>
+      <div class="empty-state" data-i18n="web.no_cards_remaining">No cards remaining in deck or no deck selected.</div>
     </div>
   </div>
 
   <div id="viewOpponent" class="panel" style="display: none;">
     <div class="panel-header">
       <div>
-        <div class="panel-title" id="opponentName" style="font-size:0.9rem;">Rakip</div>
-        <div class="hero-class" id="opponentHero">Kahraman</div>
+        <div class="panel-title" id="opponentName" style="font-size:0.9rem;" data-i18n="web.tab_opponent">Opponent</div>
+        <div class="hero-class" id="opponentHero" data-i18n="web.hero_default">Hero</div>
       </div>
       <div class="card-counter">
-        <span id="opponentHandCount">0 Elde</span>
+        <span id="opponentHandCount">0</span>
       </div>
     </div>
     <div class="card-list" id="opponentCardList">
-      <div class="empty-state">Henüz oynanan kart yok.</div>
+      <div class="empty-state" data-i18n="web.no_opp_cards_yet">No played cards detected yet.</div>
     </div>
   </div>
 

@@ -22,6 +22,21 @@ from PySide6.QtGui import (
 from src.cards.image_cache import CardImageManager
 from src.engine.synergy import CardSynergyDetector
 from src.engine.card_impact import CardImpactDetector
+from src.utils.i18n import (
+    BATTLE_NET_LOCALES,
+    get_locale,
+    load_locale_from_config,
+    set_locale,
+    t,
+)
+from src.utils.paths import (
+    detect_hearthstone_logs_path,
+    ensure_user_config,
+    get_asset_path,
+    get_config_path,
+    get_read_or_writable_data_path,
+    get_writable_data_path,
+)
 
 # Nadirlik Renkleri (Hearthstone Standard)
 RARITY_COLORS = {
@@ -45,8 +60,13 @@ HTBOTTOMLEFT = 16
 HTBOTTOMRIGHT = 17
 
 def get_config() -> Dict[str, Any]:
-    """config.json dosyasını okur."""
-    config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config.json")
+    """Reads config.json from the writable user data directory."""
+    config_path = get_config_path()
+    if not os.path.exists(config_path):
+        try:
+            return ensure_user_config()
+        except Exception:
+            pass
     if os.path.exists(config_path):
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -62,7 +82,7 @@ def get_config() -> Dict[str, Any]:
             "show_in_hand": True,
             "show_mulligan_on_screen": True,
             "show_end_turn_timer": True,
-            "show_quests": True,
+            "show_quests": False,
             "show_synergies": True,
             "show_opponent_hand_turns": False,
             "only_when_hearthstone_focused": True,
@@ -71,9 +91,10 @@ def get_config() -> Dict[str, Any]:
     }
 
 def save_config(cfg: Dict[str, Any]):
-    """config.json dosyasına ayarları kaydeder."""
-    config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config.json")
+    """Saves settings to config.json in the writable user data directory."""
+    config_path = get_config_path()
     try:
+        os.makedirs(os.path.dirname(config_path), exist_ok=True)
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2, ensure_ascii=False)
     except Exception:
@@ -362,7 +383,7 @@ class CardPreviewPopup(QWidget):
         # Üst Küçük Başlık
         painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
         painter.setPen(QColor("#64748b"))
-        painter.drawText(QRect(10, 10, w - 20, 14), Qt.AlignCenter, "TOPSTONE KART ÖNİZLEME")
+        painter.drawText(QRect(10, 10, w - 20, 14), Qt.AlignCenter, t("app.preview_title"))
 
         # Kart İsmi
         painter.setFont(QFont("Segoe UI", 10, QFont.Bold))
@@ -445,15 +466,26 @@ class CardPreviewPopup(QWidget):
         return pix
 
     def _on_render_signal(self, card_id: str, path: str):
-        if not self.isVisible() or not self.current_card_id:
+        if not self.current_card_id:
             return
         curr = self.current_card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
         cid = card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
         if curr == cid or card_id == self.current_card_id:
-            QTimer.singleShot(0, lambda: self._render_pixmap(path))
+            target_cid = self.current_card_id
+            QTimer.singleShot(0, lambda p=path, tc=target_cid: self._render_pixmap_if_current(tc, p))
+
+    def _render_pixmap_if_current(self, target_cid: str, path: str):
+        if self.current_card_id != target_cid:
+            return
+        self._render_pixmap(path)
 
     def show_preview(self, card_id: str, item_global_pos: QPoint, item_w: int, item_h: int, side: str = "left"):
         if not card_id:
+            return
+
+        cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+        if cinfo and (cinfo.get("type") or "").upper() in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID"):
+            self.hide_preview()
             return
             
         self.current_card_id = card_id
@@ -478,17 +510,18 @@ class CardPreviewPopup(QWidget):
         cached_pix = self.img_mgr.get_cached_render_pixmap(card_id)
         if cached_pix and not cached_pix.isNull():
             self._display_pixmap(cached_pix)
+            self.show()
         else:
             local_path = self.img_mgr.get_render_path(card_id)
             if self.img_mgr.has_render(card_id):
                 self._render_pixmap(local_path)
             else:
-                # Anında zengin yerel kart önizlemesini göster ve arka planda resmi çekmeyi dene
-                mockup = self._generate_card_mockup_pixmap(card_id)
-                self._display_pixmap(mockup)
+                # Görseli olmayan/indirilmemiş kartlar için uydurma mockup çizme;
+                # gerçek kart görseli gelirse pencereyi aç, yoksa gizli kal.
+                self.img_lbl.setPixmap(QPixmap())
+                self.img_lbl.setText("")
+                self.hide()
                 self.img_mgr.get_render(card_id, on_ready=self._on_render_signal)
-            
-        self.show()
 
     def _display_pixmap(self, pix: QPixmap):
         if pix and not pix.isNull():
@@ -507,12 +540,11 @@ class CardPreviewPopup(QWidget):
                 self._display_pixmap(pix)
                 if self.current_card_id:
                     self.img_mgr.cache_render_pixmap(self.current_card_id, pix)
-            else:
-                self.img_lbl.setPixmap(QPixmap())
-                self.img_lbl.setText("")
-        else:
-            self.img_lbl.setPixmap(QPixmap())
-            self.img_lbl.setText("")
+                    self.show()
+                return
+        self.img_lbl.setPixmap(QPixmap())
+        self.img_lbl.setText("")
+        self.hide()
 
     def _on_image_downloaded(self, card_id: str, path: str):
         if self.isVisible() and self.current_card_id == card_id:
@@ -581,9 +613,9 @@ class CardImpactPopup(QWidget):
         
         v_title = QVBoxLayout()
         v_title.setSpacing(1)
-        self.title_lbl = QLabel("✨ ETKİ HAVUZU")
+        self.title_lbl = QLabel(t("impact.pool_title"))
         self.title_lbl.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.5px; border: none; background: transparent;")
-        self.subtitle_lbl = QLabel("Ölen Kartlar")
+        self.subtitle_lbl = QLabel(t("impact.died_cards"))
         self.subtitle_lbl.setStyleSheet("color: #94a3b8; font-size: 9px; font-weight: 600; border: none; background: transparent;")
         v_title.addWidget(self.title_lbl)
         v_title.addWidget(self.subtitle_lbl)
@@ -648,10 +680,10 @@ class CardImpactPopup(QWidget):
             self.hide()
             return
 
-        self.title_lbl.setText(impact_data.get("title", "✨ ETKİ HAVUZU"))
+        self.title_lbl.setText(impact_data.get("title", t("impact.pool_title")))
         self.subtitle_lbl.setText(impact_data.get("subtitle", ""))
         total = impact_data.get("total_count", 0)
-        self.count_badge.setText(f"Toplam: {total}")
+        self.count_badge.setText(t("impact.total_badge", total=total))
 
         # Listeyi temizle
         while self.items_layout.count() > 0:
@@ -661,7 +693,7 @@ class CardImpactPopup(QWidget):
 
         cards = impact_data.get("cards", [])
         if not cards:
-            self.empty_lbl.setText(impact_data.get("empty_msg", "Henüz ölen uyumlu kart yok"))
+            self.empty_lbl.setText(impact_data.get("empty_msg", t("impact.none_died")))
             self.empty_lbl.setVisible(True)
             self.scroll.setVisible(False)
             self.setFixedHeight(120)
@@ -1480,7 +1512,7 @@ class EndTurnTimerOverlay(QWidget):
             if remaining <= 20:
                 color = "#ef4444"
                 border = "rgba(239, 68, 68, 0.9)"
-                txt = "🔥 İp Yanıyor" if remaining == 0 else f"🔥 {remaining}s (İp)"
+                txt = t("timer.rope_burning") if remaining == 0 else t("timer.rope_countdown", sec=remaining)
             else:
                 color = "#38bdf8"
                 border = "rgba(56, 189, 248, 0.6)"
@@ -1489,11 +1521,11 @@ class EndTurnTimerOverlay(QWidget):
             if remaining <= 20:
                 color = "#f97316"
                 border = "rgba(249, 115, 22, 0.9)"
-                txt = "🔥 Rakip İp" if remaining == 0 else f"🔥 {remaining}s (İp)"
+                txt = t("timer.opp_rope") if remaining == 0 else t("timer.rope_countdown", sec=remaining)
             else:
                 color = "#fbbf24"
                 border = "rgba(245, 158, 11, 0.6)"
-                txt = f"⏳ {remaining}s (Rakip)"
+                txt = t("timer.opp_countdown", sec=remaining)
             
         self.time_lbl.setText(txt)
         self.time_lbl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 800; border: none; background: transparent;")
@@ -1945,10 +1977,10 @@ class DiscoverScreenOverlay(QWidget):
                     rect = QRect(rx, card_y, card_w, card_h)
                     
                     pct = adv.get("percentage", 50)
-                    lbl = adv.get("label", "ÖNERİ")
+                    lbl = adv.get("label", t("discover.recommendation"))
                     col_hex = adv.get("color", "#10b981")
                     border_hex = adv.get("border_color", "#34d399")
-                    tags = adv.get("tags", ["Genel Sinerji"])
+                    tags = adv.get("tags", [t("discover.general_synergy")])
                     tags_text = " • ".join(tags[:2])
                     
                     # Arka plan kutusu (Koyu cam efektli)
@@ -1969,7 +2001,7 @@ class DiscoverScreenOverlay(QWidget):
                     pct_rect = QRect(rx + 8, card_y + 3, card_w - 16, int(20 * scale))
                     painter.setFont(QFont("Segoe UI", f_pct_sz, QFont.Bold))
                     painter.setPen(QColor(col_hex))
-                    painter.drawText(pct_rect, Qt.AlignRight | Qt.AlignVCenter, f"%{pct}")
+                    painter.drawText(pct_rect, Qt.AlignRight | Qt.AlignVCenter, f"{pct}%")
                     
                     # Alt satır: Sinerji Etiketleri
                     sub_rect = QRect(rx + 8, card_y + int(23 * scale), card_w - 16, int(16 * scale))
@@ -1988,7 +2020,7 @@ _COIN_PIXMAP: Optional[QPixmap] = None
 def get_coin_pixmap() -> Optional[QPixmap]:
     global _COIN_PIXMAP
     if _COIN_PIXMAP is None or _COIN_PIXMAP.isNull():
-        icon_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "coin_icon.png"))
+        icon_path = get_read_or_writable_data_path("coin_icon.png")
         if os.path.exists(icon_path):
             _COIN_PIXMAP = QPixmap(icon_path)
     return _COIN_PIXMAP
@@ -2008,9 +2040,16 @@ class OpponentCardBadge(QFrame):
         self.is_overdrawn = card_data.get("is_overdrawn", False)
         self.card_id = card_data.get("card_id", "")
         self.is_created = card_data.get("is_created", False)
+        self.creator_cid = card_data.get("creator_cid", "")
+        self.creator_name = card_data.get("creator_name", "")
         self.label = card_data.get("label", "M")
         self.cost = card_data.get("cost", 0)
         self.name = card_data.get("name", "")
+
+        if not self.creator_cid and self.creator_name and self.card_db:
+            cr_info = self.card_db.get_by_name(self.creator_name)
+            if cr_info and cr_info.get("id"):
+                self.creator_cid = cr_info["id"]
 
         if self.card_id and not self.name and self.card_db:
             cinfo = self.card_db.get_by_id(self.card_id)
@@ -2019,43 +2058,67 @@ class OpponentCardBadge(QFrame):
                 if "cost" in cinfo and not self.cost:
                     self.cost = cinfo.get("cost", 0)
 
-        if self.card_id and not self.is_coin:
+        art_cid = self.card_id or (self.creator_cid if self.is_created else "")
+        if art_cid and not self.is_coin:
             from src.cards.image_cache import CardImageManager
             cim = CardImageManager.get_instance()
-            if not cim.has_tile(self.card_id):
-                cim.get_tile(self.card_id, on_ready=lambda p: self.update())
+            if not cim.has_tile(art_cid):
+                cim.get_tile(art_cid, on_ready=lambda *_args: self.update())
 
         if self.is_coin:
-            self.setToolTip("The Coin (Rakibin Başlangıç Parası)")
+            self.setToolTip(t("opponent.coin_full_tooltip"))
         elif self.card_id and self.is_overdrawn:
             display_name = self.name or self.card_id
-            self.setToolTip(f"{self.cost} Mana • {display_name} (🔥 Godfrey ile ele dönen Overdrawn kart)\n(Görseli görmek için imleci üzerinde tutun)")
+            self.setToolTip(t("opponent.overdrawn_returned_tooltip", cost=self.cost, name=display_name))
         elif self.card_id:
             display_name = self.name or self.card_id
-            self.setToolTip(f"{self.cost} Mana • {display_name}\n(Görseli görmek için imleci üzerinde tutun)")
+            self.setToolTip(t("opponent.card_hover_tooltip", cost=self.cost, name=display_name))
         elif self.is_overdrawn:
-            self.setToolTip("🔥 Overdrawn kart (Godfrey the Betrayer ile ele geri döndü)")
+            self.setToolTip(t("opponent.overdrawn_returned_short"))
         elif self.is_created:
-            cr_name = card_data.get("creator_name", "")
-            cr_str = f" ({cr_name})" if cr_name else ""
-            self.setToolTip(f"Tur {card_data.get('turn', 0)}'de oluşturuldu/keşfedildi{cr_str}")
+            cr_str = f" ({self.creator_name})" if self.creator_name else ""
+            self.setToolTip(t("opponent.created_turn", turn=card_data.get("turn", 0), creator=cr_str))
         elif card_data.get("is_mulligan"):
-            self.setToolTip("Mulligan aşamasında elde tutuldu")
+            self.setToolTip(t("opponent.mulligan_kept"))
         else:
-            self.setToolTip(f"Tur {card_data.get('turn', 0)}'de çekildi")
+            self.setToolTip(t("opponent.drawn_turn", turn=card_data.get("turn", 0)))
 
     def enterEvent(self, event):
-        if self.card_id:
+        preview_cid = self.card_id or (self.creator_cid if self.is_created else "")
+        if preview_cid and not self.is_coin:
             popup = get_shared_preview_popup()
             g_pos = self.mapToGlobal(QPoint(0, 0))
-            popup.show_preview(self.card_id, g_pos, self.width(), self.height(), side="left")
+            popup.show_preview(preview_cid, g_pos, self.width(), self.height(), side="left")
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        if self.card_id:
+        if self.card_id or (self.is_created and self.creator_cid):
             popup = get_shared_preview_popup()
             popup.hide_preview()
         super().leaveEvent(event)
+
+    def _draw_circular_tile(self, painter: QPainter, rect: QRect, target_cid: str) -> bool:
+        """Draws a card's tile artwork clipped cleanly to the circular badge area."""
+        if not target_cid:
+            return False
+        from src.cards.image_cache import CardImageManager
+        tile_path = CardImageManager.get_instance().get_tile_path(target_cid)
+        if not os.path.exists(tile_path):
+            return False
+        tile_pix = QPixmap(tile_path)
+        if tile_pix.isNull():
+            return False
+        painter.save()
+        path = QPainterPath()
+        path.addEllipse(rect)
+        painter.setClipPath(path)
+        tw = tile_pix.width()
+        th = tile_pix.height()
+        src_w = min(tw, int(th * 1.6))
+        src_x = max(0, min(tw - src_w, int(tw * 0.52)))
+        painter.drawPixmap(rect, tile_pix, QRect(src_x, 0, src_w, th))
+        painter.restore()
+        return True
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -2085,48 +2148,32 @@ class OpponentCardBadge(QFrame):
 
             # 2. AÇIĞA ÇIKAN / BİLİNEN KART Rozeti (Firestone stili dairesel minyatür kart görseli)
             if self.card_id and not self.is_coin:
-                from src.cards.image_cache import CardImageManager
-                tile_path = CardImageManager.get_instance().get_tile_path(self.card_id)
-                if os.path.exists(tile_path):
-                    tile_pix = QPixmap(tile_path)
-                    if not tile_pix.isNull():
-                        painter.save()
-                        path = QPainterPath()
-                        path.addEllipse(rect)
-                        painter.setClipPath(path)
-                        tw = tile_pix.width()
-                        th = tile_pix.height()
-                        src_w = min(tw, int(th * 1.6))
-                        src_x = max(0, min(tw - src_w, int(tw * 0.52)))
-                        painter.drawPixmap(rect, tile_pix, QRect(src_x, 0, src_w, th))
-                        painter.restore()
+                if self._draw_circular_tile(painter, rect, self.card_id):
+                    # Çerçeve Çizimi: Overdrawn kartta Mor/Altın, normalde Mavi
+                    if self.is_overdrawn:
+                        painter.setPen(QPen(QColor("#a855f7"), 2.2))
+                        painter.setBrush(Qt.NoBrush)
+                        painter.drawEllipse(rect)
+                        od_rect = QRect(rect.right() - 13, rect.top(), 13, 11)
+                        painter.setBrush(QBrush(QColor("#7c3aed")))
+                        painter.setPen(QPen(QColor("#f59e0b"), 1))
+                        painter.drawRoundedRect(od_rect, 2, 2)
+                        painter.setFont(QFont("Segoe UI", 6, QFont.Bold))
+                        painter.setPen(QColor("#ffffff"))
+                        painter.drawText(od_rect, Qt.AlignCenter, "OD")
+                    else:
+                        painter.setPen(QPen(QColor("#38bdf8"), 2.0))
+                        painter.setBrush(Qt.NoBrush)
+                        painter.drawEllipse(rect)
 
-                        # Çerçeve Çizimi: Overdrawn kartta Mor/Altın, normalde Mavi
-                        if self.is_overdrawn:
-                            painter.setPen(QPen(QColor("#a855f7"), 2.2))
-                            painter.setBrush(Qt.NoBrush)
-                            painter.drawEllipse(rect)
-                            # OD rozeti (Sağ üst köşe)
-                            od_rect = QRect(rect.right() - 13, rect.top(), 13, 11)
-                            painter.setBrush(QBrush(QColor("#7c3aed")))
-                            painter.setPen(QPen(QColor("#f59e0b"), 1))
-                            painter.drawRoundedRect(od_rect, 2, 2)
-                            painter.setFont(QFont("Segoe UI", 6, QFont.Bold))
-                            painter.setPen(QColor("#ffffff"))
-                            painter.drawText(od_rect, Qt.AlignCenter, "OD")
-                        else:
-                            painter.setPen(QPen(QColor("#38bdf8"), 2.0))
-                            painter.setBrush(Qt.NoBrush)
-                            painter.drawEllipse(rect)
-
-                        # Mana rozeti (Sol Üst)
-                        m_rect = QRect(rect.left(), rect.top(), 12, 12)
-                        painter.setBrush(QBrush(QColor("#7c3aed") if self.is_overdrawn else QColor("#0284c7")))
-                        painter.setPen(QPen(QColor("#ffffff"), 1))
-                        painter.drawEllipse(m_rect)
-                        painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
-                        painter.drawText(m_rect, Qt.AlignCenter, str(self.cost))
-                        return
+                    # Mana rozeti (Sol Üst)
+                    m_rect = QRect(rect.left(), rect.top(), 12, 12)
+                    painter.setBrush(QBrush(QColor("#7c3aed") if self.is_overdrawn else QColor("#0284c7")))
+                    painter.setPen(QPen(QColor("#ffffff"), 1))
+                    painter.drawEllipse(m_rect)
+                    painter.setFont(QFont("Segoe UI", 7, QFont.Bold))
+                    painter.drawText(m_rect, Qt.AlignCenter, str(self.cost))
+                    return
 
                 grad = QLinearGradient(0, 0, 0, self.height())
                 if self.is_overdrawn:
@@ -2144,7 +2191,24 @@ class OpponentCardBadge(QFrame):
                 painter.drawText(rect, Qt.AlignCenter, str(self.cost))
                 return
 
-            # 3. NORMAL VEYA OLUŞTURULAN KART Rozeti
+            # 3. UNKNOWN CREATED CARD WITH CREATOR ARTWORK (On corner of opponent's hand card)
+            if self.is_created and self.creator_cid:
+                if self._draw_circular_tile(painter, rect, self.creator_cid):
+                    painter.setPen(QPen(QColor("#f59e0b"), 2.0))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawEllipse(rect)
+
+                    # Tiny corner creator indicator ('✦') so it is distinct from revealed cards
+                    badge_rect = QRect(rect.left(), rect.top(), 11, 11)
+                    painter.setBrush(QBrush(QColor("#d97706")))
+                    painter.setPen(QPen(QColor("#fde68a"), 1))
+                    painter.drawEllipse(badge_rect)
+                    painter.setFont(QFont("Segoe UI", 6, QFont.Bold))
+                    painter.setPen(QColor("#ffffff"))
+                    painter.drawText(badge_rect, Qt.AlignCenter, "✦")
+                    return
+
+            # 4. FALLBACK CREATED / TURN BADGE
             if self.is_overdrawn:
                 bg_color = QColor(124, 58, 237, 235)
                 border_color = QColor("#f59e0b")
@@ -2169,7 +2233,7 @@ class OpponentCardBadge(QFrame):
             painter.setPen(text_color)
             f = QFont("Segoe UI", 8.5, QFont.Bold)
             painter.setFont(f)
-            painter.drawText(rect, Qt.AlignCenter, self.label)
+            painter.drawText(rect, Qt.AlignCenter, "🎁" if self.is_created else self.label)
         finally:
             painter.end()
 
@@ -2234,7 +2298,19 @@ class OpponentHandScreenOverlay(QWidget):
 
         sync_key = (
             wx, wy, ww, wh, n_cards,
-            tuple((c.get("entity_id"), c.get("card_id"), c.get("is_coin"), c.get("label"), c.get("pos")) for c in hand_cards)
+            tuple(
+                (
+                    c.get("entity_id"),
+                    c.get("card_id"),
+                    c.get("is_coin"),
+                    c.get("is_created"),
+                    c.get("creator_cid"),
+                    c.get("creator_name"),
+                    c.get("label"),
+                    c.get("pos"),
+                )
+                for c in hand_cards
+            )
         )
         if sync_key == self.last_sync_key and self.isVisible():
             return
@@ -2255,11 +2331,10 @@ class OpponentHandScreenOverlay(QWidget):
         for i, card in enumerate(hand_cards):
             is_coin = card.get("is_coin", False)
             cid = card.get("card_id", "")
-            name = card.get("name", "")
+            is_created = card.get("is_created", False)
 
-            # YALNIZCA The Coin (🪙) veya açığa çıkmış (bilinen) kartlar için rozet göster!
-            # T1, T2 gibi gereksiz rozetler gösterilmez!
-            if not is_coin and not cid:
+            # Show badges for The Coin, known/revealed cards, and created cards (with creator thumbnail)
+            if not is_coin and not cid and not is_created:
                 continue
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
@@ -2574,28 +2649,28 @@ class QuestsOverlay(ResizableOverlay):
                 background: #0284c7;
             }
         """)
-        self.add_btn.setToolTip("Hearthstone Görev Kataloğundan Ekle / Menü")
+        self.add_btn.setToolTip(t("quests.catalog_tooltip"))
         self.add_btn.clicked.connect(self._open_add_quest_menu)
         h_layout.addWidget(self.add_btn)
 
         self.scan_btn = QPushButton("🔄")
         self.scan_btn.setFixedSize(18, 18)
         self.scan_btn.setStyleSheet("color: #94a3b8; font-size: 10px; background: transparent; border: none;")
-        self.scan_btn.setToolTip("Hearthstone Günlüğü Açıkken Tıkla: Ekrandan Görevleri Tara")
+        self.scan_btn.setToolTip(t("quests.scan_tooltip"))
         self.scan_btn.clicked.connect(self._scan_from_screen)
         h_layout.addWidget(self.scan_btn)
 
         self.clear_btn = QPushButton("🗑️")
         self.clear_btn.setFixedSize(18, 18)
         self.clear_btn.setStyleSheet("color: #94a3b8; font-size: 10px; background: transparent; border: none;")
-        self.clear_btn.setToolTip("Tüm Görevleri Temizle")
+        self.clear_btn.setToolTip(t("quests.clear_tooltip"))
         self.clear_btn.clicked.connect(self._clear_all_quests)
         h_layout.addWidget(self.clear_btn)
 
         self.pin_btn = QPushButton("📌")
         self.pin_btn.setFixedSize(18, 18)
         self.pin_btn.setStyleSheet("color: #94a3b8; font-size: 10px; background: transparent; border: none;")
-        self.pin_btn.setToolTip("Sabitle / İğnele")
+        self.pin_btn.setToolTip(t("quests.pin_tooltip"))
         self.pin_btn.clicked.connect(self._toggle_pin)
         h_layout.addWidget(self.pin_btn)
         
@@ -2680,7 +2755,7 @@ class QuestsOverlay(ResizableOverlay):
             from src.engine.quests import KNOWN_QUEST_CATALOG
             
             # Haftalık Görevler
-            w_menu = menu.addMenu("📅 Haftalık Görevler (Weekly)")
+            w_menu = menu.addMenu(t("quests.weekly_header"))
             w_menu.setStyleSheet(menu.styleSheet())
             for q in KNOWN_QUEST_CATALOG:
                 if q.get("category") == "weekly":
@@ -2688,7 +2763,7 @@ class QuestsOverlay(ResizableOverlay):
                     act.triggered.connect(lambda checked=False, item=q: self._add_quest_from_catalog(item))
 
             # Günlük Görevler
-            d_menu = menu.addMenu("☀️ Günlük Görevler (Daily)")
+            d_menu = menu.addMenu(t("quests.daily_header"))
             d_menu.setStyleSheet(menu.styleSheet())
             for q in KNOWN_QUEST_CATALOG:
                 if q.get("category") == "daily":
@@ -2696,10 +2771,10 @@ class QuestsOverlay(ResizableOverlay):
                     act.triggered.connect(lambda checked=False, item=q: self._add_quest_from_catalog(item))
 
             menu.addSeparator()
-            reset_act = menu.addAction("🔄 Varsayılan Aktif Görevleri Yükle")
+            reset_act = menu.addAction(t("quests.load_defaults"))
             reset_act.triggered.connect(self._reset_default_quests)
 
-            clear_act = menu.addAction("🗑️ Tüm Görevleri Temizle")
+            clear_act = menu.addAction(t("quests.clear_all"))
             clear_act.triggered.connect(self._clear_all_quests)
 
             menu.exec(self.add_btn.mapToGlobal(QPoint(0, self.add_btn.height())))
@@ -2732,7 +2807,7 @@ class QuestsOverlay(ResizableOverlay):
                 self.game_state.quests_mgr.sync_from_ocr(found)
                 self.update_ui()
             else:
-                self._show_notice("Journal ekranı açık değil!\n(Hearthstone'da Günlük açıkken basın)")
+                self._show_notice(t("quests.not_in_journal"))
         except Exception as e:
             print(f"[Quests] OCR tarama hatası: {e}")
 
@@ -2801,11 +2876,11 @@ class QuestsOverlay(ResizableOverlay):
             el.setAlignment(Qt.AlignCenter)
             el.setContentsMargins(4, 4, 4, 4)
             el.setSpacing(3)
-            t1 = QLabel("✓ AKTİF GÖREV YOK")
+            t1 = QLabel(t("quests.none_active"))
             t1.setStyleSheet("color: #38bdf8; font-size: 9.5px; font-weight: 800; border: none; background: transparent;")
             t1.setAlignment(Qt.AlignCenter)
             el.addWidget(t1)
-            t2 = QLabel("Bekleyen aktif görev bulunmuyor.\n(Hearthstone Günlüğü açıkken 🔄 ile tarayabilirsiniz)")
+            t2 = QLabel(t("quests.none_active_desc"))
             t2.setWordWrap(True)
             t2.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 600; border: none; background: transparent;")
             t2.setAlignment(Qt.AlignCenter)
@@ -2864,7 +2939,7 @@ class QuestsOverlay(ResizableOverlay):
                     color: #ef4444;
                 }
             """)
-            del_btn.setToolTip("Bu görevi kaldır")
+            del_btn.setToolTip(t("quests.remove_quest"))
             del_btn.clicked.connect(lambda checked=False, target_id=qid: self._remove_quest(target_id))
             top_row.addWidget(del_btn)
             ql.addLayout(top_row)
@@ -2873,7 +2948,7 @@ class QuestsOverlay(ResizableOverlay):
             pbar.setFixedHeight(15)
             pbar.setRange(0, tot)
             pbar.setValue(cur)
-            pbar_fmt = f"✓ Tamamlandı ({cur}/{tot})" if is_done else f"{cur} / {tot}"
+            pbar_fmt = t("quests.completed", prog=cur, max=tot) if is_done else f"{cur} / {tot}"
             pbar.setFormat(pbar_fmt)
             pbar.setAlignment(Qt.AlignCenter)
             chunk_color = "#10b981" if is_done else "#2563eb"
@@ -2943,14 +3018,14 @@ class AIBrainOverlay(ResizableOverlay):
         self.refresh_btn = QPushButton("⚡")
         self.refresh_btn.setFixedSize(18, 18)
         self.refresh_btn.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 900; background: transparent; border: none;")
-        self.refresh_btn.setToolTip("Şu Anki Tahtayı Analiz Et")
+        self.refresh_btn.setToolTip(t("ai.analyze_tooltip"))
         self.refresh_btn.clicked.connect(self.trigger_analysis)
         h_layout.addWidget(self.refresh_btn)
 
         self.pin_btn = QPushButton("📌")
         self.pin_btn.setFixedSize(18, 18)
         self.pin_btn.setStyleSheet("color: #94a3b8; font-size: 10px; background: transparent; border: none;")
-        self.pin_btn.setToolTip("Sabitle / İğnele")
+        self.pin_btn.setToolTip(t("ai.pin_tooltip"))
         self.pin_btn.clicked.connect(self._toggle_pin)
         h_layout.addWidget(self.pin_btn)
 
@@ -2966,7 +3041,7 @@ class AIBrainOverlay(ResizableOverlay):
         self.header_frame.mouseReleaseEvent = lambda e: self.end_window_drag()
 
         # Status / Evaluation Badge
-        self.badge_lbl = QLabel("Hazır • Analiz İçin ⚡ Basın")
+        self.badge_lbl = QLabel(t("ai.ready_status"))
         self.badge_lbl.setAlignment(Qt.AlignCenter)
         self.badge_lbl.setStyleSheet("background: rgba(30, 41, 59, 0.7); color: #cbd5e1; font-size: 9px; font-weight: 700; border-radius: 4px; padding: 3px;")
         c_layout.addWidget(self.badge_lbl)
@@ -3031,7 +3106,7 @@ class AIBrainOverlay(ResizableOverlay):
             return
         if getattr(self.ai_brain, "is_requesting", False):
             return
-        self.badge_lbl.setText("⏳ AI Tahtayı İnceliyor...")
+        self.badge_lbl.setText(t("ai.analyzing_status"))
         self.badge_lbl.setStyleSheet("background: rgba(217, 119, 6, 0.8); color: #ffffff; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 4px;")
         self.refresh_btn.setEnabled(False)
 
@@ -3050,16 +3125,16 @@ class AIBrainOverlay(ResizableOverlay):
 
         # Badge rengi ve metni
         if lethal:
-            self.badge_lbl.setText(f"🏆 LETHAL BULUNDU! • [{model}]")
+            self.badge_lbl.setText(t("ai.lethal_found", model=model))
             self.badge_lbl.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #d97706, stop:1 #fbbf24); color: #451a03; font-size: 10px; font-weight: 900; border-radius: 4px; padding: 4px 6px;")
         elif eval_status == "ahead":
-            self.badge_lbl.setText(f"⚡ Öndesin ({strategy.upper()}) • [{model}]")
+            self.badge_lbl.setText(t("ai.ahead_status", strategy=strategy.upper(), model=model))
             self.badge_lbl.setStyleSheet("background: rgba(16, 185, 129, 0.85); color: #ffffff; font-size: 9.5px; font-weight: 800; border-radius: 4px; padding: 4px 6px;")
         elif eval_status == "behind":
-            self.badge_lbl.setText(f"🛡️ Savunma Modu ({strategy.upper()}) • [{model}]")
+            self.badge_lbl.setText(t("ai.behind_status", strategy=strategy.upper(), model=model))
             self.badge_lbl.setStyleSheet("background: rgba(225, 29, 72, 0.85); color: #ffffff; font-size: 9.5px; font-weight: 800; border-radius: 4px; padding: 4px 6px;")
         else:
-            self.badge_lbl.setText(f"⚖️ Eşit Tahta ({strategy.upper()}) • [{model}]")
+            self.badge_lbl.setText(t("ai.even_status", strategy=strategy.upper(), model=model))
             self.badge_lbl.setStyleSheet("background: rgba(2, 132, 199, 0.85); color: #ffffff; font-size: 9.5px; font-weight: 800; border-radius: 4px; padding: 4px 6px;")
 
         # Hamleler
@@ -3086,22 +3161,22 @@ class AIBrainOverlay(ResizableOverlay):
             has_target = target and target.lower() not in ('none', 'null', '', 'none / face', 'yok')
 
             if "PLAY" in action:
-                act_name = "Oyna"
+                act_name = t("ai.act_play")
                 act_color = "#34d399"
                 badge_bg = "rgba(16, 185, 129, 0.20)"
                 border_color = "rgba(16, 185, 129, 0.45)"
             elif "ATTACK" in action or "TRADE" in action:
-                act_name = "Saldır"
+                act_name = t("ai.act_attack")
                 act_color = "#f87171"
                 badge_bg = "rgba(239, 68, 68, 0.20)"
                 border_color = "rgba(239, 68, 68, 0.45)"
             elif "HERO" in action or "POWER" in action:
-                act_name = "Hero Power"
+                act_name = t("ai.act_hero_power")
                 act_color = "#fbbf24"
                 badge_bg = "rgba(245, 158, 11, 0.20)"
                 border_color = "rgba(245, 158, 11, 0.45)"
             elif "END" in action or "TURN" in action:
-                act_name = "Turu Bitir"
+                act_name = t("ai.act_end_turn")
                 act_color = "#94a3b8"
                 badge_bg = "rgba(100, 116, 139, 0.20)"
                 border_color = "rgba(100, 116, 139, 0.45)"
@@ -3176,13 +3251,13 @@ class AIBrainOverlay(ResizableOverlay):
 
     def _show_error(self, err: str):
         self.refresh_btn.setEnabled(True)
-        self.badge_lbl.setText("❌ Hata")
+        self.badge_lbl.setText(t("ai.error_badge"))
         self.badge_lbl.setStyleSheet("background: rgba(225, 29, 72, 0.8); color: #ffffff; font-size: 9px; font-weight: 700; border-radius: 4px; padding: 3px;")
         while self.content_layout.count() > 0:
             it = self.content_layout.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
-        lbl = QLabel(f"AI Analiz Hatası:\n{err}")
+        lbl = QLabel(t("ai.error_msg", err=err))
         lbl.setWordWrap(True)
         lbl.setAlignment(Qt.AlignCenter)
         lbl.setStyleSheet("color: #fbbf24; font-size: 8.5px; padding: 6px;")
@@ -3197,15 +3272,15 @@ class AIBrainOverlay(ResizableOverlay):
 
 class SettingsDialog(QDialog):
     """
-    Topstone Ayarlar Penceresi & Canlı Sistem Denetim Paneli.
+    Topstone Settings & Live System Diagnostics Dialog.
     """
     def __init__(self, parent_overlay):
         super().__init__(parent_overlay)
         self.parent_overlay = parent_overlay
-        self.setWindowTitle("Topstone Ayarları & Canlı Denetim")
+        self.setWindowTitle(t("settings.window_title"))
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setFixedSize(360, 580)
+        self.setFixedSize(375, 640)
         
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(8, 8, 8, 8)
@@ -3224,7 +3299,7 @@ class SettingsDialog(QDialog):
         layout.setSpacing(6)
         
         h_layout = QHBoxLayout()
-        title = QLabel("◆ TOPSTONE SİSTEM AYARLARI")
+        title = QLabel(t("settings.header"))
         title.setStyleSheet("color: #38bdf8; font-size: 12.5px; font-weight: 900; letter-spacing: 0.5px; border: none; background: transparent;")
         h_layout.addWidget(title)
         h_layout.addStretch()
@@ -3248,6 +3323,46 @@ class SettingsDialog(QDialog):
         self.cfg = get_config()
         ov_cfg = self.cfg.setdefault("overlay", {})
         self.orig_opacity = ov_cfg.get("opacity", 0.85)
+        self.orig_locale = self.cfg.get("locale", "enUS")
+
+        # Battle.net Text & Spoken Language Selector
+        lang_row = QHBoxLayout()
+        lang_row.setSpacing(8)
+        lbl_lang = QLabel(t("settings.language_label"))
+        lbl_lang.setStyleSheet("color: #cbd5e1; font-size: 9.5px; font-weight: 700; border: none; background: transparent;")
+        lang_row.addWidget(lbl_lang)
+
+        self.combo_lang = QComboBox()
+        self.combo_lang.setStyleSheet("""
+            QComboBox {
+                background-color: #1e293b;
+                color: #f8fafc;
+                border: 1px solid #475569;
+                border-radius: 4px;
+                padding: 3px 6px;
+                font-size: 9.5px;
+                font-weight: 600;
+            }
+            QComboBox:hover { border-color: #38bdf8; }
+            QComboBox QAbstractItemView {
+                background-color: #0f172a;
+                color: #f8fafc;
+                selection-background-color: #0284c7;
+                border: 1px solid #38bdf8;
+            }
+        """)
+        self.combo_lang.addItem(t("settings.language_auto"), "auto")
+        for loc_info in BATTLE_NET_LOCALES:
+            self.combo_lang.addItem(f"{loc_info['native_name']} ({loc_info['code']})", loc_info["code"])
+        sel_idx = self.combo_lang.findData(self.orig_locale)
+        if sel_idx >= 0:
+            self.combo_lang.setCurrentIndex(sel_idx)
+        else:
+            en_idx = self.combo_lang.findData("enUS")
+            if en_idx >= 0:
+                self.combo_lang.setCurrentIndex(en_idx)
+        lang_row.addWidget(self.combo_lang, 1)
+        layout.addLayout(lang_row)
         
         cb_style = """
             QCheckBox {
@@ -3269,53 +3384,53 @@ class SettingsDialog(QDialog):
             }
         """
         
-        self.cb_mainmenu = QCheckBox("Ana Menüde Paneli Gizle (Sadece Maç ve Deste Seçimi)")
+        self.cb_mainmenu = QCheckBox(t("settings.hide_main_menu"))
         self.cb_mainmenu.setChecked(ov_cfg.get("hide_on_main_menu", True))
         self.cb_mainmenu.setStyleSheet(cb_style)
         layout.addWidget(self.cb_mainmenu)
 
-        self.cb_focus = QCheckBox("Sadece Hearthstone Öndeyken Göster (Akıllı Odak)")
+        self.cb_focus = QCheckBox(t("settings.only_focused"))
         self.cb_focus.setChecked(ov_cfg.get("only_when_hearthstone_focused", True))
         self.cb_focus.setStyleSheet(cb_style)
         layout.addWidget(self.cb_focus)
         
-        self.cb_mull = QCheckBox("Kartların Üstünde Canlı Mulligan Rehberi (Kept% / Impact)")
+        self.cb_mull = QCheckBox(t("settings.show_mulligan"))
         self.cb_mull.setChecked(ov_cfg.get("show_mulligan_on_screen", True))
         self.cb_mull.setStyleSheet(cb_style)
         layout.addWidget(self.cb_mull)
         
-        self.cb_timer = QCheckBox("End Turn Butonunda Canlı Süre Sayacı (⏳ / 🔥 İp)")
+        self.cb_timer = QCheckBox(t("settings.show_timer"))
         self.cb_timer.setChecked(ov_cfg.get("show_end_turn_timer", True))
         self.cb_timer.setStyleSheet(cb_style)
         layout.addWidget(self.cb_timer)
         
-        self.cb_inhand = QCheckBox("Eldeki Kartlar Bölümü (In Hand Listesi)")
+        self.cb_inhand = QCheckBox(t("settings.show_in_hand"))
         self.cb_inhand.setChecked(ov_cfg.get("show_in_hand", True))
         self.cb_inhand.setStyleSheet(cb_style)
         layout.addWidget(self.cb_inhand)
 
-        self.cb_probs = QCheckBox("Deste İçi Kart Çekme Olasılığı Rozetleri (%)")
+        self.cb_probs = QCheckBox(t("settings.show_probs"))
         self.cb_probs.setChecked(ov_cfg.get("show_probabilities", True))
         self.cb_probs.setStyleSheet(cb_style)
         layout.addWidget(self.cb_probs)
         
-        self.cb_synergy = QCheckBox("Kart Sinerji & Imbue Parlaması (✨)")
+        self.cb_synergy = QCheckBox(t("settings.show_synergy"))
         self.cb_synergy.setChecked(ov_cfg.get("show_synergies", True))
         self.cb_synergy.setStyleSheet(cb_style)
         layout.addWidget(self.cb_synergy)
 
-        self.cb_opp_turns = QCheckBox("Rakip Kart Tur Rozetleri (T1, T2)")
+        self.cb_opp_turns = QCheckBox(t("settings.show_opp_turns"))
         self.cb_opp_turns.setChecked(ov_cfg.get("show_opponent_hand_turns", False))
         self.cb_opp_turns.setStyleSheet(cb_style)
         layout.addWidget(self.cb_opp_turns)
 
-        self.cb_pred = QCheckBox("Rakip Deste Tahmini (HSGuru Arketip)")
+        self.cb_pred = QCheckBox(t("settings.enable_archetype"))
         self.cb_pred.setChecked(ov_cfg.get("enable_archetype_prediction", False))
         self.cb_pred.setStyleSheet(cb_style)
         layout.addWidget(self.cb_pred)
         
         init_pct = int(self.orig_opacity * 100)
-        self.lbl_op = QLabel(f"Arayüz Opaklığı (Şeffaflık): %{init_pct}")
+        self.lbl_op = QLabel(t("settings.opacity_label", pct=init_pct))
         self.lbl_op.setStyleSheet("color: #38bdf8; font-size: 9.5px; font-weight: 700; margin-top: 4px;")
         layout.addWidget(self.lbl_op)
         
@@ -3329,7 +3444,7 @@ class SettingsDialog(QDialog):
         self.slider_op.valueChanged.connect(self._on_opacity_slider_changed)
         layout.addWidget(self.slider_op)
         
-        # Canlı İzleme ve Teşhis Durum Kutusu (Topstone Watchdog)
+        # Live Monitoring & Diagnostics Box (Topstone Watchdog)
         diag_box = QFrame()
         diag_box.setStyleSheet("""
             QFrame {
@@ -3343,13 +3458,13 @@ class SettingsDialog(QDialog):
         d_layout.setContentsMargins(6, 4, 6, 4)
         d_layout.setSpacing(2)
         
-        d_title = QLabel("● CANLI İZLEME & HATA DENETİMİ (WATCHDOG)")
+        d_title = QLabel(t("settings.watchdog_header"))
         d_title.setStyleSheet("color: #38bdf8; font-size: 8.5px; font-weight: 800; border: none; background: transparent;")
         d_layout.addWidget(d_title)
         
-        diag_text = "Sistem Durumu: SAĞLIKLI | Log Gecikmesi: 12ms | Deste Tamlığı: %100"
+        diag_text = t("settings.watchdog_default")
         try:
-            diag_file = os.path.abspath("data/diagnostics_summary.json")
+            diag_file = get_writable_data_path("diagnostics_summary.json", seed_from_bundle=False)
             if os.path.exists(diag_file):
                 with open(diag_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
@@ -3357,7 +3472,7 @@ class SettingsDialog(QDialog):
                     lat = data.get("log_health", {}).get("latency_ms", 12)
                     sync = data.get("stats", {}).get("deck_sync_pct", 100.0)
                     win = data.get("stats", {}).get("hs_window_info", "1920x1080")
-                    diag_text = f"Durum: {hst} | Gecikme: {lat}ms | Deste: %{sync} | {win}"
+                    diag_text = t("settings.watchdog_status", status=hst, latency=lat, sync=sync, win=win)
         except Exception:
             pass
             
@@ -3366,7 +3481,7 @@ class SettingsDialog(QDialog):
         d_layout.addWidget(self.lbl_diag_info)
         layout.addWidget(diag_box)
         
-        save_btn = QPushButton("Kaydet ve Uygula")
+        save_btn = QPushButton(t("settings.save_apply"))
         save_btn.setFixedHeight(28)
         save_btn.setStyleSheet("""
             QPushButton {
@@ -3385,11 +3500,14 @@ class SettingsDialog(QDialog):
         main_layout.addWidget(self.frame)
 
     def _on_opacity_slider_changed(self, val: int):
-        self.lbl_op.setText(f"Arayüz Opaklığı (Şeffaflık): %{val}")
+        self.lbl_op.setText(t("settings.opacity_label", pct=val))
         if self.parent_overlay and hasattr(self.parent_overlay, "apply_opacity_preview"):
             self.parent_overlay.apply_opacity_preview(val / 100.0)
 
     def _save_settings(self):
+        new_locale = self.combo_lang.currentData() or "enUS"
+        self.cfg["locale"] = new_locale
+
         ov = self.cfg.setdefault("overlay", {})
         ov["hide_on_main_menu"] = self.cb_mainmenu.isChecked()
         ov["only_when_hearthstone_focused"] = self.cb_focus.isChecked()
@@ -3403,7 +3521,15 @@ class SettingsDialog(QDialog):
         ov["enable_archetype_prediction"] = self.cb_pred.isChecked()
         ov["opacity"] = self.slider_op.value() / 100.0
         save_config(self.cfg)
-        
+
+        resolved_loc = set_locale(new_locale, game_path=self.cfg.get("game_path"))
+        try:
+            CardImageManager.get_instance().set_locale(resolved_loc)
+        except Exception:
+            pass
+
+        if self.parent_overlay and hasattr(self.parent_overlay, "apply_locale_change"):
+            self.parent_overlay.apply_locale_change(resolved_loc)
         if self.parent_overlay and hasattr(self.parent_overlay, "apply_config"):
             self.parent_overlay.apply_config(ov)
         self.accept()
@@ -3436,13 +3562,13 @@ class TopstoneFloatingLogoWidget(QWidget):
         self.logo_pixmap = None
         
         # Logo görselini önbelleğe al
-        logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", "topstone_logo.png")
+        logo_path = get_asset_path("topstone_logo.png")
         if os.path.exists(logo_path):
             pix = QPixmap(logo_path)
             if not pix.isNull():
                 self.logo_pixmap = pix
         
-        self.setToolTip("◆ TOPSTONE TRACKER\n• Sol Tık: Desteyi ve paneli geri aç\n• Sürükle: İstediğin konuma taşı")
+        self.setToolTip(t("app.floating_logo_tooltip"))
 
     def enterEvent(self, event):
         self.is_hovered = True
@@ -3504,7 +3630,7 @@ class TopstoneFloatingLogoWidget(QWidget):
 
             # 2. Yapay Zeka ile Üretilen Topstone Hearthstone Logosu
             if not hasattr(self, "logo_pixmap") or self.logo_pixmap is None:
-                logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", "topstone_logo.png")
+                logo_path = get_asset_path("topstone_logo.png")
                 if os.path.exists(logo_path):
                     pix = QPixmap(logo_path)
                     if not pix.isNull():
@@ -3569,7 +3695,7 @@ class TurnAdviceWidget(QFrame):
         lay.setSpacing(2)
         
         top_row = QHBoxLayout()
-        self.icon_lbl = QLabel("⚡ EN İYİ TUR HAMLESİ")
+        self.icon_lbl = QLabel(t("ai.best_move_header"))
         self.icon_lbl.setStyleSheet("color: #6ee7b7; font-size: 8.5px; font-weight: 800; border: none; background: transparent;")
         self.mana_tag_lbl = QLabel("")
         self.mana_tag_lbl.setStyleSheet("color: #a7f3d0; font-size: 8px; font-weight: 700; border: none; background: transparent;")
@@ -3632,8 +3758,8 @@ class CounterBadgeWidget(QWidget):
             return
         
         has_any = False
-        pfx = "" if is_friendly else "Rakip "
-        # 1. Rafaam Sayaç
+        pfx = "" if is_friendly else t("counters.opp_prefix")
+        # 1. Rafaam Counter
         r_data = counters.get("rafaam")
         if r_data:
             has_any = True
@@ -3643,7 +3769,7 @@ class CounterBadgeWidget(QWidget):
             border = "#eab308" if is_ready else "#a855f7"
             color = "#fde047" if is_ready else "#e9d5ff"
             lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"👑 {pfx}Rafaam: {r_data['played']}/{r_data['total']}")
+            lbl.setText(t("counters.rafaam_badge", pfx=pfx, played=r_data["played"], total=r_data["total"]))
             played_ids = r_data.get("played_ids", [])
             played_names = []
             if self.card_db:
@@ -3652,8 +3778,8 @@ class CounterBadgeWidget(QWidget):
                     played_names.append(c.get("name", pid) if c else pid)
             elif played_ids:
                 played_names = [str(x) for x in played_ids]
-            p_str = "\n• " + "\n• ".join(played_names) if played_names else "\n(Henüz oynanmadı)"
-            lbl.setToolTip(f"{pfx}Timethief Rafaam Sayaç: {r_data['played']}/9 Oynandı\nKalan: {r_data['remaining']} Rafaam kartı\nOynananlar:{p_str}")
+            p_str = "\n• " + "\n• ".join(played_names) if played_names else t("counters.not_played_yet")
+            lbl.setToolTip(t("counters.rafaam_tooltip", pfx=pfx, played=r_data["played"], remaining=r_data["remaining"], played_list=p_str))
             lbl.show()
         elif "rafaam" in self.labels:
             self.labels["rafaam"].hide()
@@ -3669,9 +3795,9 @@ class CounterBadgeWidget(QWidget):
             color = "#f3e8ff" if is_quad else "#93c5fd"
             lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             abilities_list = c_data.get("abilities", [])
-            ab_str = "\n• " + "\n• ".join(abilities_list) if abilities_list else "\n(Henüz yetenek tetiklenmedi)"
-            lbl.setText(f"👁️ {pfx}C'Thun: {c_data['count']}/{c_data['total']}")
-            lbl.setToolTip(f"{pfx}C'Thun, Eye of the Empire (4x Güçlenme)\nTetiklenen Yetenekler ({c_data['count']}/4):{ab_str}")
+            ab_str = "\n• " + "\n• ".join(abilities_list) if abilities_list else t("counters.no_ability_yet")
+            lbl.setText(t("counters.cthun_empire_badge", pfx=pfx, count=c_data["count"], total=c_data["total"]))
+            lbl.setToolTip(t("counters.cthun_empire_tooltip", pfx=pfx, count=c_data["count"], abilities=ab_str))
             lbl.show()
         elif "cthun_empire" in self.labels:
             self.labels["cthun_empire"].hide()
@@ -3682,8 +3808,10 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("cthun_stats")
             lbl.setStyleSheet("background: rgba(147, 51, 234, 0.2); border: 1px solid #a855f7; border-radius: 3px; color: #e9d5ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"👁️ {pfx}C'Thun: {cs_data.get('attack', 6)}/{cs_data.get('health', 6)}")
-            lbl.setToolTip(f"{pfx}Klasik C'Thun İstatistikleri: {cs_data.get('attack', 6)} Saldırı / {cs_data.get('health', 6)} Can")
+            atk_v = cs_data.get("attack", 6)
+            hp_v = cs_data.get("health", 6)
+            lbl.setText(t("counters.cthun_stats_badge", pfx=pfx, atk=atk_v, hp=hp_v))
+            lbl.setToolTip(t("counters.cthun_stats_tooltip", pfx=pfx, atk=atk_v, hp=hp_v))
             lbl.show()
         elif "cthun_stats" in self.labels:
             self.labels["cthun_stats"].hide()
@@ -3694,8 +3822,8 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("cthun_shattered")
             lbl.setStyleSheet("background: rgba(168, 85, 247, 0.2); border: 1px solid #c084fc; border-radius: 3px; color: #f3e8ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"👁️ {pfx}Parçalar: {csh_data['count']}/4")
-            lbl.setToolTip(f"{pfx}C'Thun the Shattered: {csh_data['count']}/4 Parça Oynandı")
+            lbl.setText(t("counters.cthun_shattered_badge", pfx=pfx, count=csh_data["count"]))
+            lbl.setToolTip(t("counters.cthun_shattered_tooltip", pfx=pfx, count=csh_data["count"]))
             lbl.show()
         elif "cthun_shattered" in self.labels:
             self.labels["cthun_shattered"].hide()
@@ -3706,8 +3834,8 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("excavate")
             lbl.setStyleSheet("background: rgba(245, 158, 11, 0.2); border: 1px solid #f59e0b; border-radius: 3px; color: #fde68a; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"⛏️ {pfx}Kazı: K{ex_data['tier']}")
-            lbl.setToolTip(f"{pfx}Excavate Seviyesi: Kademe {ex_data['tier']}/4")
+            lbl.setText(t("counters.excavate_badge", pfx=pfx, tier=ex_data["tier"]))
+            lbl.setToolTip(t("counters.excavate_tooltip", pfx=pfx, tier=ex_data["tier"]))
             lbl.show()
         elif "excavate" in self.labels:
             self.labels["excavate"].hide()
@@ -3718,9 +3846,9 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("starship")
             lbl.setStyleSheet("background: rgba(14, 165, 233, 0.2); border: 1px solid #0ea5e9; border-radius: 3px; color: #bae6fd; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            arm = f" (+{st_data['armor']})" if st_data.get('armor', 0) > 0 else ""
-            lbl.setText(f"🚀 {pfx}Gemi: {st_data['attack']}/{st_data['health']}{arm}")
-            lbl.setToolTip(f"{pfx}Montajlanan Starship: {st_data['count']} Parça • {st_data['attack']}/{st_data['health']}{arm}")
+            arm = f" (+{st_data['armor']})" if st_data.get("armor", 0) > 0 else ""
+            lbl.setText(t("counters.starship_badge", pfx=pfx, atk=st_data["attack"], hp=st_data["health"], armor=arm))
+            lbl.setToolTip(t("counters.starship_tooltip", pfx=pfx, count=st_data["count"], atk=st_data["attack"], hp=st_data["health"], armor=arm))
             lbl.show()
         elif "starship" in self.labels:
             self.labels["starship"].hide()
@@ -3731,8 +3859,8 @@ class CounterBadgeWidget(QWidget):
             has_any = True
             lbl = self._get_label("overdrawn")
             lbl.setStyleSheet("background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; border-radius: 3px; color: #fecaca; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(f"🔥 Yanan: {od_data['count']}")
-            lbl.setToolTip(f"Overdrawn (Yakılan Kart Sayısı): {od_data['count']}")
+            lbl.setText(t("counters.overdrawn_badge", count=od_data["count"]))
+            lbl.setToolTip(t("counters.overdrawn_tooltip", count=od_data["count"]))
             lbl.show()
         elif "overdrawn" in self.labels:
             self.labels["overdrawn"].hide()
@@ -3803,7 +3931,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         h_layout.setSpacing(3)
         
         # Topstone AI Logo İkonu (Header içinde 18x18px)
-        logo_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", "topstone_logo.png")
+        logo_path = get_asset_path("topstone_logo.png")
         if os.path.exists(logo_path):
             self.logo_icon_lbl = QLabel()
             pix = QPixmap(logo_path).scaled(18, 18, Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -3817,7 +3945,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.logo_lbl = QLabel("◆")
         self.logo_lbl.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 900; border: none; background: transparent;")
         self.logo_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.logo_lbl.setToolTip("Topstone Hearthstone Tracker\n(Çift tıklayarak veya '—' ile paneli yalnızca yüzen logoya küçültebilirsiniz)")
+        self.logo_lbl.setToolTip(t("app.tracker_tooltip"))
         if os.path.exists(logo_path):
             self.logo_lbl.hide()
         h_layout.addWidget(self.logo_lbl)
@@ -3825,10 +3953,10 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.health_dot = QLabel("●")
         self.health_dot.setStyleSheet("color: #10b981; font-size: 8px; font-weight: 900; background: transparent; border: none;")
         self.health_dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.health_dot.setToolTip("Topstone Canlı Sistem & Watchdog: Durum SAĞLIKLI (0 Hata)")
+        self.health_dot.setToolTip(t("app.watchdog_healthy"))
         h_layout.addWidget(self.health_dot)
         
-        self.deck_name_lbl = QLabel("Detecting Deck...")
+        self.deck_name_lbl = QLabel(t("app.detecting_deck"))
         self.deck_name_lbl.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 700; border: none; background: transparent;")
         self.deck_name_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         h_layout.addWidget(self.deck_name_lbl, 1)
@@ -3854,7 +3982,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         # Sade Kopyala Butonu (❐)
         self.copy_btn = QPushButton("❐")
         self.copy_btn.setFixedSize(22, 20)
-        self.copy_btn.setToolTip("📋 Deste Kodunu Kopyala\nPanoya kopyalar. Hearthstone koleksiyonuna girip 'Yeni Deste' dediğinizde otomatik içe aktarılır.")
+        self.copy_btn.setToolTip(t("player.copy_deck_tooltip"))
         self.copy_btn.setStyleSheet(btn_style)
         self.copy_btn.clicked.connect(self._copy_deck_code)
         h_layout.addWidget(self.copy_btn)
@@ -3862,7 +3990,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         # Sade Ayarlar Butonu (⚙)
         self.settings_btn = QPushButton("⚙")
         self.settings_btn.setFixedSize(22, 20)
-        self.settings_btn.setToolTip("⚙️ Topstone Ayarları & Canlı Teşhis\nŞeffaflık, süre sayacı, mulligan paneli ve teşhis motoru ayarları.")
+        self.settings_btn.setToolTip(t("player.settings_tooltip"))
         self.settings_btn.setStyleSheet(btn_style)
         self.settings_btn.clicked.connect(self._open_settings)
         h_layout.addWidget(self.settings_btn)
@@ -3870,7 +3998,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         # Sade Küçültme Butonu (—) -> Sadece logoya küçülür
         self.min_btn = QPushButton("—")
         self.min_btn.setFixedSize(22, 20)
-        self.min_btn.setToolTip("— Logoya Küçült\nPaneli gizler ve ekranda yalnızca kompakt Topstone logosunu bırakır. Logoya tıklayarak tekrar açabilirsiniz.")
+        self.min_btn.setToolTip(t("player.minimize_tooltip"))
         self.min_btn.setStyleSheet(btn_style)
         self.min_btn.clicked.connect(self.toggle_minimize)
         h_layout.addWidget(self.min_btn)
@@ -3963,7 +4091,7 @@ class PlayerDeckOverlay(ResizableOverlay):
 
         self.refresh_btn = QPushButton("↻")
         self.refresh_btn.setFixedSize(22, 22)
-        self.refresh_btn.setToolTip("↻ Desteleri Yenile\nDecks.log ve oyundaki tüm güncel desteleri sıfırdan yeniden tarayıp günceller.")
+        self.refresh_btn.setToolTip(t("player.refresh_tooltip"))
         self.refresh_btn.setStyleSheet("""
             QPushButton {
                 background: rgba(15, 23, 42, 0.85);
@@ -3984,7 +4112,7 @@ class PlayerDeckOverlay(ResizableOverlay):
 
         self.del_btn = QPushButton("🗑")
         self.del_btn.setFixedSize(22, 22)
-        self.del_btn.setToolTip("🗑️ Desteyi Gizle / Kaldır\nBu desteyi Topstone listesinden gizler. Oyundaki desteniz silinmez. Tıklayınca onay penceresi açılır.")
+        self.del_btn.setToolTip(t("player.delete_deck_tooltip"))
         self.del_btn.setStyleSheet("""
             QPushButton {
                 background: rgba(15, 23, 42, 0.85);
@@ -4034,9 +4162,9 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.sections_layout.setContentsMargins(0, 2, 0, 0)
         self.sections_layout.setSpacing(3)
         
-        self.sec_in_deck = CollapsibleSection("IN DECK (30)", default_expanded=True)
-        self.sec_in_hand = CollapsibleSection("IN HAND (0)", default_expanded=True)
-        self.sec_other = CollapsibleSection("OTHER (0)", default_expanded=True)
+        self.sec_in_deck = CollapsibleSection(t("player.in_deck_section", count=30), default_expanded=True)
+        self.sec_in_hand = CollapsibleSection(t("player.in_hand_section", count=0), default_expanded=True)
+        self.sec_other = CollapsibleSection(t("player.other_section", count=0), default_expanded=True)
         
         self.sections_layout.addWidget(self.sec_in_deck)
         self.sections_layout.addWidget(self.sec_in_hand)
@@ -4053,14 +4181,14 @@ class PlayerDeckOverlay(ResizableOverlay):
         bb_layout.setContentsMargins(2, 4, 2, 2)
         bb_layout.setSpacing(4)
         
-        self.hand_pill = QLabel("EL: 0")
+        self.hand_pill = QLabel(t("player.hand_pill", count=0))
         self.hand_pill.setStyleSheet("background: rgba(15, 23, 42, 0.85); color: #93c5fd; font-size: 8.5px; font-weight: 800; border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 3px; padding: 2px 5px;")
-        self.hand_pill.setToolTip("Oyuncunun Elindeki Güncel Kart Sayısı")
+        self.hand_pill.setToolTip(t("player.hand_size_tooltip"))
         bb_layout.addWidget(self.hand_pill)
         
-        self.deck_pill = QLabel("DESTE: 30")
+        self.deck_pill = QLabel(t("player.deck_pill", count=30))
         self.deck_pill.setStyleSheet("background: rgba(15, 23, 42, 0.85); color: #34d399; font-size: 8.5px; font-weight: 800; border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 3px; padding: 2px 5px;")
-        self.deck_pill.setToolTip("Destedeki Kalan Kart Sayısı")
+        self.deck_pill.setToolTip(t("player.deck_size_tooltip"))
         bb_layout.addWidget(self.deck_pill)
         
         bb_layout.addStretch()
@@ -4199,7 +4327,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         deck_name = self.deck_selector.currentText().strip()
         state = self.game_state.to_dict() if hasattr(self, "game_state") else {}
         p = state.get("player", {})
-        if not deck_name or deck_name in ("Seçili Deste", "Bilinmeyen Deste"):
+        if not deck_name or deck_name in ("Seçili Deste", "Bilinmeyen Deste", t("app.selected_deck"), t("app.unknown_deck")):
             deck_name = p.get("deck_name", "Topstone Deck")
             
         dstring = self.current_deckstring
@@ -4216,11 +4344,11 @@ class PlayerDeckOverlay(ResizableOverlay):
             self.copy_btn.setText("✓")
             QToolTip.showText(
                 QCursor.pos(), 
-                f"📋 '{deck_name}' Destesi Panoya Kopyalandı!\n\nHearthstone'da 'Yeni Deste' oluştur dediğinizde deste adı '{deck_name}' olarak ve tüm kartlarıyla otomatik yüklenecektir."
+                t("player.copied_toast", name=deck_name)
             )
             QTimer.singleShot(1800, lambda: self.copy_btn.setText("❐"))
         else:
-            QToolTip.showText(QCursor.pos(), "Kopyalanacak deste kodu bulunamadı. Lütfen bir deste seçin.")
+            QToolTip.showText(QCursor.pos(), t("player.copy_missing"))
 
     def set_overlays(self, opponent=None, quests=None, timer=None, mulligan=None, ai=None):
         self.opponent_overlay = opponent
@@ -4284,11 +4412,8 @@ class PlayerDeckOverlay(ResizableOverlay):
     def _load_saved_decks(self):
         try:
             from main import get_all_decks
-            config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config.json")
-            logs_dir = "d:/Hearthstone/Logs"
-            if os.path.exists(config_path):
-                with open(config_path, "r", encoding="utf-8") as f:
-                    logs_dir = json.load(f).get("logs_path", logs_dir)
+            cfg = get_config()
+            logs_dir = cfg.get("logs_path") or detect_hearthstone_logs_path(cfg.get("game_path"))
             self.all_decks = get_all_decks(logs_dir)
             if not self.all_decks:
                 from main import reset_deleted_decks
@@ -4315,15 +4440,15 @@ class PlayerDeckOverlay(ResizableOverlay):
             from PySide6.QtWidgets import QMessageBox
             reply = QMessageBox.question(
                 self,
-                "Desteyi Topstone Listesinden Kaldır",
-                f"'{deck['name']}' destesini Topstone deste listesinden kaldırmak istiyor musunuz?\n\n(Hearthstone içindeki desteniz silinmez, yalnızca Topstone listesinde gizlenir.)",
+                t("player.delete_deck_title"),
+                t("player.delete_deck_confirm", name=deck["name"]),
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No
             )
             if reply == QMessageBox.Yes:
                 from main import mark_deck_as_deleted
                 mark_deck_as_deleted(deck.get("id"), deck.get("name"))
-                QToolTip.showText(QCursor.pos(), f"'{deck['name']}' gizlendi.")
+                QToolTip.showText(QCursor.pos(), t("player.deck_hidden_toast", name=deck["name"]))
                 self._load_saved_decks()
                 if self.all_decks:
                     self.game_state.set_deck(self.all_decks[0]["name"], self.all_decks[0]["cards"], self.all_decks[0].get("deckstring", ""), deck_id=self.all_decks[0].get("id", ""))
@@ -4331,13 +4456,51 @@ class PlayerDeckOverlay(ResizableOverlay):
     def _refresh_decks(self):
         self._load_saved_decks()
         if not self.all_decks:
-            # Eğer yanlışlıkla tüm desteler gizlendiyse sıfırla ve kurtar
             from main import reset_deleted_decks
             reset_deleted_decks()
             self._load_saved_decks()
-            QToolTip.showText(QCursor.pos(), "Gizlenen desteler sıfırlandı ve liste güncellendi!")
+            QToolTip.showText(QCursor.pos(), t("player.decks_reset_refreshed"))
         else:
-            QToolTip.showText(QCursor.pos(), "Deste listesi güncellendi!")
+            QToolTip.showText(QCursor.pos(), t("player.decks_refreshed"))
+
+    def retranslate_ui(self):
+        """Updates static labels & tooltips when Battle.net language changes."""
+        self.logo_lbl.setToolTip(t("app.tracker_tooltip"))
+        self.health_dot.setToolTip(t("app.watchdog_healthy"))
+        self.copy_btn.setToolTip(t("player.copy_deck_tooltip"))
+        self.settings_btn.setToolTip(t("player.settings_tooltip"))
+        self.min_btn.setToolTip(t("player.minimize_tooltip"))
+        self.refresh_btn.setToolTip(t("player.refresh_tooltip"))
+        self.del_btn.setToolTip(t("player.delete_deck_tooltip"))
+        self.hand_pill.setToolTip(t("player.hand_size_tooltip"))
+        self.deck_pill.setToolTip(t("player.deck_size_tooltip"))
+        if hasattr(self, "floating_logo") and self.floating_logo:
+            self.floating_logo.setToolTip(t("app.floating_logo_tooltip"))
+        self.last_cards_hash = None
+        self.update_ui()
+        if getattr(self, "opponent_overlay", None) and hasattr(self.opponent_overlay, "retranslate_ui"):
+            self.opponent_overlay.retranslate_ui()
+        if getattr(self, "ai_overlay", None):
+            self.ai_overlay.badge_lbl.setText(t("ai.ready_status"))
+
+    def apply_locale_change(self, new_locale: str):
+        """Reloads card database for the selected Battle.net locale in background and updates UI."""
+        self.retranslate_ui()
+        cdb = getattr(self.game_state, "card_db", None)
+        if not cdb or not hasattr(cdb, "switch_locale"):
+            return
+
+        def _bg_switch():
+            try:
+                cdb.switch_locale(new_locale)
+                if hasattr(self.game_state, "notify"):
+                    self.game_state.notify()
+                QTimer.singleShot(0, self.retranslate_ui)
+            except Exception as ex:
+                print(f"[CardDB] Locale switch error ({new_locale}): {ex}")
+
+        import threading
+        threading.Thread(target=_bg_switch, daemon=True).start()
 
     def on_card_hovered(self, source_cid: str):
         cfg = get_config().get("overlay", {})
@@ -4381,9 +4544,9 @@ class PlayerDeckOverlay(ResizableOverlay):
         is_bg = p.get("game_mode") == "BATTLEGROUNDS" or "Battlegrounds" in raw_deck_name
 
         if is_brawl:
-            deck_name = "⚔️ Tavern Brawl"
+            deck_name = t("app.tavern_brawl")
         elif is_bg:
-            deck_name = "⚔️ Battlegrounds"
+            deck_name = t("app.battlegrounds")
         else:
             deck_name = raw_deck_name
 
@@ -4391,7 +4554,7 @@ class PlayerDeckOverlay(ResizableOverlay):
             self.current_deckstring = p["deckstring"]
         if self.deck_name_lbl.text() != deck_name:
             self.deck_name_lbl.setText(deck_name)
-            self.deck_name_lbl.setToolTip(f"Deste: {deck_name}")
+            self.deck_name_lbl.setToolTip(t("app.deck_tooltip", name=deck_name))
             
         if not self.deck_selector.view().isVisible():
             if self.deck_selector.currentText() != deck_name:
@@ -4409,25 +4572,25 @@ class PlayerDeckOverlay(ResizableOverlay):
         # 2. Pill'ler (El ve Deste Sayıları)
         deck_size = p.get("deck_size", p.get("total_remaining", 30))
         hand_size = p.get("hand_size", 0)
-        self.deck_pill.setText(f"DESTE: {deck_size}")
-        self.hand_pill.setText(f"EL: {hand_size}")
+        self.deck_pill.setText(t("player.deck_pill", count=deck_size))
+        self.hand_pill.setText(t("player.hand_pill", count=hand_size))
         
         # 3. Winrate İstatistikleri
         stats = p.get("winrate_stats", {})
         if is_brawl:
-            self.wr_deck_lbl.setText("Özel Etkinlik Modu")
-            self.wr_vs_lbl.setText("⚔️ Tavern Brawl")
+            self.wr_deck_lbl.setText(t("app.special_mode"))
+            self.wr_vs_lbl.setText(t("app.tavern_brawl"))
         elif is_bg:
-            self.wr_deck_lbl.setText("Savaş Meydanı")
-            self.wr_vs_lbl.setText("⚔️ Battlegrounds")
+            self.wr_deck_lbl.setText(t("app.battlegrounds_sub"))
+            self.wr_vs_lbl.setText(t("app.battlegrounds"))
         else:
             d_wr = stats.get("deck_winrate", "56.3%")
             d_rec = stats.get("deck_record", "9 / 7")
             vs_cls = stats.get("vs_class", "vs Priest")
             vs_wr = stats.get("vs_winrate", "100.0%")
             vs_rec = stats.get("vs_record", "1 / 0")
-            self.wr_deck_lbl.setText(f"Deck's winrate: {d_wr}   {d_rec}")
-            self.wr_vs_lbl.setText(f"{vs_cls}: {vs_wr}   {vs_rec}")
+            self.wr_deck_lbl.setText(t("player.deck_winrate", wr=d_wr, rec=d_rec))
+            self.wr_vs_lbl.setText(t("player.vs_opponent", vs_class=vs_cls, wr=vs_wr, rec=vs_rec))
         
         # 3.5 Özel Mekanik Sayaçları (Rafaam, C'Thun, Excavate, Starship, Overdrawn)
         self.counters_bar.update_counters(p.get("counters", {}), is_friendly=True)
@@ -4450,19 +4613,19 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.last_cards_hash = cards_hash
         self.card_items.clear()
             
-        # In Deck Bölümü
+        # In Deck Section
         if is_brawl and p.get("is_dynamic_deck", False):
-            self.sec_in_deck.set_title(f"GÖRÜLEN KARTLAR ({len(in_deck_cards)})")
+            self.sec_in_deck.set_title(t("player.in_deck_section", count=len(in_deck_cards)))
         elif is_bg:
-            self.sec_in_deck.set_title("BATTLEGROUNDS")
+            self.sec_in_deck.set_title(t("app.battlegrounds"))
         else:
             total_remaining = p.get("total_remaining", deck_size)
             if deck_size <= 0:
-                self.sec_in_deck.set_title("IN DECK (0 • FATIGUE)")
+                self.sec_in_deck.set_title(t("player.in_deck_section", count="0 • FATIGUE"))
             elif deck_size > total_remaining and total_remaining > 0:
-                self.sec_in_deck.set_title(f"IN DECK ({total_remaining} / {deck_size})")
+                self.sec_in_deck.set_title(t("player.in_deck_section", count=f"{total_remaining} / {deck_size}"))
             else:
-                self.sec_in_deck.set_title(f"IN DECK ({deck_size})")
+                self.sec_in_deck.set_title(t("player.in_deck_section", count=deck_size))
         self.sec_in_deck.clear_content()
         for c in in_deck_cards:
             w = MinimalCardItem(
@@ -4485,7 +4648,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         show_in_hand = cfg.get("show_in_hand", True)
         self.sec_in_hand.setVisible(show_in_hand)
         if show_in_hand:
-            self.sec_in_hand.set_title(f"IN HAND ({hand_size})")
+            self.sec_in_hand.set_title(t("player.in_hand_section", count=hand_size))
             self.sec_in_hand.clear_content()
             for c in in_hand_cards:
                 w = MinimalCardItem(
@@ -4505,7 +4668,7 @@ class PlayerDeckOverlay(ResizableOverlay):
                 self.card_items.append(w)
             
         # Other / Graveyard Bölümü
-        self.sec_other.set_title(f"OTHER ({len(other_cards)})")
+        self.sec_other.set_title(t("player.other_section", count=len(other_cards)))
         self.sec_other.clear_content()
         for c in other_cards:
             w = MinimalCardItem(
@@ -4570,12 +4733,12 @@ class OpponentDeckOverlay(ResizableOverlay):
         h_layout = QHBoxLayout(self.header_frame)
         h_layout.setContentsMargins(0, 0, 0, 0)
         
-        self.title_lbl = QLabel("OPPONENT")
+        self.title_lbl = QLabel(t("opponent.title"))
         self.title_lbl.setStyleSheet("color: #64748b; font-size: 9px; font-weight: 700; letter-spacing: 1px; border: none; background: transparent;")
         self.title_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         h_layout.addWidget(self.title_lbl)
         
-        self.hand_lbl = QLabel("0 in hand")
+        self.hand_lbl = QLabel(t("opponent.in_hand_count", count=0))
         self.hand_lbl.setStyleSheet("color: #94a3b8; font-size: 9.5px; font-weight: 600; border: none; background: transparent;")
         self.hand_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         h_layout.addWidget(self.hand_lbl, 0, Qt.AlignRight)
@@ -4586,7 +4749,7 @@ class OpponentDeckOverlay(ResizableOverlay):
         self.header_frame.mouseReleaseEvent = lambda e: self.end_window_drag()
         
         # Rakip İsim ve Sınıf Bilgisi
-        self.hero_lbl = QLabel("Waiting for game...")
+        self.hero_lbl = QLabel(t("opponent.waiting_game"))
         self.hero_lbl.setStyleSheet("color: #f1f5f9; font-size: 12px; font-weight: 700; border: none; background: transparent; padding: 1px 0;")
         self.hero_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         c_layout.addWidget(self.hero_lbl)
@@ -4617,7 +4780,7 @@ class OpponentDeckOverlay(ResizableOverlay):
         pill_layout = QVBoxLayout(self.pred_pill)
         pill_layout.setContentsMargins(2, 2, 2, 2)
         
-        self.pred_text = QLabel("Archetype: Analyzing...")
+        self.pred_text = QLabel(t("opponent.archetype_analyzing"))
         self.pred_text.setStyleSheet("color: #93c5fd; font-size: 9.5px; font-weight: 600; border: none; background: transparent;")
         pill_layout.addWidget(self.pred_text)
         self.pred_pill.setVisible(show_prediction)
@@ -4651,9 +4814,9 @@ class OpponentDeckOverlay(ResizableOverlay):
         self.sections_layout.setContentsMargins(0, 2, 0, 0)
         self.sections_layout.setSpacing(3)
         
-        self.sec_played = CollapsibleSection("PLAYED CARDS (0)", default_expanded=True)
-        self.sec_other = CollapsibleSection("OTHER (0)", default_expanded=True)
-        self.sec_likely = CollapsibleSection("LIKELY IN DECK (HSGURU) (0)", default_expanded=True)
+        self.sec_played = CollapsibleSection(t("opponent.played_section", count=0), default_expanded=True)
+        self.sec_other = CollapsibleSection(t("opponent.other_section", count=0), default_expanded=True)
+        self.sec_likely = CollapsibleSection(t("opponent.likely_section", count=0), default_expanded=True)
         self.sec_likely.setVisible(show_prediction)
         
         self.sections_layout.addWidget(self.sec_played)
@@ -4701,7 +4864,7 @@ class OpponentDeckOverlay(ResizableOverlay):
         if h_class != "UNKNOWN":
             display = f"{o_name} ({h_class.capitalize()})" if o_name != "Opponent" else f"{h_class.capitalize()} ({h_name})"
         else:
-            display = o_name if o_name != "Opponent" else "Waiting for game..."
+            display = o_name if o_name != "Opponent" else t("opponent.waiting_game")
             
         if self.hero_lbl.text() != display:
             self.hero_lbl.setText(display)
@@ -4716,14 +4879,14 @@ class OpponentDeckOverlay(ResizableOverlay):
                     coin_pos = hand_cards.index(coin_card) + 1
                 except Exception:
                     coin_pos = 0
-            pos_str = f" (#{coin_pos}. kart)" if coin_pos > 0 else ""
-            hand_str = f"{hand_count} in hand • 🪙 The Coin{pos_str}"
+            pos_str = t("opponent.coin_pos_suffix", pos=coin_pos) if coin_pos > 0 else ""
+            hand_str = t("opponent.in_hand_with_coin", count=hand_count, pos_str=pos_str)
         else:
-            hand_str = f"{hand_count} in hand"
+            hand_str = t("opponent.in_hand_count", count=hand_count)
 
         if self.hand_lbl.text() != hand_str:
             self.hand_lbl.setText(hand_str)
-            self.hand_lbl.setToolTip("Rakibin elinde The Coin mevcut" if coin_card else "")
+            self.hand_lbl.setToolTip(t("opponent.coin_hand_tooltip") if coin_card else "")
         
         # Kullanıcı isteğiyle T1, T2 gibi kafa karıştıran kutucuklar tamamen gizlenir (varsayılan False)
         cfg = get_config().get("overlay", {})
@@ -4753,11 +4916,11 @@ class OpponentDeckOverlay(ResizableOverlay):
                     if is_c:
                         lbl.setStyleSheet("background: #eab308; color: #451a03; font-size: 8px; font-weight: 900; border-radius: 3px; border: 1px solid #ca8a04;")
                         lbl.setText("🪙")
-                        lbl.setToolTip("The Coin (Başlangıç Parası)")
+                        lbl.setToolTip(t("opponent.coin_tooltip"))
                     elif cid and name:
                         lbl.setStyleSheet("background: #0284c7; color: #ffffff; font-size: 8px; font-weight: 800; border-radius: 3px; border: 1px solid #38bdf8;")
                         lbl.setText(str(cost))
-                        lbl.setToolTip(f"{cost} Mana • {name}\n(Önizleme için imleci üzerinde tutun)")
+                        lbl.setToolTip(t("opponent.card_hover_tooltip", cost=cost, name=name))
                         def _make_hover(card_id):
                             def _enter(e):
                                 get_shared_preview_popup().show_preview(card_id, lbl.mapToGlobal(QPoint(0,0)), lbl.width(), lbl.height(), side="right")
@@ -4767,13 +4930,13 @@ class OpponentDeckOverlay(ResizableOverlay):
                         lbl.leaveEvent = lambda e: (get_shared_preview_popup().hide_preview(), self.on_card_unhovered())
                     elif hc.get("is_mulligan"):
                         lbl.setStyleSheet("background: rgba(30, 41, 59, 0.85); color: #cbd5e1; font-size: 8px; font-weight: 700; border-radius: 3px;")
-                        lbl.setToolTip("Mulligan'da elde tutuldu")
+                        lbl.setToolTip(t("opponent.mulligan_kept"))
                     elif hc.get("is_created"):
                         lbl.setStyleSheet("background: rgba(217, 119, 6, 0.75); color: #fef3c7; font-size: 8px; font-weight: 700; border-radius: 3px;")
-                        lbl.setToolTip(f"Tur {hc.get('turn', 0)}'de oluşturuldu/keşfedildi")
+                        lbl.setToolTip(t("opponent.created_turn", turn=hc.get("turn", 0), creator=""))
                     else:
                         lbl.setStyleSheet("background: rgba(2, 132, 199, 0.70); color: #e0f2fe; font-size: 8px; font-weight: 700; border-radius: 3px;")
-                        lbl.setToolTip(f"Tur {hc.get('turn', 0)}'de çekildi")
+                        lbl.setToolTip(t("opponent.drawn_turn", turn=hc.get("turn", 0)))
                     self.hand_pills_layout.insertWidget(self.hand_pills_layout.count() - 1, lbl)
         
         cfg = get_config().get("overlay", {})
@@ -4808,7 +4971,7 @@ class OpponentDeckOverlay(ResizableOverlay):
         self.card_items.clear()
         
         # 1. PLAYED CARDS
-        self.sec_played.set_title(f"PLAYED CARDS ({len(played)})")
+        self.sec_played.set_title(t("opponent.played_section", count=len(played)))
         self.sec_played.clear_content()
         for c in played:
             w = MinimalCardItem(
@@ -4826,8 +4989,8 @@ class OpponentDeckOverlay(ResizableOverlay):
             self.sec_played.add_widget(w)
             self.card_items.append(w)
             
-        # 2. OTHER (Start of Game, Eldeki Bilinen & Value Kartları)
-        self.sec_other.set_title(f"OTHER ({len(other)})")
+        # 2. OTHER (Start of Game, Known Hand & Value Cards)
+        self.sec_other.set_title(t("opponent.other_section", count=len(other)))
         self.sec_other.clear_content()
         for c in other:
             w = MinimalCardItem(
@@ -4850,7 +5013,7 @@ class OpponentDeckOverlay(ResizableOverlay):
 
         # 3. LIKELY IN DECK (HSGURU)
         if show_prediction:
-            self.sec_likely.set_title(f"LIKELY IN DECK (HSGURU) ({len(unplayed)})")
+            self.sec_likely.set_title(t("opponent.likely_section", count=len(unplayed)))
             self.sec_likely.clear_content()
             for c in unplayed:
                 w = MinimalCardItem(
@@ -4884,9 +5047,16 @@ class OpponentDeckOverlay(ResizableOverlay):
             self.hand_pills_container.setVisible(cfg.get("show_opponent_hand_turns", False))
         self.update_ui()
 
+    def retranslate_ui(self):
+        self.title_lbl.setText(t("opponent.title"))
+        self.last_hand_hash = None
+        self.last_cards_hash = None
+        self.update_ui()
+
 
 def start_overlay_app(game_state, inspector=None, parser=None):
-    """PySide6 HDT + Firestone + HSGuru hibrit overlay uygulamasını başlatır."""
+    """Starts the PySide6 Topstone hybrid overlay application."""
+    load_locale_from_config()
     app = QApplication.instance()
     if not app:
         app = QApplication(sys.argv)
@@ -4981,7 +5151,7 @@ def start_overlay_app(game_state, inspector=None, parser=None):
             
             # Canlı Sağlık Denetimi Senkronizasyonu
             try:
-                diag_file = os.path.abspath("data/diagnostics_summary.json")
+                diag_file = get_writable_data_path("diagnostics_summary.json", seed_from_bundle=False)
                 if os.path.exists(diag_file):
                     with open(diag_file, "r", encoding="utf-8") as f:
                         d_info = json.load(f)

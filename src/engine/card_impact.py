@@ -1,15 +1,38 @@
 import re
 from typing import Dict, Any, List, Optional
+from src.utils.i18n import t
+
+ASSEMBLE_CARDS_META = {
+    "EDR_102": ("dark_gift", 0, "impact.dark_gift_options"),
+    "EDR_102t": ("dark_gift_choice", 0, "impact.dark_gift_options"),
+    "BE_004": ("be004", 5, "impact.be004_card"),
+    "BE_044": ("be044", 4, "impact.be044_card"),
+    "BE_045": ("be045", 5, "impact.be045_card"),
+    "BE_087": ("be087", 2, "impact.be087_card"),
+    "BE_114": ("be114", 3, "impact.be114_card"),
+    "BE_229": ("be229", 2, "impact.be229_card"),
+    "BE_257": ("be257", 2, "impact.be257_card"),
+    "BE_262": ("be262", 1, "impact.be262_card"),
+    "BE_553": ("be553", 1, "impact.be553_card"),
+    "BE_571": ("be571", 3, "impact.be571_card"),
+    "BE_702": ("be702", 2, "impact.be702_card"),
+    "BE_740": ("be740", 2, "impact.be740_card"),
+    "BE_851": ("be851", 2, "impact.be851_card"),
+}
 
 class CardImpactDetector:
     """
-    Firestone stili Kart Etki ve Mezarlık/Dirilme/Reborn Havuzu Analiz Motoru.
-    Bir kartın üzerine gelindiğinde (Reborn minyon etkileşimleri, Dirilme havuzları,
-    ölen kabile minyonları veya maç boyunca oynanan büyüler gibi) ilgili havuzu tespit eder
-    ve oyuncuya anında görsel bilgi sunar.
+    Firestone-style card impact and graveyard/resurrect/reborn/spell pool analyzer.
     """
     def __init__(self, card_db):
         self.card_db = card_db
+
+    def _card_name(self, cid: str, fallback: str) -> str:
+        if self.card_db and cid:
+            c = self.card_db.get_by_id(cid)
+            if c and c.get("name"):
+                return c["name"]
+        return fallback
 
     def _clean_text(self, text: Optional[str]) -> str:
         if not text:
@@ -18,28 +41,26 @@ class CardImpactDetector:
 
     def detect_impact(self, source_cid: str, game_state_dict: Dict[str, Any], is_friendly: bool = True) -> Optional[Dict[str, Any]]:
         """
-        source_cid kartının metnini ve özelliklerini inceleyerek
-        hangi mezarlık veya etki havuzunu ilgilendirdiğini tespit eder.
-        Eğer bir etki havuzuyla ilgiliyse veriyi sözlük olarak döner; aksi halde None.
+        Inspects source_cid and returns the relevant impact/pool structure, or None.
         """
         if not source_cid:
             return None
 
-        # 0.1 Virtual Creator Predictor (OTHER kartları için)
+        # 0.1 Virtual Creator Predictor (OTHER cards)
         if source_cid.startswith("CREATED_BY_"):
             creator_name = source_cid[len("CREATED_BY_"):].strip()
             return self._build_created_prediction(creator_name)
         elif source_cid == "CREATED_UNKNOWN":
             return {
                 "type": "CREATED_CARD",
-                "title": "🔮 OLUŞTURULAN KART",
-                "subtitle": "Rakibin Elinde Üretilen Kart",
+                "title": t("impact.generated_title"),
+                "subtitle": t("impact.generated_subtitle"),
                 "total_count": 1,
                 "unique_count": 1,
                 "cards": [
-                    {"name": "Bilinmeyen Oluşturulan Kart", "cost": 0, "count": 1, "prob": 100.0, "effect": "Rakip bir efekt ile üretti"}
+                    {"name": t("impact.unknown_generated"), "cost": 0, "count": 1, "prob": 100.0, "effect": t("impact.generated_by_effect")}
                 ],
-                "advice": "Rakip bu kartı henüz oynamadı. Sınıf kartı veya değer kartı olabilir."
+                "advice": t("impact.generated_unplayed_desc")
             }
 
         # 0.2 C'Thun the Shattered Parçaları
@@ -107,69 +128,26 @@ class CardImpactDetector:
         if is_resurrect:
             if "reborn minion" in stext or "reborn minions" in stext:
                 eligible = [m for m in dead_minions if m.get("has_reborn")]
-                return self._build_pool_result(
-                    pool_type="REBORN",
-                    title="✨ REBORN HAVUZU",
-                    subtitle="Ölen Reborn Minyonlar",
-                    items=eligible,
-                    empty_msg="Henüz ölen Reborn minyon yok"
-                )
+                return self._build_pool_result("REBORN", t("impact.reborn_title"), t("impact.reborn_sub"), eligible, t("impact.no_reborn"))
             elif "deathrattle minion" in stext or "deathrattle minions" in stext:
                 eligible = [m for m in dead_minions if m.get("has_deathrattle")]
-                return self._build_pool_result(
-                    pool_type="DEATHRATTLE",
-                    title="💀 DEATHRATTLE HAVUZU",
-                    subtitle="Ölen Deathrattle Minyonlar",
-                    items=eligible,
-                    empty_msg="Henüz ölen Deathrattle minyon yok"
-                )
+                return self._build_pool_result("DEATHRATTLE", t("impact.deathrattle_title"), t("impact.deathrattle_sub"), eligible, t("impact.no_deathrattle"))
             elif "demon" in stext:
                 eligible = [m for m in dead_minions if "DEMON" in m.get("races", [])]
-                return self._build_pool_result(
-                    pool_type="DEMON",
-                    title="😈 DEMON HAVUZU",
-                    subtitle="Ölen Demon Minyonlar",
-                    items=eligible,
-                    empty_msg="Henüz ölen Demon minyon yok"
-                )
+                return self._build_pool_result("DEMON", t("impact.demon_title"), t("impact.demon_sub"), eligible, t("impact.no_demon"))
             elif "beast" in stext:
                 eligible = [m for m in dead_minions if "BEAST" in m.get("races", [])]
-                return self._build_pool_result(
-                    pool_type="BEAST",
-                    title="🐾 BEAST HAVUZU",
-                    subtitle="Ölen Hayvan Minyonlar",
-                    items=eligible,
-                    empty_msg="Henüz ölen Beast minyon yok"
-                )
+                return self._build_pool_result("BEAST", t("impact.beast_title"), t("impact.beast_sub"), eligible, t("impact.no_beast"))
             elif "mech" in stext:
                 eligible = [m for m in dead_minions if "MECH" in m.get("races", [])]
-                return self._build_pool_result(
-                    pool_type="MECH",
-                    title="⚙️ MECH HAVUZU",
-                    subtitle="Ölen Robot Minyonlar",
-                    items=eligible,
-                    empty_msg="Henüz ölen Mech minyon yok"
-                )
+                return self._build_pool_result("MECH", t("impact.mech_title"), t("impact.mech_sub"), eligible, t("impact.no_mech"))
             elif "taunt" in stext:
                 eligible = [m for m in dead_minions if m.get("has_taunt")]
-                return self._build_pool_result(
-                    pool_type="TAUNT",
-                    title="🛡️ TAUNT HAVUZU",
-                    subtitle="Ölen Taunt Minyonlar",
-                    items=eligible,
-                    empty_msg="Henüz ölen Taunt minyon yok"
-                )
+                return self._build_pool_result("TAUNT", t("impact.taunt_title"), t("impact.taunt_sub"), eligible, t("impact.no_taunt"))
             else:
-                # Genel Dirilme Havuzu
-                return self._build_pool_result(
-                    pool_type="RESURRECT",
-                    title="⚰️ DIRILME HAVUZU",
-                    subtitle="Ölen Tüm Dost Minyonlar",
-                    items=dead_minions,
-                    empty_msg="Henüz hiçbir dost minyon ölmedi"
-                )
+                return self._build_pool_result("RESURRECT", t("impact.all_dead_title"), t("impact.all_dead_sub"), dead_minions, t("impact.no_all_dead"))
 
-        # 2. REBORN HAVUZU (Örn: Ölen Reborn minyonlarını dirilten veya etkileyen kartlar)
+        # 2. REBORN POOL
         is_reborn_pool = any(p in stext for p in [
             "reborn minions that died", "reborn minion that died", 
             "friendly reborn minions that died", "give your reborn minions",
@@ -177,16 +155,9 @@ class CardImpactDetector:
         ])
         if is_reborn_pool:
             eligible = [m for m in dead_minions if m.get("has_reborn")]
-            return self._build_pool_result(
-                pool_type="REBORN",
-                title="✨ REBORN HAVUZU",
-                subtitle="Ölen Reborn Minyonlar",
-                items=eligible,
-                empty_msg="Henüz ölen Reborn minyon yok"
-            )
+            return self._build_pool_result("REBORN", t("impact.reborn_title"), t("impact.reborn_sub"), eligible, t("impact.no_reborn"))
 
-        # 3. DEATHRATTLE HAVUZU (Örn: N'Zoth, Da Undatakah, Vectus, Jewel of N'Zoth)
-        # Sadece ölen Deathrattle minyonlarını dirilten/tetikleyen kartlar (Kendi deathrattle'ı olan sıradan minyonlar DEĞİL!)
+        # 3. DEATHRATTLE POOL
         is_deathrattle_pool = (
             (("trigger" in stext or "gain" in stext or "summon" in stext or "resurrect" in stext) and
              "deathrattle" in stext and any(p in stext for p in [
@@ -199,27 +170,21 @@ class CardImpactDetector:
         )
         if is_deathrattle_pool:
             eligible = [m for m in dead_minions if m.get("has_deathrattle")]
-            return self._build_pool_result(
-                pool_type="DEATHRATTLE",
-                title="💀 DEATHRATTLE HAVUZU",
-                subtitle="Ölen Deathrattle Minyonlar",
-                items=eligible,
-                empty_msg="Henüz ölen Deathrattle minyon yok"
-            )
+            return self._build_pool_result("DEATHRATTLE", t("impact.deathrattle_title"), t("impact.deathrattle_sub"), eligible, t("impact.no_deathrattle"))
 
-        # 4. BU SEZON/MAÇTA OYNANAN BÜYÜLER (Rommath, Yogg, Zul'jin, Tess, Contraband Stash vb.)
+        # 4. CAST SPELLS THIS GAME
         if any(p in stext for p in [
             "spells you've cast this game", "cast all spells you've cast",
             "cast a copy of each spell you've cast", "spells from another class you've cast"
         ]):
             return self._build_spell_pool_result(
-                title="📜 OYNANAN BÜYÜLER",
-                subtitle="Bu Maç Oynanan Büyüler",
+                title=t("impact.spells_title"),
+                subtitle=t("impact.spells_sub"),
                 items=spells_cast,
-                empty_msg="Henüz hiçbir büyü oynanmadı"
+                empty_msg=t("impact.no_spells")
             )
 
-        # 5. STARSHIP HAVUZU (Montajlanan Parçalar ve Fırlatma İstatistikleri)
+        # 5. STARSHIP POOL
         is_starship = (
             "starship piece" in stext or 
             "starship" in stext or 
@@ -239,12 +204,12 @@ class CardImpactDetector:
             total_hp = starship_data.get("health", 0)
             total_armor = starship_data.get("armor", 0)
             
-            sub = f"Montajlanan Parçalar ({len(pieces)}) • {total_atk}/{total_hp}"
+            sub = t("impact.starship_sub", count=len(pieces), atk=total_atk, hp=total_hp)
             if total_armor > 0:
-                sub += f" (+{total_armor} Zırh)"
+                sub += t("impact.armor_suffix", armor=total_armor)
             return {
                 "type": "STARSHIP",
-                "title": "🚀 STARSHIP HAVUZU",
+                "title": t("impact.starship_title"),
                 "subtitle": sub,
                 "total_count": len(pieces),
                 "unique_count": len(pieces),
@@ -261,128 +226,47 @@ class CardImpactDetector:
                     }
                     for p in pieces
                 ],
-                "empty_msg": "Henüz hiçbir Starship parçası yok edilmedi (Ölen parçalar fırlatmaya eklenir)"
+                "empty_msg": t("impact.no_starship")
             }
 
-        # 6. ASSEMBLE HAVUZU (Özel Minyon Parça Birleştirme Mekaniği)
+        # 6. ASSEMBLE POOL
         is_assemble = (
             "assemble a" in stext or 
             "assemble" in stext or
-            source_cid.startswith("EDR_102") or
-            source_cid.startswith("EDR_100") or
-            source_cid.startswith("BE_004") or 
-            source_cid.startswith("BE_044") or 
-            source_cid.startswith("BE_045") or 
-            source_cid.startswith("BE_087") or 
-            source_cid.startswith("BE_114") or 
-            source_cid.startswith("BE_229") or 
-            source_cid.startswith("BE_257") or 
-            source_cid.startswith("BE_262") or 
-            source_cid.startswith("BE_553") or 
-            source_cid.startswith("BE_571") or 
-            source_cid.startswith("BE_702") or 
-            source_cid.startswith("BE_740") or 
-            source_cid.startswith("BE_851")
+            source_cid.startswith(("EDR_102", "EDR_100", "BE_004", "BE_044", "BE_045", "BE_087",
+                                   "BE_114", "BE_229", "BE_257", "BE_262", "BE_553", "BE_571",
+                                   "BE_702", "BE_740", "BE_851"))
         )
         if is_assemble:
             assemble_desc = self._get_assemble_card_desc(source_cid, cinfo.get("name", ""))
             return {
                 "type": "ASSEMBLE",
-                "title": "🛠️ ASSEMBLE HAVUZU",
-                "subtitle": assemble_desc.get("subtitle", "Özel Minyon Birleştirme"),
+                "title": t("impact.assemble_title"),
+                "subtitle": assemble_desc.get("subtitle", t("impact.assemble_sub_default")),
                 "total_count": len(assemble_desc.get("cards", [])),
                 "unique_count": len(assemble_desc.get("cards", [])),
                 "cards": assemble_desc.get("cards", []),
-                "advice": assemble_desc.get("advice", "En yüksek tempo ve kombo sinerjisine sahip parçayı seçin."),
-                "empty_msg": "Assemble seçenekleri kart oynandığında seçim ekranında sunulur"
+                "advice": assemble_desc.get("advice", t("impact.assemble_advice_default")),
+                "empty_msg": t("impact.assemble_empty")
             }
 
         return None
 
     def _get_assemble_card_desc(self, cid: str, name: str) -> Dict[str, Any]:
-        """Assemble kartlarına özel kural ve strateji özeti döner."""
-        mapping = {
-            "EDR_102": {
-                "subtitle": "Dark Gift (Karanlık Armağan) Montajı",
-                "advice": "Minyona eklenen Dark Gift bonusuna göre en yüksek tempo (Charge/Windfury) veya hayatta kalma (Taunt/Lifesteal) parçasını seçin.",
-                "cards": [{"name": "Dark Gift Seçenekleri", "cost": 0, "count": 1, "prob": 100.0}]
-            },
-            "EDR_102t": {
-                "subtitle": "Dark Gift (Karanlık Armağan) Seçimi",
-                "advice": "Minyonunuzu güçlendirecek en verimli etkiyi seçin (Taunt, Lifesteal, Charge, vb.).",
-                "cards": [{"name": "Dark Gift Seçenekleri", "cost": 0, "count": 1, "prob": 100.0}]
-            },
-            "BE_004": {
-                "subtitle": "Her Sınıftan Minyon (3 Katı İstatistik!)",
-                "advice": "3 katı stat sağladığı için Divine Shield veya Windfury taşıyan parçalar anında ölümcül olur.",
-                "cards": [{"name": "Yüksek Can & Saldırı", "cost": 5, "count": 1, "prob": 100.0}]
-            },
-            "BE_044": {
-                "subtitle": "4-Mana Özel Minyon Birleştirir",
-                "advice": "4 Mana eğrisinde tahta kontrolü için Rush veya Taunt parçalarını seçin.",
-                "cards": [{"name": "4-Mana Minyon Parçaları", "cost": 4, "count": 1, "prob": 100.0}]
-            },
-            "BE_045": {
-                "subtitle": "Rakip Sınıftan Minyon Birleştirir",
-                "advice": "Rakip sınıfın güçlü Battlecry yeteneklerini kendi lehinize kullanın.",
-                "cards": [{"name": "Rakip Sınıf Parçaları", "cost": 5, "count": 1, "prob": 100.0}]
-            },
-            "BE_087": {
-                "subtitle": "2x 0/3 Taunt Muhafız & Minyon Birleştirir",
-                "advice": "Taunt duvarı arkasında hayatta kalıp değer üretecek büyü veya stat parçası seçin.",
-                "cards": [{"name": "Savunma & Destek Parçaları", "cost": 2, "count": 1, "prob": 100.0}]
-            },
-            "BE_114": {
-                "subtitle": "Minyon Birleştirir ((2) Daha Ucuz)",
-                "advice": "2 Mana indirimi sayesinde pahalı ve güçlü gövdeleri erken turlarda sahaya sürün.",
-                "cards": [{"name": "İndirimli Güçlü Parçalar", "cost": 3, "count": 1, "prob": 100.0}]
-            },
-            "BE_229": {
-                "subtitle": "Tur Sonu Etkili Minyon Birleştirir",
-                "advice": "Her tur sonu kart çeken veya hasar veren pasif yetenekler en yüksek değere sahiptir.",
-                "cards": [{"name": "Tur Sonu Pasif Etkiler", "cost": 2, "count": 1, "prob": 100.0}]
-            },
-            "BE_257": {
-                "subtitle": "Mage Minyonu Birleştirir (Her tur (1) ucuzlar)",
-                "advice": "Spell Damage veya büyü kopyalama odaklı parçaları seçip bekleterek büyük tempo yaratın.",
-                "cards": [{"name": "Büyü Hasarı & Kopyalama", "cost": 2, "count": 1, "prob": 100.0}]
-            },
-            "BE_262": {
-                "subtitle": "1-Mana Minyon Birleştirir",
-                "advice": "1 Mana için Reborn veya Deathrattle kart çekme etkileri en verimli seçimdir.",
-                "cards": [{"name": "1-Mana Hızlı Parçalar", "cost": 1, "count": 1, "prob": 100.0}]
-            },
-            "BE_553": {
-                "subtitle": "Robot (Mech) Birleştirir & 'Overdrive' Verir",
-                "advice": "Magnetic ve Overdrive ile tahtaya anında devasa hasar verecek parçaları birleştirin.",
-                "cards": [{"name": "Magnetic Mech & Overdrive", "cost": 1, "count": 1, "prob": 100.0}]
-            },
-            "BE_571": {
-                "subtitle": "Deathrattle Birleştirir & Eldeki Herkese Verir!",
-                "advice": "Eldeki tüm minyonlara geçeceği için 'Kart Çekme' veya 'Hasar' deathrattle'ı muazzam avantajdır.",
-                "cards": [{"name": "Tüm Ele Geçen Deathrattle", "cost": 3, "count": 1, "prob": 100.0}]
-            },
-            "BE_702": {
-                "subtitle": "Başka Bir Sınıftan Minyon Birleştirir (Kombo)",
-                "advice": "Kombo ile tetiklendiğinde rakibin tahmin edemeyeceği beklenmedik sınıflardan parça seçin.",
-                "cards": [{"name": "Kombo Sınıf Parçaları", "cost": 2, "count": 1, "prob": 100.0}]
-            },
-            "BE_740": {
-                "subtitle": "Taunt Minyon Birleştirir (+2/+3 Buff)",
-                "advice": "+2/+3 ekleneceği için Divine Shield veya Lifesteal taşıyan parçalar tahtayı kilitler.",
-                "cards": [{"name": "Bufflı Taunt Parçaları", "cost": 2, "count": 1, "prob": 100.0}]
-            },
-            "BE_851": {
-                "subtitle": "Canavar (Beast) Minyon Birleştirir",
-                "advice": "Beast kabile sinerjisi ve hücum (Rush/Charge) sağlayan parçalara odaklanın.",
-                "cards": [{"name": "Beast Sinerjisi & Rush", "cost": 2, "count": 1, "prob": 100.0}]
+        """Returns localized strategy summary and option categories for Assemble cards."""
+        meta = ASSEMBLE_CARDS_META.get(cid)
+        if meta:
+            prefix, cost, card_key = meta
+            return {
+                "subtitle": t(f"impact.{prefix}_sub"),
+                "advice": t(f"impact.{prefix}_advice"),
+                "cards": [{"name": t(card_key), "cost": cost, "count": 1, "prob": 100.0}]
             }
+        return {
+            "subtitle": t("impact.assemble_sub_named", name=name),
+            "advice": t("impact.assemble_advice_default"),
+            "cards": [{"name": t("impact.assemble_options"), "cost": 0, "count": 1, "prob": 100.0}]
         }
-        return mapping.get(cid, {
-            "subtitle": f"{name} • Özel Minyon Birleştirme",
-            "advice": "En yüksek tempo, hayatta kalma veya kombo sinerjisine sahip parçayı seçin.",
-            "cards": [{"name": "Assemble Seçenekleri", "cost": 0, "count": 1, "prob": 100.0}]
-        })
 
     def _build_pool_result(self, pool_type: str, title: str, subtitle: str, items: List[Dict[str, Any]], empty_msg: str) -> Dict[str, Any]:
         """Ölen minyonları kart kimliğine göre gruplar ve dirilme olasılıklarını hesaplar."""
@@ -456,116 +340,120 @@ class CardImpactDetector:
     def _build_cthun_shattered_pool(self) -> Dict[str, Any]:
         return {
             "type": "C_THUN_SHATTERED",
-            "title": "⚡ C'THUN PARÇALARI",
-            "subtitle": "4 Parça Oynanınca 10-Mana 30 Hasar C'Thun Oluşur",
+            "title": t("impact.cthun_title"),
+            "subtitle": t("impact.cthun_sub"),
             "total_count": 4,
             "unique_count": 4,
             "cards": [
-                {"card_id": "DMF_254t", "name": "Body of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "6/6 Taunt"},
-                {"card_id": "DMF_254t2", "name": "Eye of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "7 Hasar (Rastgele)"},
-                {"card_id": "DMF_254t3", "name": "Heart of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "Tüm Minyonlara 3 Hasar"},
-                {"card_id": "DMF_254t4", "name": "Claw of C'Thun", "cost": 5, "count": 1, "prob": 25.0, "effect": "6 Hasar & 6 Zırh"}
+                {"card_id": "DMF_254t", "name": self._card_name("DMF_254t", "Body of C'Thun"), "cost": 5, "count": 1, "prob": 25.0, "effect": t("impact.cthun_e_body")},
+                {"card_id": "DMF_254t2", "name": self._card_name("DMF_254t2", "Eye of C'Thun"), "cost": 5, "count": 1, "prob": 25.0, "effect": t("impact.cthun_e_eye")},
+                {"card_id": "DMF_254t3", "name": self._card_name("DMF_254t3", "Heart of C'Thun"), "cost": 5, "count": 1, "prob": 25.0, "effect": t("impact.cthun_e_heart")},
+                {"card_id": "DMF_254t4", "name": self._card_name("DMF_254t4", "Claw of C'Thun"), "cost": 5, "count": 1, "prob": 25.0, "effect": t("impact.cthun_e_claw")}
             ],
-            "advice": "Tüm 4 parça oynandığında C'Thun, the Shattered (10-Mana 30 Hasar) desteye eklenir."
+            "advice": t("impact.cthun_advice")
         }
 
     def _build_xavius_pool(self) -> Dict[str, Any]:
         return {
             "type": "XAVIUS_CHOICES",
-            "title": "🌙 XAVIUS KABUS HAVUZU",
-            "subtitle": "Nightmare Lord Xavius Olası Seçenekleri",
+            "title": t("impact.xavius_title"),
+            "subtitle": t("impact.xavius_sub"),
             "total_count": 5,
             "unique_count": 5,
             "cards": [
-                {"card_id": "DREAM_01", "name": "Laughing Sister", "cost": 3, "count": 1, "prob": 20.0, "effect": "3/5 Elusive Minyon"},
-                {"card_id": "DREAM_02", "name": "Ysera Awakens", "cost": 2, "count": 1, "prob": 20.0, "effect": "Tüm karakterlere 5 hasar (Ysera hariç)"},
-                {"card_id": "DREAM_03", "name": "Emerald Drake", "cost": 4, "count": 1, "prob": 20.0, "effect": "7/6 Ejderha"},
-                {"card_id": "DREAM_04", "name": "Dream", "cost": 0, "count": 1, "prob": 20.0, "effect": "Bir minyonu sahibinin eline döndür"},
-                {"card_id": "DREAM_05", "name": "Nightmare", "cost": 1, "count": 1, "prob": 20.0, "effect": "Bir minyona +5/+5 ver, turun sonunda yok et"}
+                {"card_id": "DREAM_01", "name": self._card_name("DREAM_01", "Laughing Sister"), "cost": 3, "count": 1, "prob": 20.0, "effect": t("impact.dream_1")},
+                {"card_id": "DREAM_02", "name": self._card_name("DREAM_02", "Ysera Awakens"), "cost": 2, "count": 1, "prob": 20.0, "effect": t("impact.dream_2")},
+                {"card_id": "DREAM_03", "name": self._card_name("DREAM_03", "Emerald Drake"), "cost": 4, "count": 1, "prob": 20.0, "effect": t("impact.dream_3")},
+                {"card_id": "DREAM_04", "name": self._card_name("DREAM_04", "Dream"), "cost": 0, "count": 1, "prob": 20.0, "effect": t("impact.dream_4")},
+                {"card_id": "DREAM_05", "name": self._card_name("DREAM_05", "Nightmare"), "cost": 1, "count": 1, "prob": 20.0, "effect": t("impact.dream_5")}
             ],
-            "advice": "Xavius'un ürettiği kabus kartları ve seçtiği Dark Gift etkilerini göz önünde bulundurun."
+            "advice": t("impact.xavius_advice")
         }
 
     def _build_dark_gifts_pool(self) -> Dict[str, Any]:
         return {
             "type": "DARK_GIFTS",
-            "title": "🔮 DARK GIFT HAVUZU",
-            "subtitle": "Karanlık Armağan Olasılıkları",
+            "title": t("impact.dg_title"),
+            "subtitle": t("impact.dg_sub"),
             "total_count": 8,
             "unique_count": 8,
             "cards": [
-                {"card_id": "EDR_100t13", "name": "Harpy's Talons", "cost": 0, "count": 1, "prob": 12.5, "effect": "Divine Shield, Windfury"},
-                {"card_id": "EDR_100t6", "name": "Sleepwalker", "cost": 0, "count": 1, "prob": 12.5, "effect": "Charge (Hücum)"},
-                {"card_id": "EDR_100t5", "name": "Living Nightmare", "cost": 0, "count": 1, "prob": 12.5, "effect": "2/2 kopyasını çağırır"},
-                {"card_id": "EDR_100t", "name": "Waking Terror", "cost": 0, "count": 1, "prob": 12.5, "effect": "+3 Saldırı & Lifesteal"},
-                {"card_id": "EDR_100t1", "name": "Well Rested", "cost": 0, "count": 1, "prob": 12.5, "effect": "+2/+2 & Elusive"},
-                {"card_id": "EDR_100t3", "name": "Bundled Up", "cost": 0, "count": 1, "prob": 12.5, "effect": "+4 Can & Taunt"},
-                {"card_id": "EDR_100t4", "name": "Inner Demons", "cost": 0, "count": 1, "prob": 12.5, "effect": "Deathrattle: 2 kart çek"},
-                {"card_id": "EDR_100t9", "name": "Persisting Horror", "cost": 0, "count": 1, "prob": 12.5, "effect": "Reborn (Tam can & bufflarla)"}
+                {"card_id": "EDR_100t13", "name": self._card_name("EDR_100t13", "Harpy's Talons"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_talons")},
+                {"card_id": "EDR_100t6", "name": self._card_name("EDR_100t6", "Sleepwalker"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_sleepwalker")},
+                {"card_id": "EDR_100t5", "name": self._card_name("EDR_100t5", "Living Nightmare"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_nightmare")},
+                {"card_id": "EDR_100t", "name": self._card_name("EDR_100t", "Waking Terror"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_terror")},
+                {"card_id": "EDR_100t1", "name": self._card_name("EDR_100t1", "Well Rested"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_rested")},
+                {"card_id": "EDR_100t3", "name": self._card_name("EDR_100t3", "Bundled Up"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_bundled")},
+                {"card_id": "EDR_100t4", "name": self._card_name("EDR_100t4", "Inner Demons"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_demons")},
+                {"card_id": "EDR_100t9", "name": self._card_name("EDR_100t9", "Persisting Horror"), "cost": 0, "count": 1, "prob": 12.5, "effect": t("impact.dg_persisting")}
             ],
-            "advice": "Rakibin minyonuna eklenen Dark Gift yeteneğine göre tempo ve savunma hamlelerinizi planlayın."
+            "advice": t("impact.dg_advice")
         }
 
     def _build_rafaam_pool(self) -> Dict[str, Any]:
+        rafaams = [
+            ("TIME_005t1", "Tiny Rafaam", 1),
+            ("TIME_005t2", "Green Rafaam", 2),
+            ("TIME_005t3", "Explorer Rafaam", 3),
+            ("TIME_005t4", "Warchief Rafaam", 4),
+            ("TIME_005t6", "Calamitous Rafaam", 6),
+            ("TIME_005t7", "Giant Rafaam", 7),
+            ("TIME_005t8", "Murloc Rafaam", 8),
+            ("TIME_005t9", "Archmage Rafaam", 9),
+        ]
         return {
             "type": "RAFAAM_POOL",
-            "title": "👑 RAFAAM HAVUZU",
-            "subtitle": "Timethief Rafaam Zaman Çizelgesi Kartları",
-            "total_count": 8,
-            "unique_count": 8,
+            "title": t("impact.rafaam_title"),
+            "subtitle": t("impact.rafaam_sub"),
+            "total_count": len(rafaams),
+            "unique_count": len(rafaams),
             "cards": [
-                {"card_id": "TIME_005t1", "name": "Tiny Rafaam", "cost": 1, "count": 1, "prob": 12.5, "effect": "1-Mana Rafaam"},
-                {"card_id": "TIME_005t2", "name": "Green Rafaam", "cost": 2, "count": 1, "prob": 12.5, "effect": "2-Mana Rafaam"},
-                {"card_id": "TIME_005t3", "name": "Explorer Rafaam", "cost": 3, "count": 1, "prob": 12.5, "effect": "3-Mana Rafaam"},
-                {"card_id": "TIME_005t4", "name": "Warchief Rafaam", "cost": 4, "count": 1, "prob": 12.5, "effect": "4-Mana Rafaam"},
-                {"card_id": "TIME_005t6", "name": "Calamitous Rafaam", "cost": 6, "count": 1, "prob": 12.5, "effect": "6-Mana Rafaam"},
-                {"card_id": "TIME_005t7", "name": "Giant Rafaam", "cost": 7, "count": 1, "prob": 12.5, "effect": "7-Mana Rafaam"},
-                {"card_id": "TIME_005t8", "name": "Murloc Rafaam", "cost": 8, "count": 1, "prob": 12.5, "effect": "8-Mana Rafaam"},
-                {"card_id": "TIME_005t9", "name": "Archmage Rafaam", "cost": 9, "count": 1, "prob": 12.5, "effect": "9-Mana Rafaam"}
+                {"card_id": cid, "name": self._card_name(cid, fb), "cost": cost, "count": 1, "prob": 12.5, "effect": t("impact.rafaam_cost", cost=cost)}
+                for cid, fb, cost in rafaams
             ],
-            "advice": "Tüm farklı Rafaam'lar oynandığında güçlü nihai etki tetiklenir."
+            "advice": t("impact.rafaam_advice")
         }
 
     def _build_argus_pool(self) -> Dict[str, Any]:
         return {
             "type": "PORTAL_ARGUS",
-            "title": "🌀 PORTAL TO ARGUS",
-            "subtitle": "Portal İlerleyişi & Kaçan Minyonlar",
+            "title": t("impact.argus_title"),
+            "subtitle": t("impact.argus_sub"),
             "total_count": 4,
             "unique_count": 4,
             "cards": [
-                {"card_id": "TIME_020t2", "name": "First Portal", "cost": 2, "count": 1, "prob": 100.0, "effect": "Rakibe 2/4 Fleeing Ur'zul verir"},
-                {"card_id": "TIME_020t3", "name": "Second Portal", "cost": 3, "count": 1, "prob": 100.0, "effect": "Rakibe 4/4 Fleeing Incubus verir"},
-                {"card_id": "TIME_020t4", "name": "Third Portal", "cost": 4, "count": 1, "prob": 100.0, "effect": "Rakibe 6/6 Fleeing Wrathguard verir"},
-                {"card_id": "TIME_020t5", "name": "Final Portal", "cost": 5, "count": 1, "prob": 100.0, "effect": "Rakibe 8/8 Fleeing Terrorguard verir"}
+                {"card_id": "TIME_020t2", "name": self._card_name("TIME_020t2", "First Portal"), "cost": 2, "count": 1, "prob": 100.0, "effect": t("impact.argus_1")},
+                {"card_id": "TIME_020t3", "name": self._card_name("TIME_020t3", "Second Portal"), "cost": 3, "count": 1, "prob": 100.0, "effect": t("impact.argus_2")},
+                {"card_id": "TIME_020t4", "name": self._card_name("TIME_020t4", "Third Portal"), "cost": 4, "count": 1, "prob": 100.0, "effect": t("impact.argus_3")},
+                {"card_id": "TIME_020t5", "name": self._card_name("TIME_020t5", "Final Portal"), "cost": 5, "count": 1, "prob": 100.0, "effect": t("impact.argus_4")}
             ],
-            "advice": "Portallar oynandıkça rakibin sahasına kaçan minyonlar çıkar, sonraki portal daha güçlü minyonlar çağırır."
+            "advice": t("impact.argus_advice")
         }
 
     def _build_suns_reckoning_pool(self) -> Dict[str, Any]:
         return {
             "type": "SUNS_RECKONING",
-            "title": "☀️ SUN'S RECKONING",
-            "subtitle": "Desteye Karıştırılan Özel Kart",
+            "title": t("impact.suns_title"),
+            "subtitle": t("impact.suns_sub"),
             "total_count": 1,
             "unique_count": 1,
             "cards": [
-                {"card_id": "BE_153t", "name": "Final Reckoning", "cost": 3, "count": 1, "prob": 100.0, "effect": "Lifesteal • Düşman minyonlara 3 hasar"}
+                {"card_id": "BE_153t", "name": self._card_name("BE_153t", "Final Reckoning"), "cost": 3, "count": 1, "prob": 100.0, "effect": t("impact.suns_eff")}
             ],
-            "advice": "Bu kart oynandığında desteye 3 Hasar & Lifesteal taşıyan Final Reckoning karıştırılır."
+            "advice": t("impact.suns_advice")
         }
 
     def _build_squirrel_pool(self) -> Dict[str, Any]:
         return {
             "type": "VIBRANT_SQUIRREL",
-            "title": "🐿️ VIBRANT SQUIRREL",
-            "subtitle": "Desteye Karıştırılan Acorn Kartları",
+            "title": t("impact.squirrel_title"),
+            "subtitle": t("impact.squirrel_sub"),
             "total_count": 4,
             "unique_count": 1,
             "cards": [
-                {"card_id": "SW_439t", "name": "Acorn", "cost": 1, "count": 4, "prob": 100.0, "effect": "Cast When Drawn: 2/1 Sincap çağırır"}
+                {"card_id": "SW_439t", "name": self._card_name("SW_439t", "Acorn"), "cost": 1, "count": 4, "prob": 100.0, "effect": t("impact.squirrel_eff")}
             ],
-            "advice": "Deathrattle ile desteye 4 adet Acorn atılır. Çekildiğinde anında tahtaya minyon sürer."
+            "advice": t("impact.squirrel_advice")
         }
 
     def _build_holy_eggbearer_pool(self, deck_cards: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -588,10 +476,10 @@ class CardImpactDetector:
                     })
         return self._build_pool_result(
             pool_type="TUTOR_0_ATTACK",
-            title="🥚 HOLY EGG BEARER",
-            subtitle="Destedeki 0-Saldırılı Minyonlar (Çekilme Olasılığı)",
+            title=t("impact.holy_title"),
+            subtitle=t("impact.holy_sub"),
             items=eligible,
-            empty_msg="Desteden çekilecek 0-saldırılı minyon yok"
+            empty_msg=t("impact.holy_empty")
         )
 
     def _build_created_prediction(self, creator_name: str) -> Optional[Dict[str, Any]]:
@@ -613,26 +501,26 @@ class CardImpactDetector:
         if "marin" in c_low:
             return {
                 "type": "MARIN_TREASURES",
-                "title": "💰 MARIN HAZİNELERİ",
-                "subtitle": f"Oluşturan: {creator_name}",
+                "title": t("impact.marin_title"),
+                "subtitle": t("impact.marin_sub", creator=creator_name),
                 "total_count": 4,
                 "unique_count": 4,
                 "cards": [
-                    {"card_id": "LOOT_357t1", "name": "Golden Kobold", "cost": 3, "count": 1, "prob": 25.0, "effect": "Tüm elinizi Efsanevi kartlara dönüştürür"},
-                    {"card_id": "LOOT_357t2", "name": "Tol'vir Goblet", "cost": 3, "count": 1, "prob": 25.0, "effect": "Bir kart çekip elinizi kopyalarıyla doldurur"},
-                    {"card_id": "LOOT_357t3", "name": "Zarog's Crown", "cost": 3, "count": 1, "prob": 25.0, "effect": "Discover: Efsanevi minyon seç ve 2 kopyasını çağır"},
-                    {"card_id": "LOOT_357t4", "name": "Wondrous Wand", "cost": 3, "count": 1, "prob": 25.0, "effect": "3 kart çek, maliyetlerini (0) yap"}
+                    {"card_id": "LOOT_357t1", "name": self._card_name("LOOT_357t1", "Golden Kobold"), "cost": 3, "count": 1, "prob": 25.0, "effect": t("impact.marin_1")},
+                    {"card_id": "LOOT_357t2", "name": self._card_name("LOOT_357t2", "Tol'vir Goblet"), "cost": 3, "count": 1, "prob": 25.0, "effect": t("impact.marin_2")},
+                    {"card_id": "LOOT_357t3", "name": self._card_name("LOOT_357t3", "Zarog's Crown"), "cost": 3, "count": 1, "prob": 25.0, "effect": t("impact.marin_3")},
+                    {"card_id": "LOOT_357t4", "name": self._card_name("LOOT_357t4", "Wondrous Wand"), "cost": 3, "count": 1, "prob": 25.0, "effect": t("impact.marin_4")}
                 ],
-                "advice": "Rakibin Marin hazinesi el temposunu anında patlatabilir, tetikte olun."
+                "advice": t("impact.marin_advice")
             }
         return {
             "type": "CREATED_CARD",
-            "title": "🔮 OLUŞTURULAN KART TAHMİNİ",
-            "subtitle": f"Oluşturan: {creator_name}",
+            "title": t("impact.created_pred_title"),
+            "subtitle": t("impact.marin_sub", creator=creator_name),
             "total_count": 1,
             "unique_count": 1,
             "cards": [
-                {"name": f"{creator_name} Kaynaklı Kart", "cost": 0, "count": 1, "prob": 100.0, "effect": "Rakibin elinde henüz oynanmamış özel kart"}
+                {"name": t("impact.created_from_name", creator=creator_name), "cost": 0, "count": 1, "prob": 100.0, "effect": t("impact.created_unplayed_effect")}
             ],
-            "advice": f"Bu kart {creator_name} tarafından üretildi."
+            "advice": t("impact.created_advice", creator=creator_name)
         }

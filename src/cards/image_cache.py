@@ -8,26 +8,30 @@ from typing import Optional, Callable, Dict, List
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QPixmap
 
-CACHE_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "cache_images"))
+from src.utils.i18n import get_card_db_locale
+from src.utils.paths import get_data_dir, get_read_or_writable_data_path
+
+CACHE_ROOT = os.path.join(get_data_dir(), "cache_images")
 RENDER_DIR = os.path.join(CACHE_ROOT, "renders")
 TILE_DIR = os.path.join(CACHE_ROOT, "tiles")
 
 TILE_URL_TEMPLATES = [
-    "https://art.hearthstonejson.com/v1/tiles/{}.png",
-    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/tiles/{}.png",
-    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/tiles/{}.png",
-    "https://cdn.jsdelivr.net/gh/HearthSim/hs-card-tiles@master/Tiles/{}.png",
-    "https://raw.githubusercontent.com/HearthSim/hs-card-tiles/master/Tiles/{}.png",
+    "https://art.hearthstonejson.com/v1/tiles/{cid}.png",
+    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/tiles/{cid}.png",
+    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/tiles/{cid}.png",
+    "https://cdn.jsdelivr.net/gh/HearthSim/hs-card-tiles@master/Tiles/{cid}.png",
+    "https://raw.githubusercontent.com/HearthSim/hs-card-tiles/master/Tiles/{cid}.png",
 ]
 
 RENDER_URL_TEMPLATES = [
-    "https://art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
-    "https://art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
-    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
-    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/512x/{}.png",
-    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/enUS/256x/{}.png",
-    "https://art.hearthstonejson.com/v1/256x/{}.jpg",
-    "https://art.hearthstonejson.com/v1/orig/{}.png"
+    "https://art.hearthstonejson.com/v1/render/latest/{locale}/512x/{cid}.png",
+    "https://art.hearthstonejson.com/v1/render/latest/{locale}/256x/{cid}.png",
+    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/{locale}/512x/{cid}.png",
+    "https://images.weserv.nl/?url=art.hearthstonejson.com/v1/render/latest/{locale}/512x/{cid}.png",
+    "https://wsrv.nl/?url=art.hearthstonejson.com/v1/render/latest/{locale}/256x/{cid}.png",
+    "https://art.hearthstonejson.com/v1/render/latest/enUS/512x/{cid}.png",
+    "https://art.hearthstonejson.com/v1/256x/{cid}.jpg",
+    "https://art.hearthstonejson.com/v1/orig/{cid}.png"
 ]
 
 class ImageSignals(QObject):
@@ -42,7 +46,8 @@ class CardImageManager:
     _instance = None
 
     def __init__(self):
-        os.makedirs(RENDER_DIR, exist_ok=True)
+        self.locale = get_card_db_locale()
+        os.makedirs(self._render_dir_for_locale(self.locale), exist_ok=True)
         os.makedirs(TILE_DIR, exist_ok=True)
         self.lock = threading.Lock()
         self.downloading = set()
@@ -52,6 +57,19 @@ class CardImageManager:
         self._tile_pixmaps: Dict[str, QPixmap] = {}
         self._render_pixmaps: Dict[str, QPixmap] = {}
         self._preloader_started = False
+
+    def _render_dir_for_locale(self, loc: Optional[str] = None) -> str:
+        eff_loc = get_card_db_locale(loc or self.locale)
+        return os.path.join(RENDER_DIR, eff_loc)
+
+    def set_locale(self, locale: str) -> None:
+        new_loc = get_card_db_locale(locale)
+        with self.lock:
+            if new_loc == self.locale:
+                return
+            self.locale = new_loc
+            self._render_pixmaps.clear()
+        os.makedirs(self._render_dir_for_locale(new_loc), exist_ok=True)
 
     @classmethod
     def get_instance(cls):
@@ -94,13 +112,22 @@ class CardImageManager:
         return p
 
     def get_render_path(self, card_id: str) -> str:
-        p = os.path.join(RENDER_DIR, f"{card_id}.png")
+        loc_dir = self._render_dir_for_locale()
+        os.makedirs(loc_dir, exist_ok=True)
+        p = os.path.join(loc_dir, f"{card_id}.png")
         if os.path.exists(p) and os.path.getsize(p) > 1000:
             return p
+        # Backwards compatibility: check legacy flat renders/ for enUS
+        if self.locale == "enUS":
+            legacy_p = os.path.join(RENDER_DIR, f"{card_id}.png")
+            if os.path.exists(legacy_p) and os.path.getsize(legacy_p) > 1000:
+                return legacy_p
         for alt_id in self._get_candidate_ids(card_id):
             if alt_id == card_id:
                 continue
-            alt_p = os.path.join(RENDER_DIR, f"{alt_id}.png")
+            alt_p = os.path.join(loc_dir, f"{alt_id}.png")
+            if not (os.path.exists(alt_p) and os.path.getsize(alt_p) > 1000) and self.locale == "enUS":
+                alt_p = os.path.join(RENDER_DIR, f"{alt_id}.png")
             if os.path.exists(alt_p) and os.path.getsize(alt_p) > 1000:
                 try:
                     shutil.copyfile(alt_p, p)
@@ -196,7 +223,8 @@ class CardImageManager:
         if self.has_render(card_id):
             return local
 
-        key = f"render_{card_id}"
+        cur_loc = self.locale
+        key = f"render_{cur_loc}_{card_id}"
         with self.lock:
             if on_ready:
                 self.callbacks.setdefault(key, []).append(on_ready)
@@ -206,7 +234,7 @@ class CardImageManager:
 
         threading.Thread(
             target=self._download_worker,
-            args=("render", card_id, local, key),
+            args=("render", card_id, local, key, cur_loc),
             daemon=True
         ).start()
         return None
@@ -236,7 +264,9 @@ class CardImageManager:
 
         def _bg_loader():
             try:
-                cards_p = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "cards.json"))
+                cards_p = get_read_or_writable_data_path("cards.json")
+                if not os.path.exists(cards_p):
+                    cards_p = get_read_or_writable_data_path("cards_all.json")
                 if not os.path.exists(cards_p):
                     return
                 import json
@@ -263,12 +293,13 @@ class CardImageManager:
                 
                 def _fetch_std(cid: str):
                     try:
+                        cur_loc = self.locale
                         if not self.has_tile(cid):
                             local_t = self.get_tile_path(cid)
                             self._download_worker("tile", cid, local_t, f"tile_{cid}")
                         if not self.has_render(cid):
                             local_r = self.get_render_path(cid)
-                            self._download_worker("render", cid, local_r, f"render_{cid}")
+                            self._download_worker("render", cid, local_r, f"render_{cur_loc}_{cid}", cur_loc)
                     except Exception:
                         pass
 
@@ -279,7 +310,8 @@ class CardImageManager:
 
         threading.Thread(target=_bg_loader, daemon=True).start()
 
-    def _download_worker(self, kind: str, card_id: str, dest_path: str, key: str):
+    def _download_worker(self, kind: str, card_id: str, dest_path: str, key: str, locale: Optional[str] = None):
+        eff_loc = get_card_db_locale(locale or self.locale)
         candidates = self._get_candidate_ids(card_id)
         templates = TILE_URL_TEMPLATES if kind == "tile" else RENDER_URL_TEMPLATES
         downloaded = False
@@ -288,11 +320,14 @@ class CardImageManager:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HearthstoneTracker/2.0"
         }
 
+        os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+        alt_dir = TILE_DIR if kind == "tile" else self._render_dir_for_locale(eff_loc)
+
         for cid in candidates:
             if downloaded:
                 break
             for tmpl in templates:
-                url = tmpl.format(cid)
+                url = tmpl.format(cid=cid, locale=eff_loc)
                 try:
                     req = urllib.request.Request(url, headers=headers)
                     with urllib.request.urlopen(req, timeout=5) as resp:
@@ -304,10 +339,10 @@ class CardImageManager:
                                     f.write(data)
                                 os.replace(temp_p, dest_path)
                                 downloaded = True
-                                # Varyant dosyalarını da eşitle
+                                # Sync variant files
                                 for alt in candidates:
                                     if alt != card_id:
-                                        alt_p = os.path.join(TILE_DIR if kind == "tile" else RENDER_DIR, f"{alt}.png")
+                                        alt_p = os.path.join(alt_dir, f"{alt}.png")
                                         if not os.path.exists(alt_p):
                                             try:
                                                 shutil.copyfile(dest_path, alt_p)

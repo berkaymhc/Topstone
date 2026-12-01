@@ -1,5 +1,6 @@
 import re
 from typing import List, Dict, Any, Optional, Tuple
+from src.utils.i18n import t
 
 class DiscoverAdvisor:
     """
@@ -26,9 +27,21 @@ class DiscoverAdvisor:
         if not card_ids:
             return []
 
+        # Custom / variable craft picks (e.g., Godfather Kazakus sham trials, Kazakus Potions/Golems)
+        # cannot be meaningfully scored statically — hide overlay instead of showing constant percentages.
+        source_cid = (context or {}).get("source_cid", "")
+        if source_cid in ("CAP_405", "BAR_079", "CFM_621") or any(
+            cid.startswith(("CAP_405", "BAR_079t", "CFM_621t")) for cid in card_ids
+        ):
+            return []
+
         # Rewind Mekaniği Kontrolü (Keep Timeline: TIME_000ta, Rewind Timeline: TIME_000tb)
         if any(cid in ("TIME_000ta", "TIME_000tb") for cid in card_ids):
             return self._evaluate_rewind_choices(card_ids, deck, current_turn, player_class, context or {})
+
+        # C'Thun, Eye of the Empire (BE_013) Choose One Yetenek Analizi
+        if any(cid in ("BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4", "BE_013t6") for cid in card_ids):
+            return self._evaluate_cthun_choices(card_ids, current_turn, context or {})
 
         # Destedeki kabileler ve büyü okulları profilini çıkar
         deck_tribes: Dict[str, int] = {}
@@ -72,118 +85,113 @@ class DiscoverAdvisor:
             score = 50.0
             tags = []
 
-            # 1. Gerçek Kalan Mana ve Tempo Analizi (Oynanabilirlik)
+            # 1. Real remaining mana & tempo analysis
             if cost == 0:
                 score += 26.0
-                tags.append("0 Mana - Anında Oynanabilir")
+                tags.append(t("discover.zero_mana"))
             elif real_mana > 0 and cost <= real_mana:
                 score += 24.0
-                tags.append("Bu Tur Oynanabilir")
+                tags.append(t("discover.playable_this_turn"))
             elif real_mana == 0:
-                # Oyuncunun mevcut turda manası bitmiş; asla 'Bu Tur Oynanabilir' denmez
                 if cost == next_turn_mana:
                     score += 17.0
-                    tags.append("Gelecek Tur Eğrisi")
+                    tags.append(t("discover.next_turn_curve"))
                 elif cost <= 2:
                     score += 12.0
-                    tags.append("Düşük Maliyet")
+                    tags.append(t("discover.low_cost"))
                 elif cost >= 6:
                     score += 6.0
-                    tags.append("Yüksek Değer")
+                    tags.append(t("discover.high_value"))
                 else:
                     score += 9.0
-                    tags.append("Sonraki Turlar")
+                    tags.append(t("discover.later_turns"))
             else:
-                # real_mana > 0 ama cost > real_mana (mana yetersiz)
                 diff = cost - real_mana
                 if cost == next_turn_mana:
                     score += 16.0
-                    tags.append("Gelecek Tur Eğrisi")
+                    tags.append(t("discover.next_turn_curve"))
                 elif diff <= 2:
                     score += 10.0
-                    tags.append(f"Yetersiz Mana ({diff} Eksik)")
+                    tags.append(t("discover.missing_mana", diff=diff))
                 else:
                     score += 5.0
-                    tags.append("Yüksek Değer")
+                    tags.append(t("discover.high_value"))
 
-            # 2. Kabile (Tribe) Sinerjisi
+            # 2. Tribe Synergy
             if race and race.upper() in deck_tribes:
                 cnt = deck_tribes[race.upper()]
                 boost = min(28.0, 15.0 + cnt * 3.0)
                 score += boost
-                r_tr = {"PIRATE": "Korsan", "BEAST": "Canavar", "DRAGON": "Ejderha", "ELEMENTAL": "Elemental", 
-                        "MECH": "Mekanik", "UNDEAD": "Ölümsüz", "DEMON": "İblis", "MURLOC": "Murloc", 
-                        "TOTEM": "Totem", "NAGA": "Naga"}.get(race.upper(), race.capitalize())
-                tags.append(f"{r_tr} Sinerjisi")
+                r_key = f"tribe.{race.upper()}"
+                r_name = t(r_key)
+                if r_name == r_key:
+                    r_name = race.capitalize()
+                tags.append(t("discover.tribe_synergy", tribe=r_name))
 
-            # 3. Büyü Okulu (Spell School) Sinerjisi
+            # 3. Spell School Synergy
             if school and school.upper() in deck_spell_schools:
                 cnt = deck_spell_schools[school.upper()]
                 boost = min(25.0, 14.0 + cnt * 3.0)
                 score += boost
-                s_tr = {"SHADOW": "Gölge Büyüsü", "HOLY": "Kutsal Büyü", "FIRE": "Ateş Büyüsü", 
-                        "FROST": "Buz Büyüsü", "NATURE": "Doğa Büyüsü", "FEL": "Fel Büyüsü", 
-                        "ARCANE": "Gizemli Büyü"}.get(school.upper(), f"{school.capitalize()} Büyüsü")
-                tags.append(s_tr)
+                s_key = f"school.{school.upper()}"
+                s_name = t(s_key)
+                if s_name == s_key:
+                    s_name = school.capitalize()
+                tags.append(t("discover.spell_school", school=s_name))
 
-            # 4. Imbue & Mekanik Sinerjileri
+            # 4. Imbue & Mechanic Synergies
             lower_text = raw_text.lower()
             if "imbue" in lower_text or (has_imbue_deck and ("power" in lower_text or "buff" in lower_text)):
                 score += 26.0
-                tags.append("Imbue Güçlendirme")
+                tags.append(t("discover.imbue_buff"))
 
-            # 5. Rogue / Kombo Sinerjisi
+            # 5. Rogue / Combo Synergy
             if player_class.upper() == "ROGUE":
                 if cost <= 1 or "combo" in lower_text:
                     score += 20.0
-                    tags.append("Kombo Tetikleyici")
+                    tags.append(t("discover.combo_enabler"))
 
-            # 6. Kart Avantajı (Draw / Discover)
+            # 6. Card Advantage (Draw / Discover)
             if "draw" in lower_text or "discover" in lower_text:
                 score += 18.0
-                tags.append("Kart Avantajı")
+                tags.append(t("discover.card_advantage"))
 
-            # 7. Alan Temizleme / Kontrol (AoE / Removal)
+            # 7. Removal / Control
             if "damage to all" in lower_text or "destroy all" in lower_text or "silence" in lower_text or "destroy a" in lower_text:
                 score += 22.0
-                tags.append("Temizleme / Kontrol")
+                tags.append(t("discover.aoe_removal"))
 
-            # 8. Assemble ve Özel Minyon Birleştirme Sinerjisi
+            # 8. Assemble Synergy
             source_cid = (context or {}).get("source_cid", "")
             attachments = (context or {}).get("attachments", {})
             is_assemble_context = (
-                source_cid.startswith("BE_004") or source_cid.startswith("BE_044") or
-                source_cid.startswith("BE_045") or source_cid.startswith("BE_087") or
-                source_cid.startswith("BE_114") or source_cid.startswith("BE_229") or
-                source_cid.startswith("BE_257") or source_cid.startswith("BE_262") or
-                source_cid.startswith("BE_553") or source_cid.startswith("BE_571") or
-                source_cid.startswith("BE_702") or source_cid.startswith("BE_740") or
-                source_cid.startswith("BE_851") or source_cid.startswith("EDR_102") or
-                source_cid.startswith("EDR_100") or bool(attachments) or
+                source_cid.startswith(("BE_004", "BE_044", "BE_045", "BE_087", "BE_114", "BE_229",
+                                       "BE_257", "BE_262", "BE_553", "BE_571", "BE_702", "BE_740",
+                                       "BE_851", "EDR_102", "EDR_100")) or bool(attachments) or
                 "assemble" in (context or {}).get("source_name", "").lower() or
                 "dark gift" in (context or {}).get("source_name", "").lower()
             )
             if is_assemble_context:
                 if "divine shield" in lower_text or "windfury" in lower_text:
                     score += 28.0
-                    tags.append("🛠️ Üstün Stat / Koruma")
+                    tags.append(t("discover.superior_stats"))
                 elif "rush" in lower_text or "charge" in lower_text:
                     score += 24.0
-                    tags.append("⚡ Anında Tahta Etkisi")
+                    tags.append(t("discover.instant_board"))
                 elif "lifesteal" in lower_text:
                     score += 20.0
-                    tags.append("❤️ Hayatta Kalma")
+                    tags.append(t("discover.survival"))
                 elif "deathrattle" in lower_text:
                     score += 22.0
-                    tags.append("💀 Ölüm Efekti Sinerjisi")
+                    tags.append(t("discover.deathrattle_synergy"))
                 elif "taunt" in lower_text:
                     score += 18.0
-                    tags.append("🛡️ Savunma Duvarı")
+                    tags.append(t("discover.defensive_wall"))
                 else:
                     score += 15.0
-                    tags.append("🛠️ Assemble Parçası")
+                    tags.append(t("discover.assemble_piece"))
 
-            # 8.1. Seçenek Üzerine Eklenmiş Dark Gift / Eklenti (Attachment) Tespiti
+            # 8.1 Dark Gift / Attachment detection
             att = attachments.get(cid) or attachments.get(orig_idx) or {}
             att_name = att.get("name", "")
             att_text = (att.get("text", "") or "").lower()
@@ -191,30 +199,30 @@ class DiscoverAdvisor:
                 lower_att = f"{att_name} {att_text}".lower()
                 if "charge" in lower_att or "hücum" in lower_att:
                     score += 32.0
-                    tags.insert(0, "⚡ Charge (Hücum)")
+                    tags.insert(0, t("discover.charge"))
                 elif "windfury" in lower_att or "rüzgaröfkesi" in lower_att:
                     score += 28.0
-                    tags.insert(0, "🌪️ Windfury")
+                    tags.insert(0, t("discover.windfury"))
                 elif "divine shield" in lower_att or "ilahi kalkan" in lower_att:
                     score += 26.0
-                    tags.insert(0, "🛡️ İlahi Kalkan")
-                elif "taunt" in lower_att or "health" in lower_att or "+can" in lower_att or "can" in lower_att:
+                    tags.insert(0, t("discover.divine_shield"))
+                elif "taunt" in lower_att or "health" in lower_att or "+can" in lower_att:
                     score += 25.0
-                    tags.insert(0, f"🛡️ {att_name}" if att_name else "🛡️ Taunt & +Can")
-                elif "lifesteal" in lower_att or "attack" in lower_att or "+saldırı" in lower_att or "saldırı" in lower_att:
+                    tags.insert(0, f"🛡️ {att_name}" if att_name else t("discover.taunt_health"))
+                elif "lifesteal" in lower_att or "attack" in lower_att or "+saldırı" in lower_att:
                     score += 24.0
-                    tags.insert(0, f"❤️ {att_name}" if att_name else "❤️ Lifesteal & +Saldırı")
+                    tags.insert(0, f"❤️ {att_name}" if att_name else t("discover.lifesteal_atk"))
                 elif "reborn" in lower_att or "yeniden doğuş" in lower_att:
                     score += 22.0
-                    tags.insert(0, "✨ Reborn")
+                    tags.insert(0, t("discover.reborn"))
                 elif "poisonous" in lower_att or "zehirli" in lower_att:
                     score += 24.0
-                    tags.insert(0, "☠️ Zehirli")
+                    tags.insert(0, t("discover.poisonous"))
                 else:
                     score += 18.0
-                    tags.insert(0, f"🎁 {att_name}" if att_name else "🎁 Güçlendirme")
+                    tags.insert(0, f"🎁 {att_name}" if att_name else t("discover.buff"))
 
-            # 9. Kart Nadirliği
+            # 9. Rarity
             if rarity == "LEGENDARY":
                 score += 12.0
             elif rarity == "EPIC":
@@ -230,38 +238,42 @@ class DiscoverAdvisor:
                 "tags": tags
             })
 
-        # Skorlara göre sırala
         evaluated.sort(key=lambda x: x["raw_score"], reverse=True)
 
-        # Doğal kazanma oranı yüzdelerine dönüştür (En iyi seçim %80-%90 arası, diğerleri kademeli)
+        # If every option received effectively the same score (zero differentiation signal),
+        # do not fabricate fake [86%, 68%, 48%] rankings — return empty so overlay stays hidden.
+        if len(evaluated) >= 2:
+            raw_scores = [x["raw_score"] for x in evaluated]
+            if (max(raw_scores) - min(raw_scores)) < 1.0:
+                return []
+
         results = []
         base_percentages = [86, 68, 48, 36]
         
         for idx, item in enumerate(evaluated):
             target_pct = base_percentages[min(idx, len(base_percentages) - 1)]
-            # Küçük fark varyasyonu ekle
             if idx == 0:
                 pct = min(94, target_pct + int((item["raw_score"] - 70) * 0.2))
                 pct = max(76, pct)
-                label = "★ EN İYİ SEÇİM"
-                color = "#10b981" # Yeşil
+                label = t("discover.best_pick")
+                color = "#10b981"
                 border_color = "#34d399"
             elif idx == 1:
                 pct = min(74, target_pct + int((item["raw_score"] - 60) * 0.15))
                 pct = max(55, pct)
-                label = "ALTERNATİF"
-                color = "#38bdf8" # Açık Mavi
+                label = t("discover.alternative")
+                color = "#38bdf8"
                 border_color = "#7dd3fc"
             else:
                 pct = min(52, target_pct + int((item["raw_score"] - 50) * 0.1))
                 pct = max(32, pct)
-                label = "DÜŞÜK ÖNCELİK"
-                color = "#94a3b8" # Gri
+                label = t("discover.low_priority")
+                color = "#94a3b8"
                 border_color = "#64748b"
 
             item_tags = item["tags"]
             if not item_tags:
-                item_tags = ["Genel Değer"]
+                item_tags = [t("discover.general_value")]
 
             impact_val = round((pct - 50.0) * 0.1, 2)
             impact_str = f"+{impact_val:.2f}" if impact_val >= 0 else f"{impact_val:.2f}"
@@ -273,7 +285,7 @@ class DiscoverAdvisor:
                 "cost": item["cost"],
                 "rarity": item["rarity"],
                 "percentage": pct,
-                "percentage_str": f"%{pct}",
+                "percentage_str": f"{pct}%",
                 "impact_str": impact_str,
                 "label": label,
                 "color": color,
@@ -306,22 +318,22 @@ class DiscoverAdvisor:
         notes = []
         if "windfury" in text:
             val += 6.5
-            notes.append("Rüzgaröfkesi")
+            notes.append(t("discover.kw_windfury"))
         if "lifesteal" in text:
             val += 4.5
-            notes.append("Can Çalma")
+            notes.append(t("discover.kw_lifesteal"))
         if "immune" in text:
             val += 4.0
-            notes.append("Hasar Almaz")
+            notes.append(t("discover.kw_immune"))
         if "draw" in text:
             val += 3.5
-            notes.append("Kart Çekme")
+            notes.append(t("discover.kw_draw"))
         elif "deathrattle" in text:
             val += 2.5
-            notes.append("Ölüm Fısıltısı")
+            notes.append(t("discover.kw_deathrattle"))
         if "poisonous" in text:
             val += 5.0
-            notes.append("Zehirli")
+            notes.append(t("discover.kw_poisonous"))
             
         return val, notes
 
@@ -329,156 +341,90 @@ class DiscoverAdvisor:
         f_val, f_notes = self._score_weapon(friendly_weapon, is_friendly=True)
         o_val, o_notes = self._score_weapon(opponent_weapon, is_friendly=False)
         
-        f_name = friendly_weapon.get("name", "Silah") if friendly_weapon else "Silah"
+        w_word = t("discover.weapon_word")
+        f_name = friendly_weapon.get("name", w_word) if friendly_weapon else w_word
         f_atk = friendly_weapon.get("atk", 0) if friendly_weapon else 0
         f_dur = friendly_weapon.get("durability", 0) if friendly_weapon else 0
         
-        o_name = opponent_weapon.get("name", "Silah") if opponent_weapon else "Silah"
+        o_name = opponent_weapon.get("name", w_word) if opponent_weapon else w_word
         o_atk = opponent_weapon.get("atk", 0) if opponent_weapon else 0
         o_dur = opponent_weapon.get("durability", 0) if opponent_weapon else 0
 
-        # Cursed Blade özel durumları
+        best_lbl = t("discover.best_pick")
+        alt_lbl = t("discover.alternative")
+        low_lbl = t("discover.low_priority")
+
         if f_val <= -40.0:
-            return (
-                12, 95, 
-                "DÜŞÜK ÖNCELİK", "★ EN İYİ SEÇİM",
-                ["Cursed Blade (Ölümcül)", "2 Kat Hasar Alırsın"],
-                ["MUTLAKA REWIND", "Cursed Blade'i Sıfırla"]
-            )
+            return (12, 95, low_lbl, best_lbl, [t("discover.cursed_deadly"), t("discover.cursed_double_dmg")], [t("discover.rewind_mandatory"), t("discover.cursed_reset")])
         if o_val <= -40.0:
-            return (
-                96, 10,
-                "★ EN İYİ SEÇİM", "DÜŞÜK ÖNCELİK",
-                ["Rakipte Cursed Blade!", "Rakip 2 Kat Hasar Alır"],
-                ["Sakın Çevirme", "Rakip Çok Savunmasız"]
-            )
+            return (96, 10, best_lbl, low_lbl, [t("discover.opp_cursed"), t("discover.opp_double_dmg")], [t("discover.never_rewind"), t("discover.opp_vulnerable")])
 
         delta = f_val - o_val
         o_text = (opponent_weapon.get("text", "") if opponent_weapon else "").lower()
 
-        # Oyuncunun açık ara üstün silah aldığı durum
         if delta >= 3.5:
             k_pct = min(94, 82 + int(delta * 1.4))
             r_pct = max(20, 100 - k_pct)
-            return (
-                k_pct, r_pct,
-                "★ EN İYİ SEÇİM", "DÜŞÜK ÖNCELİK",
-                [f"{f_name} ({f_atk}/{f_dur})", "Üstün Silah Avantajı"],
-                ["Gereksiz Risk", f"Rakip Silahı: {o_name} ({o_atk}/{o_dur})"]
-            )
-        # Rakibin tehlikeli silah aldığı durum (Yüksek hasar, Windfury veya ezici silah)
+            return (k_pct, r_pct, best_lbl, low_lbl, [f"{f_name} ({f_atk}/{f_dur})", t("discover.superior_weapon")], [t("discover.unnecessary_risk"), t("discover.opp_weapon", name=o_name, atk=o_atk, dur=o_dur)])
         elif delta <= -3.0 or o_atk >= 5 or (o_atk >= 3 and "windfury" in o_text):
             r_pct = min(94, 80 + int(abs(delta) * 1.4))
             k_pct = max(18, 100 - r_pct)
-            return (
-                k_pct, r_pct,
-                "DÜŞÜK ÖNCELİK", "★ EN İYİ SEÇİM",
-                ["Rakip Silahı Üstün", f"Riskli Durum ({f_atk}/{f_dur})"],
-                [f"Rakipte {o_name} ({o_atk}/{o_dur})", "Tehlikeyi Sıfırla (Rewind)"]
-            )
+            return (k_pct, r_pct, low_lbl, best_lbl, [t("discover.opp_weapon_better"), t("discover.risky_state", atk=f_atk, dur=f_dur)], [t("discover.opp_has_weapon", name=o_name, atk=o_atk, dur=o_dur), t("discover.reset_danger")])
         else:
-            # Yakın / dengeli durumlar
             if delta >= 0:
-                return (
-                    68, 52,
-                    "★ EN İYİ SEÇİM", "ALTERNATİF",
-                    [f"{f_name} (+1/+1)", "Kabul Edilebilir"],
-                    ["Alternatif Şans", f"Rakip: {o_name} ({o_atk}/{o_dur})"]
-                )
+                return (68, 52, best_lbl, alt_lbl, [f"{f_name} (+1/+1)", t("discover.acceptable")], [t("discover.alt_chance"), t("discover.opp_short", name=o_name, atk=o_atk, dur=o_dur)])
             else:
-                return (
-                    54, 66,
-                    "ALTERNATİF", "★ EN İYİ SEÇİM",
-                    [f"{f_name} ({f_atk}/{f_dur})", "Orta Değer"],
-                    ["Daha İyisi Denenebilir", f"Rakip Silahı: {o_name} ({o_atk}/{o_dur})"]
-                )
+                return (54, 66, alt_lbl, best_lbl, [f"{f_name} ({f_atk}/{f_dur})", t("discover.medium_value")], [t("discover.try_better"), t("discover.opp_weapon", name=o_name, atk=o_atk, dur=o_dur)])
 
     def _eval_portal_minion(self, recent_hand: List[Dict[str, Any]]) -> Tuple[int, int, str, str, List[str], List[str]]:
+        best_lbl, alt_lbl, low_lbl = t("discover.best_pick"), t("discover.alternative"), t("discover.low_priority")
         if not recent_hand:
-            return 60, 55, "★ EN İYİ SEÇİM", "ALTERNATİF", ["3 Mana İndirim", "Mevcut Minyon"], ["Yeniden Çevir", "Alternatif Şans"]
+            return 60, 55, best_lbl, alt_lbl, [t("discover.three_mana_discount"), t("discover.current_minion")], [t("discover.rewind"), t("discover.alt_chance")]
         last_card = recent_hand[-1]
         cid = last_card.get("card_id", "")
         cinfo = self._resolve_card(cid) if cid else None
-        name = (cinfo.get("name") if cinfo else "") or last_card.get("name", "Minyon")
+        name = (cinfo.get("name") if cinfo else "") or last_card.get("name", t("discover.minion_word"))
         cost = int(cinfo.get("cost", 4) if cinfo else 4)
         rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
         disc_cost = max(0, cost - 3)
 
         if cost >= 6 or rarity == "LEGENDARY":
-            return (
-                90, 30,
-                "★ EN İYİ SEÇİM", "DÜŞÜK ÖNCELİK",
-                [f"{name} ({disc_cost} Mana)", "Büyük Tehdit"],
-                ["Gereksiz Risk", "3 Mana İndirim"]
-            )
+            return (90, 30, best_lbl, low_lbl, [f"{name} ({disc_cost} Mana)", t("discover.big_threat")], [t("discover.unnecessary_risk"), t("discover.three_mana_discount")])
         elif cost <= 2:
-            return (
-                28, 88,
-                "DÜŞÜK ÖNCELİK", "★ EN İYİ SEÇİM",
-                ["Zayıf Minyon", f"{name} ({disc_cost} Mana)"],
-                ["Yeniden Çevir (Rewind)", "Daha Güçlü Minyon Ara"]
-            )
+            return (28, 88, low_lbl, best_lbl, [t("discover.weak_minion"), f"{name} ({disc_cost} Mana)"], [t("discover.rewind_full"), t("discover.find_stronger")])
         else:
-            return (
-                68, 52,
-                "★ EN İYİ SEÇİM", "ALTERNATİF",
-                [f"{name} ({disc_cost} Mana)", "İyi Tempo"],
-                ["Alternatif Şans", "Yeniden Çevir"]
-            )
+            return (68, 52, best_lbl, alt_lbl, [f"{name} ({disc_cost} Mana)", t("discover.good_tempo")], [t("discover.alt_chance"), t("discover.rewind")])
 
     def _eval_summons(self, recent_summons: List[Dict[str, Any]], source_cid: str) -> Tuple[int, int, str, str, List[str], List[str]]:
+        best_lbl, alt_lbl, low_lbl = t("discover.best_pick"), t("discover.alternative"), t("discover.low_priority")
         if not recent_summons:
-            return 60, 55, "★ EN İYİ SEÇİM", "ALTERNATİF", ["Mevcut Tahta", "Koru"], ["Yeniden Çevir", "Alternatif"]
+            return 60, 55, best_lbl, alt_lbl, [t("discover.current_board"), t("discover.keep")], [t("discover.rewind"), t("discover.alternative").title()]
         total_atk = sum(int(s.get("atk", 0) or 0) for s in recent_summons)
         total_hp = sum(int(s.get("health", 0) or 0) for s in recent_summons)
         total_stats = total_atk + total_hp
         threshold = 15 if "014" in source_cid else 13
         
         if total_stats >= threshold:
-            return (
-                91, 28,
-                "★ EN İYİ SEÇİM", "DÜŞÜK ÖNCELİK",
-                [f"{total_stats} Toplam Stat", "Güçlü Tahta"],
-                ["Gereksiz Risk", "Tahta Çok İyi"]
-            )
+            return (91, 28, best_lbl, low_lbl, [t("discover.total_stats", total=total_stats), t("discover.strong_board")], [t("discover.unnecessary_risk"), t("discover.board_great")])
         elif total_stats <= (threshold - 5):
-            return (
-                26, 89,
-                "DÜŞÜK ÖNCELİK", "★ EN İYİ SEÇİM",
-                ["Zayıf Tahta", f"{total_stats} Düşük Stat"],
-                ["Yeniden Çevir (Rewind)", "Daha Yüksek Stat Ara"]
-            )
+            return (26, 89, low_lbl, best_lbl, [t("discover.weak_board"), t("discover.low_stats", total=total_stats)], [t("discover.rewind_full"), t("discover.find_higher_stats")])
         else:
-            return (
-                65, 55,
-                "★ EN İYİ SEÇİM", "ALTERNATİF",
-                [f"{total_stats} Toplam Stat", "Orta Tahta"],
-                ["Alternatif Şans", "Yeniden Çevir"]
-            )
+            return (65, 55, best_lbl, alt_lbl, [t("discover.total_stats", total=total_stats), t("discover.medium_board")], [t("discover.alt_chance"), t("discover.rewind")])
 
     def _eval_sands_of_time(self, recent_hand: List[Dict[str, Any]], player_class: str) -> Tuple[int, int, str, str, List[str], List[str]]:
+        best_lbl, alt_lbl, low_lbl = t("discover.best_pick"), t("discover.alternative"), t("discover.low_priority")
         if not recent_hand:
-            return 62, 58, "★ EN İYİ SEÇİM", "ALTERNATİF", ["Sınıf Dışı Büyü", "Koru"], ["Kendi Sınıfını Seç", "Alternatif"]
+            return 62, 58, best_lbl, alt_lbl, [t("discover.out_class_spell"), t("discover.keep")], [t("discover.pick_own_class"), t("discover.alternative").title()]
         last = recent_hand[-1]
         cid = last.get("card_id", "")
         cinfo = self._resolve_card(cid) if cid else None
-        name = (cinfo.get("name") if cinfo else "") or "Büyü"
+        name = (cinfo.get("name") if cinfo else "") or t("discover.spell_word")
         ccls = (cinfo.get("cardClass") if cinfo else "") or ""
         is_same_class = ccls.upper() == player_class.upper()
         if is_same_class or (cinfo and cinfo.get("rarity") in ("EPIC", "LEGENDARY")):
-            return (
-                88, 35, 
-                "★ EN İYİ SEÇİM", "DÜŞÜK ÖNCELİK", 
-                [f"{name}", "Güçlü Büyü"], 
-                ["Gereksiz Risk", "Kart Çok İyi"]
-            )
+            return (88, 35, best_lbl, low_lbl, [f"{name}", t("discover.strong_spell")], [t("discover.unnecessary_risk"), t("discover.card_great")])
         else:
-            return (
-                52, 68, 
-                "ALTERNATİF", "★ EN İYİ SEÇİM", 
-                [f"{name}", "Sınıf Dışı"], 
-                ["Kendi Sınıfından Seç", "Daha Yüksek Sinerji"]
-            )
+            return (52, 68, alt_lbl, best_lbl, [f"{name}", t("discover.out_class")], [t("discover.pick_own_hint"), t("discover.higher_synergy")])
 
     def _evaluate_rewind_choices(self, card_ids: List[str], deck: Dict[str, int], current_turn: int, player_class: str, context: Dict[str, Any]) -> List[Dict[str, Any]]:
         source_cid = context.get("source_cid", "")
@@ -490,10 +436,10 @@ class DiscoverAdvisor:
 
         keep_pct = 60
         rewind_pct = 55
-        keep_label = "★ EN İYİ SEÇİM"
-        rewind_label = "ALTERNATİF"
-        keep_tags = ["Mevcut Sonuç", "Koru"]
-        rewind_tags = ["Yeniden Çevir (Rewind)", "Alternatif Şans"]
+        keep_label = t("discover.best_pick")
+        rewind_label = t("discover.alternative")
+        keep_tags = [t("discover.current_outcome"), t("discover.keep")]
+        rewind_tags = [t("discover.rewind_full"), t("discover.alt_chance")]
 
         # 1. Stadium Announcer (TIME_034) - Silah Analizi ve Karşılaştırması
         if source_cid == "TIME_034" or "stadium" in source_name.lower() or (friendly_weapon and opponent_weapon):
@@ -520,10 +466,10 @@ class DiscoverAdvisor:
             cinfo = self._resolve_card(cid)
             name = (cinfo.get("name") if cinfo else cid) or ("Keep Timeline" if is_keep else "Rewind Timeline")
 
-            if lbl == "★ EN İYİ SEÇİM":
+            if lbl == t("discover.best_pick"):
                 col = "#10b981"
                 b_col = "#34d399"
-            elif lbl == "ALTERNATİF":
+            elif lbl == t("discover.alternative"):
                 col = "#38bdf8"
                 b_col = "#7dd3fc"
             else:
@@ -540,7 +486,7 @@ class DiscoverAdvisor:
                 "cost": 0,
                 "rarity": "COMMON",
                 "percentage": pct,
-                "percentage_str": f"%{pct}",
+                "percentage_str": f"{pct}%",
                 "impact_str": impact_str,
                 "label": lbl,
                 "color": col,
@@ -548,4 +494,190 @@ class DiscoverAdvisor:
                 "tags": tags[:2]
             })
 
+        return results
+
+    def _evaluate_cthun_choices(self, card_ids: List[str], current_turn: int, context: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Scores C'Thun (BE_013) Choose One abilities dynamically by live board state and 4/4 progress."""
+        canonical_map = {
+            "BE_013t1": "Wrath of C'Thun",
+            "BE_013t2": "Domain of C'Thun",
+            "BE_013t3": "Glare of C'Thun",
+            "BE_013t6": "Glare of C'Thun",
+            "BE_013t4": "Servants of C'Thun",
+        }
+        done_abilities = {str(a).strip().lower() for a in (context.get("cthun_abilities") or []) if a}
+        done_count = min(4, len(done_abilities))
+
+        f_minions = list(context.get("friendly_minions") or [])
+        o_minions = list(context.get("opponent_minions") or [])
+        n_f = len(f_minions)
+        n_o = len(o_minions)
+        board_space = max(0, 7 - n_f)
+
+        f_hp = int(context.get("friendly_hero_hp", 30) or 30)
+        f_max_hp = int(context.get("friendly_hero_max_hp", 30) or 30)
+        missing_hp = max(0, f_max_hp - f_hp)
+        o_hp = int(context.get("opponent_hero_hp", 30) or 30)
+        o_armor = int(context.get("opponent_hero_armor", 0) or 0)
+        o_eff_hp = o_hp + o_armor
+
+        o_total_atk = sum(int(m.get("atk", 0) or 0) for m in o_minions)
+        o_total_hp = sum(int(m.get("health", 0) or 0) for m in o_minions)
+        f_total_atk = sum(int(m.get("atk", 0) or 0) for m in f_minions)
+
+        scored = []
+        for orig_idx, cid in enumerate(card_ids):
+            cinfo = self._resolve_card(cid)
+            name = (cinfo.get("name") if cinfo else None) or canonical_map.get(cid, cid)
+            cost = int((cinfo.get("cost", 0) if cinfo else 0) or 0)
+            canon = canonical_map.get(cid, name)
+            already_done = canon.lower() in done_abilities
+
+            score = 50.0
+            tags: List[str] = []
+
+            # 1. C'Thun 4/4 Completion Priority
+            if done_count >= 4:
+                tags.append(t("discover.cthun_complete"))
+            elif not already_done:
+                if done_count == 3:
+                    score += 36.0
+                    tags.append(t("discover.cthun_finisher"))
+                elif done_count == 2:
+                    score += 20.0
+                    tags.append(t("discover.cthun_missing", done=done_count))
+                elif done_count == 1:
+                    score += 14.0
+                    tags.append(t("discover.cthun_missing", done=done_count))
+                else:
+                    score += 8.0
+            else:
+                penalty = -24.0 if done_count == 3 else (-18.0 if done_count == 2 else -14.0)
+                score += penalty
+                tags.append(t("discover.cthun_repeat", done=done_count))
+
+            # 2. Live Board & Survival Evaluation per Ability
+            if cid == "BE_013t1":  # Wrath of C'Thun: 6 dmg randomly split among enemies
+                if n_o == 0 and o_eff_hp <= 6:
+                    score += 44.0
+                    tags.insert(0, t("discover.cthun_lethal"))
+                elif n_o == 0:
+                    face_bonus = 12.0 + (8.0 if o_eff_hp <= 12 else 0.0)
+                    score += face_bonus
+                    tags.append(t("discover.instant_board"))
+                else:
+                    low_hp_cnt = sum(1 for m in o_minions if 1 <= int(m.get("health", 0) or 0) <= 3)
+                    if low_hp_cnt >= 2:
+                        score += 22.0
+                        tags.append(t("discover.aoe_removal"))
+                    elif o_total_hp <= 6:
+                        score += 16.0
+                        tags.append(t("discover.aoe_removal"))
+                    elif n_o == 1 and int(o_minions[0].get("health", 0) or 0) <= 5:
+                        score += 12.0
+                        tags.append(t("discover.aoe_removal"))
+                    else:
+                        score += 8.0 + min(8.0, n_o * 2.5)
+                        tags.append(t("discover.aoe_removal"))
+
+            elif cid == "BE_013t2":  # Domain of C'Thun: Give two other random friendly minions +2/+2
+                if n_f == 0:
+                    score -= 26.0
+                    tags.insert(0, t("discover.cthun_no_targets"))
+                elif n_f == 1:
+                    score += 2.0
+                    tags.append(t("discover.buff"))
+                else:
+                    buff_bonus = 24.0 + (4.0 if n_f >= 3 else 0.0)
+                    if f_total_atk + 4 >= o_eff_hp and o_eff_hp <= 16:
+                        buff_bonus += 10.0
+                        tags.insert(0, t("discover.cthun_lethal"))
+                    else:
+                        tags.append(t("discover.superior_stats"))
+                    score += buff_bonus
+
+            elif cid in ("BE_013t3", "BE_013t6"):  # Glare of C'Thun: Lifesteal. Deal 5 damage to an enemy minion
+                if n_o == 0:
+                    score -= 28.0
+                    tags.insert(0, t("discover.cthun_no_targets"))
+                else:
+                    clean_kill = any(2 <= int(m.get("health", 0) or 0) <= 5 for m in o_minions)
+                    big_threat = max((int(m.get("atk", 0) or 0) for m in o_minions), default=0) >= 4
+                    rem_bonus = 10.0 + (14.0 if clean_kill else 6.0) + (4.0 if big_threat else 0.0)
+                    heal_gain = min(5, missing_hp)
+                    heal_bonus = (heal_gain * 2.5) + (12.0 if f_hp <= 12 else (6.0 if f_hp <= 20 else 0.0))
+                    score += rem_bonus + heal_bonus
+                    if heal_gain > 0 and (f_hp <= 22 or heal_gain >= 3):
+                        tags.insert(0, t("discover.cthun_heal", hp=heal_gain))
+                    else:
+                        tags.append(t("discover.aoe_removal"))
+
+            elif cid == "BE_013t4":  # Servants of C'Thun: Summon two 2/2 Fanatics with Taunt
+                if board_space == 0:
+                    score -= 30.0
+                    tags.insert(0, t("discover.cthun_no_targets"))
+                elif board_space == 1:
+                    score -= 4.0
+                    tags.append(t("discover.defensive_wall"))
+                else:
+                    wall_bonus = 18.0
+                    if n_f == 0:
+                        wall_bonus += 10.0
+                    if o_total_atk >= 4 or f_hp <= 18:
+                        wall_bonus += 10.0
+                        tags.insert(0, t("discover.defensive_wall"))
+                    else:
+                        tags.append(t("discover.cthun_board_wall"))
+                    score += wall_bonus
+
+            pct = int(max(12, min(97, round(score))))
+            scored.append({
+                "orig_idx": orig_idx,
+                "card_id": cid,
+                "name": name,
+                "cost": cost,
+                "rarity": cinfo.get("rarity", "LEGENDARY") if cinfo else "LEGENDARY",
+                "percentage": pct,
+                "tags": tags,
+                "already_done": already_done,
+            })
+
+        scored_sorted = sorted(scored, key=lambda x: x["percentage"], reverse=True)
+        best_pct = scored_sorted[0]["percentage"] if scored_sorted else 50
+
+        results = []
+        for idx_rank, item in enumerate(scored_sorted):
+            pct = item["percentage"]
+            if idx_rank == 0 and pct >= 55:
+                label = t("discover.best_pick")
+                col = "#10b981"
+                b_col = "#34d399"
+            elif pct >= max(50, best_pct - 14) and idx_rank <= 2:
+                label = t("discover.alternative")
+                col = "#38bdf8"
+                b_col = "#7dd3fc"
+            else:
+                label = t("discover.low_priority")
+                col = "#94a3b8"
+                b_col = "#64748b"
+
+            impact_val = round((pct - 50.0) * 0.1, 2)
+            impact_str = f"+{impact_val:.2f}" if impact_val >= 0 else f"{impact_val:.2f}"
+
+            results.append({
+                "orig_idx": item["orig_idx"],
+                "card_id": item["card_id"],
+                "name": item["name"],
+                "cost": item["cost"],
+                "rarity": item["rarity"],
+                "percentage": pct,
+                "percentage_str": f"{pct}%",
+                "impact_str": impact_str,
+                "label": label,
+                "color": col,
+                "border_color": b_col,
+                "tags": item["tags"][:2],
+            })
+
+        results.sort(key=lambda r: r["orig_idx"])
         return results

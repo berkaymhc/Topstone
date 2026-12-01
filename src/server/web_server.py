@@ -5,6 +5,7 @@ import queue
 import threading
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from typing import Set
+from src.utils.i18n import get_all_translations, get_locale, t
 
 class SSEManager:
     """Server-Sent Events (SSE) istemcilerini yönetir."""
@@ -51,6 +52,15 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(game_state.to_dict(), ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif self.path == "/api/i18n":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                payload = {"locale": get_locale(), "strings": get_all_translations()}
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
             elif self.path == "/api/decks":
@@ -100,7 +110,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 try:
                     data = json.loads(body.decode("utf-8"))
                     deckstring = data.get("deckstring")
-                    deck_name = data.get("deck_name", "Seçili Deste")
+                    deck_name = data.get("deck_name", t("app.selected_deck"))
                     success = select_deck_func(deck_name, deckstring)
                     self.send_response(200 if success else 400)
                     self.send_header("Content-Type", "application/json")
@@ -121,5 +131,5 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
 def run_web_server(host: str, port: int, game_state, sse_manager: SSEManager, web_dir: str, get_recent_decks, select_deck):
     handler_cls = create_handler(game_state, sse_manager, web_dir, get_recent_decks, select_deck)
     server = ThreadingHTTPServer((host, port), handler_cls)
-    print(f"[WebServer] HTTP & SSE Sunucusu aktif: http://{host}:{port}")
+    print(f"[WebServer] HTTP & SSE Server active: http://{host}:{port}")
     server.serve_forever()

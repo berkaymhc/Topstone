@@ -35,6 +35,11 @@ ENV/
 .env
 .venv
 
+# PyInstaller build outputs (distributed via GitHub Releases)
+build/
+dist/
+*.spec
+
 # IDE and Editor configurations
 .vscode/
 .idea/

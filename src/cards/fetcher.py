@@ -4,32 +4,62 @@ import re
 import urllib.request
 from typing import Dict, Any, Optional
 
+from src.utils.i18n import get_card_db_locale, t
+from src.utils.paths import get_data_dir, get_writable_data_path
+
 DEFAULT_URL = "https://api.hearthstonejson.com/v1/latest/{locale}/cards.json"
+
 
 class CardDatabase:
     """
-    Hearthstone kart veritabanı yönetim sınıfı.
-    HearthstoneJSON'dan kartları çeker, yerel diske önbelleğe alır ve
-    dbfId / cardId (string) / name üzerinden O(1) hızında arama yapılmasını sağlar.
-    Tüm setler, Core, Classic (VAN_), Caverns of Time (WON_), Token ve Forged varyasyonlarını destekler.
+    Hearthstone card database manager.
+    Fetches localized card data from HearthstoneJSON, caches it locally per locale,
+    and indexes by dbfId, cardId, and localized card name for O(1) lookup.
     """
     _shared_cards_by_dbfid: Dict[int, Dict[str, Any]] = {}
     _shared_cards_by_id: Dict[str, Dict[str, Any]] = {}
     _shared_cards_by_name: Dict[str, Dict[str, Any]] = {}
+    _shared_locale: str = ""
     _is_loaded: bool = False
 
     def __init__(self, cache_file: str = "data/cards.json", locale: str = "enUS"):
-        self.cache_file = cache_file
-        self.locale = locale
+        if not os.path.isabs(cache_file):
+            fname = os.path.basename(cache_file)
+            cache_file = get_writable_data_path(fname)
+        self.base_cache_file = cache_file
+        self.locale = get_card_db_locale(locale)
+        self.cache_file = self._resolve_cache_file(cache_file, self.locale)
         self.cards_by_dbfid: Dict[int, Dict[str, Any]] = CardDatabase._shared_cards_by_dbfid
         self.cards_by_id: Dict[str, Dict[str, Any]] = CardDatabase._shared_cards_by_id
         self.cards_by_name: Dict[str, Dict[str, Any]] = CardDatabase._shared_cards_by_name
-        if not CardDatabase._is_loaded and os.path.exists(self.cache_file):
+        if (not CardDatabase._is_loaded or CardDatabase._shared_locale != self.locale) and os.path.exists(self.cache_file):
             self.load()
 
+    @staticmethod
+    def _resolve_cache_file(base_cache_file: str, card_locale: str) -> str:
+        if card_locale == "enUS":
+            return base_cache_file
+        directory = os.path.dirname(base_cache_file) or get_data_dir()
+        return os.path.join(directory, f"cards_{card_locale}.json")
+
+    def switch_locale(self, locale: str, force_update: bool = False) -> None:
+        """Switches the active card database to the requested Battle.net locale."""
+        new_loc = get_card_db_locale(locale)
+        if new_loc == self.locale and CardDatabase._is_loaded and CardDatabase._shared_locale == new_loc and not force_update:
+            return
+        self.locale = new_loc
+        self.cache_file = self._resolve_cache_file(self.base_cache_file, new_loc)
+        CardDatabase._is_loaded = False
+        self.load(force_update=force_update)
+
     def load(self, force_update: bool = False) -> None:
-        """Önbellekten yükler, yoksa internetten indirir."""
-        if not force_update and CardDatabase._is_loaded and len(CardDatabase._shared_cards_by_id) > 0:
+        """Loads cards from local cache or downloads from HearthstoneJSON if missing."""
+        if (
+            not force_update
+            and CardDatabase._is_loaded
+            and CardDatabase._shared_locale == self.locale
+            and len(CardDatabase._shared_cards_by_id) > 0
+        ):
             self.cards_by_dbfid = CardDatabase._shared_cards_by_dbfid
             self.cards_by_id = CardDatabase._shared_cards_by_id
             self.cards_by_name = CardDatabase._shared_cards_by_name
@@ -41,25 +71,25 @@ class CardDatabase:
             self._read_cache()
 
     def _download(self) -> None:
-        os.makedirs(os.path.dirname(self.cache_file), exist_ok=True)
+        os.makedirs(os.path.dirname(self.cache_file) or ".", exist_ok=True)
         url = DEFAULT_URL.format(locale=self.locale)
         req = urllib.request.Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HearthstoneTracker/1.0"}
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopstoneTracker/1.0"}
         )
-        print(f"[CardDB] Kartlar indiriliyor: {url}...")
+        print(t("console.carddb_downloading", locale=self.locale, url=url))
         with urllib.request.urlopen(req, timeout=30) as response:
             content = response.read().decode("utf-8")
             with open(self.cache_file, "w", encoding="utf-8") as f:
                 f.write(content)
         self._index(json.loads(content))
-        print(f"[CardDB] {len(self.cards_by_dbfid)} kart önbelleğe kaydedildi.")
+        print(t("console.carddb_cached", count=len(self.cards_by_dbfid), locale=self.locale))
 
     def _read_cache(self) -> None:
         with open(self.cache_file, "r", encoding="utf-8") as f:
             data = json.load(f)
         self._index(data)
-        print(f"[CardDB] {len(self.cards_by_dbfid)} kart önbellekten yüklendi.")
+        print(t("console.carddb_loaded", count=len(self.cards_by_dbfid), locale=self.locale))
 
     def _index(self, card_list: list) -> None:
         self.cards_by_dbfid.clear()
@@ -75,13 +105,13 @@ class CardDatabase:
                 self.cards_by_id[cid] = card
             if name:
                 norm_name = name.lower().strip()
-                # Tercihen oynanabilir (collectible) kartları isim indeksinde öncelikli tut
                 if norm_name not in self.cards_by_name or card.get("collectible", False):
                     self.cards_by_name[norm_name] = card
 
         CardDatabase._shared_cards_by_dbfid = self.cards_by_dbfid
         CardDatabase._shared_cards_by_id = self.cards_by_id
         CardDatabase._shared_cards_by_name = self.cards_by_name
+        CardDatabase._shared_locale = self.locale
         CardDatabase._is_loaded = True
 
     def get_by_dbfid(self, dbf_id: int) -> Optional[Dict[str, Any]]:
@@ -94,14 +124,22 @@ class CardDatabase:
         c = self.cards_by_name.get(norm)
         if c:
             return c
-        # Apostrof tamamen kaldırılmış arama
         norm_no_apos = norm.replace("'", "")
         return self.cards_by_name.get(norm_no_apos)
 
     def get_by_id(self, card_id: str) -> Optional[Dict[str, Any]]:
         if not card_id:
             return None
+
+        # 1. Direct match (resolves localized Coin name when present in DB)
+        c = self.cards_by_id.get(card_id)
+        if c:
+            return c
+
         if card_id == "GAME_005" or "COIN" in card_id.upper():
+            coin_card = self.cards_by_id.get("GAME_005")
+            if coin_card:
+                return coin_card
             return {
                 "id": card_id,
                 "name": "The Coin",
@@ -110,11 +148,6 @@ class CardDatabase:
                 "cardClass": "NEUTRAL",
                 "text": "Gain 1 Mana Crystal this turn only."
             }
-
-        # 1. Doğrudan Eşleşme
-        c = self.cards_by_id.get(card_id)
-        if c:
-            return c
 
         # 2. Ön Ek Varyasyonları (CORE_, VAN_, WON_, TB_Champs_, LEG_, TB_)
         prefixes = ["CORE_", "VAN_", "WON_", "TB_Champs_", "LEG_", "TB_"]

@@ -4,6 +4,8 @@ import threading
 import time
 from typing import Dict, Any, List, Optional, Callable
 import requests
+from src.utils.i18n import get_ai_language_name, t
+from src.utils.paths import get_config_path
 
 try:
     from PySide6.QtCore import QObject, Signal
@@ -21,7 +23,7 @@ except Exception:
         advice_error = _DummySignal()
 
 def get_config() -> Dict[str, Any]:
-    config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config.json")
+    config_path = get_config_path()
     if os.path.exists(config_path):
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -48,22 +50,22 @@ PRO DECISION RULES (High-Legend Replay Logic):
    - Always specify exact minion or hero names for targets. Never use vague terms.
 
 Output STRICTLY valid JSON with no markdown wrapping:
-{
+{{
   "evaluation": "ahead" | "even" | "behind" | "lethal",
   "strategy": "lethal" | "tempo" | "control" | "face" | "value",
   "lethal_found": true | false,
   "confidence": 95,
   "moves": [
-    {
+    {{
       "step": 1,
       "action": "PLAY_CARD" | "ATTACK" | "HERO_POWER" | "END_TURN",
       "card_or_minion": "Exact Source Name",
       "target": "Exact Target Name or 'Opponent Hero' or 'none'",
-      "detail": "Grandmaster taktiksel sebebi (Türkçe, net ve profesyonel)"
-    }
+      "detail": "Grandmaster tactical reason (concise, written in {lang_name})"
+    }}
   ],
-  "summary": "1-2 cümlelik net Türkçe Grandmaster tur özeti ve oyun planı."
-}
+  "summary": "1-2 sentence Grandmaster turn summary and game plan written in {lang_name}."
+}}
 """
 
 class HearthstoneAIBrain:
@@ -244,7 +246,7 @@ class HearthstoneAIBrain:
                 cfg = get_config().get("ai", {})
                 api_key = os.environ.get("OPENROUTER_API_KEY", "").strip() or cfg.get("api_key", "").strip()
                 if not api_key:
-                    err = "OpenRouter API anahtarı bulunamadı (config.json veya OPENROUTER_API_KEY ortam değişkeni)."
+                    err = t("ai.missing_key")
                     if self.signals:
                         self.signals.advice_error.emit(err)
                     if on_error:
@@ -263,11 +265,12 @@ class HearthstoneAIBrain:
                     "Content-Type": "application/json"
                 }
 
+                sys_prompt = SYSTEM_PROMPT.format(lang_name=get_ai_language_name())
                 req_data = {
                     "model": model,
                     "messages": [
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": f"Mevcut Tahta Durumu:\n{json.dumps(payload, ensure_ascii=False)}"}
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": f"Current Board State:\n{json.dumps(payload, ensure_ascii=False)}"}
                     ],
                     "response_format": {"type": "json_object"},
                     "max_tokens": 800,
@@ -328,14 +331,14 @@ class HearthstoneAIBrain:
                         on_success(parsed)
                 else:
                     status = resp.status_code if resp else "Timeout"
-                    err_msg = f"API Hatası (Kod: {status})"
+                    err_msg = t("ai.api_error", code=status, detail="")
                     if self.signals:
                         self.signals.advice_error.emit(err_msg)
                     if on_error:
                         on_error(err_msg)
 
             except Exception as ex:
-                err_msg = f"AI motoru hatası: {ex}"
+                err_msg = t("ai.engine_error", err=ex)
                 if self.signals:
                     self.signals.advice_error.emit(err_msg)
                 if on_error:

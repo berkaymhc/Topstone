@@ -2,6 +2,7 @@ import os
 import json
 import urllib.request
 from typing import Dict, List, Any, Optional
+from src.utils.i18n import t
 
 HSGURU_API_URL = "https://www.hsguru.com/api/deck-info/{deckcode}"
 
@@ -12,10 +13,11 @@ class ArchetypePredictor:
     kartları çıkaran motor (Firestone stili).
     """
     def __init__(self, card_db, data_path: Optional[str] = None):
+        from src.utils.paths import get_writable_data_path
+
         self.card_db = card_db
         if not data_path:
-            base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            self.data_path = os.path.join(base_dir, "data", "meta_archetypes.json")
+            self.data_path = get_writable_data_path("meta_archetypes.json")
         else:
             self.data_path = data_path
         self.archetypes_by_class: Dict[str, List[Dict[str, Any]]] = {}
@@ -69,7 +71,7 @@ class ArchetypePredictor:
 
         if not candidates or not played_card_ids:
             return {
-                "predicted_name": "Bilinmeyen / Analiz Ediliyor",
+                "predicted_name": t("meta.analyzing_unknown"),
                 "match_rate": 0,
                 "likely_unplayed": [],
                 "all_matches": []

@@ -1,5 +1,6 @@
 import re
 from typing import Dict, Any, List, Optional
+from src.utils.i18n import t
 
 class MulliganAdvisor:
     """
@@ -167,7 +168,7 @@ class MulliganAdvisor:
             "keep_rate": round(kept_pct, 1),
             "status": "KEEP" if kept_pct >= 50.0 else "REPLACE",
             "color": kept_color,
-            "reason": "Yüksek Öncelik" if kept_pct >= 70.0 else ("Durumsal" if kept_pct >= 40.0 else "Geri At")
+            "reason": t("meta.high_priority") if kept_pct >= 70.0 else ("Situational" if kept_pct >= 40.0 else "Mulligan Away")
         }
 
     def get_deck_mulligan_overview(self, deck_cards: Dict[str, int], opp_class: str = "", has_coin: bool = False) -> List[Dict[str, Any]]:

@@ -1,5 +1,6 @@
 import re
 from typing import List, Dict, Any, Optional
+from src.utils.i18n import t
 
 class TurnPlayAdvisor:
     """
@@ -145,9 +146,9 @@ class TurnPlayAdvisor:
             line = "  ➔  ".join(parts)
             rem = available_mana - item["spent"]
             if rem == 0:
-                tag = f"{item['spent']}/{available_mana} Mana • Sıfır İsraf"
+                tag = t("turn.mana_zero_waste", mana=f"{item['spent']}/{available_mana}")
             else:
-                tag = f"{item['spent']}/{available_mana} Mana • {rem} Boşta"
+                tag = f"{item['spent']}/{available_mana} • " + t("turn.mana_floating", mana=rem)
             return {
                 "line": line,
                 "tag": tag,

@@ -20,17 +20,19 @@ class TopstoneInspector(threading.Thread):
     - Ekran çözünürlüğü ve panel taşmaları,
     - Tüm anomalileri 'data/topstone_doctor.log' dosyasına ayrıntılı raporlar.
     """
-    def __init__(self, game_state, logs_dir: str = "d:/Hearthstone/Logs"):
+    def __init__(self, game_state, logs_dir: Optional[str] = None):
         super().__init__(daemon=True)
+        from src.utils.paths import detect_hearthstone_logs_path, get_writable_data_path
+
         self.game_state = game_state
-        self.logs_dir = logs_dir
+        self.logs_dir = logs_dir or detect_hearthstone_logs_path()
         self.running = True
         
-        self.diagnostics_file = os.path.abspath("data/diagnostics_summary.json")
+        self.diagnostics_file = get_writable_data_path("diagnostics_summary.json", seed_from_bundle=False)
         os.makedirs(os.path.dirname(self.diagnostics_file), exist_ok=True)
         
-        self.log_file = os.path.abspath("data/diagnostics.log")
-        self.doctor_log_file = os.path.abspath("data/topstone_doctor.log")
+        self.log_file = get_writable_data_path("diagnostics.log", seed_from_bundle=False)
+        self.doctor_log_file = get_writable_data_path("topstone_doctor.log", seed_from_bundle=False)
         self.last_check_time = 0.0
         
         self.health_status = "EXCELLENT"

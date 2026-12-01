@@ -8,9 +8,11 @@ from src.meta.mulligan import MulliganAdvisor
 from src.engine.stats_manager import StatsManager
 from src.engine.quests import QuestsManager
 from src.engine.turn_advisor import TurnPlayAdvisor
+from src.utils.i18n import t
+from src.utils.paths import get_config_path
 
 def get_config() -> Dict[str, Any]:
-    config_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "config.json")
+    config_path = get_config_path()
     if os.path.exists(config_path):
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -58,7 +60,7 @@ class GameState:
             
             self.entities: Dict[int, Dict[str, Any]] = {}
             
-            self.deck_name = "Seçili Deste"
+            self.deck_name = t("app.selected_deck")
             self.deckstring = ""
             self.deck_id = ""
             self.deck_signature = ""
@@ -378,13 +380,16 @@ class GameState:
                     from src.engine.discover_advisor import DiscoverAdvisor
                     advisor = DiscoverAdvisor(self.card_db)
                     deck = self.initial_deck if self.initial_deck else self.remaining_deck
+                    eff_ctx = dict(context) if context else {}
+                    if "cthun_abilities" not in eff_ctx:
+                        eff_ctx["cthun_abilities"] = list(self.friendly_cthun_abilities)
                     self.discover_advice = advisor.evaluate_choices(
                         card_ids, 
                         deck, 
                         self.turn, 
                         self.friendly_hero.get("class", ""),
                         available_mana=self.available_mana,
-                        context=context
+                        context=eff_ctx
                     )
                 except Exception as e:
                     print(f"[Discover] Analiz hatası: {e}")
@@ -537,9 +542,23 @@ class GameState:
                         hc["dark_gift_cid"] = card_id
         self.notify()
 
-    def opponent_card_added_to_hand(self, entity_id: int, turn: int, is_created: bool = False, is_coin: bool = False, card_id: str = "", creator_name: str = "", is_overdrawn: bool = False):
+    def _resolve_creator_cid(self, creator_cid: str = "", creator_name: str = "") -> str:
+        if creator_cid:
+            return creator_cid
+        if creator_name and self.card_db:
+            c = self.card_db.get_by_name(creator_name)
+            if c and c.get("id"):
+                return c["id"]
+        return ""
+
+    def opponent_card_added_to_hand(self, entity_id: int, turn: int, is_created: bool = False, is_coin: bool = False, card_id: str = "", creator_name: str = "", is_overdrawn: bool = False, creator_cid: str = ""):
         """Rakibin eline kart geldiğinde (çekildiğinde veya oluşturulduğunda) takip eder (Firestone)."""
         with self.lock:
+            eff_creator_cid = self._resolve_creator_cid(creator_cid, creator_name)
+            sog_cids = {sc.get("card_id") for sc in self.opponent_start_of_game_cards if sc.get("card_id")}
+            is_sog_native = bool(card_id and card_id in sog_cids) and not creator_name and not eff_creator_cid
+            if is_sog_native:
+                is_created = False
             cinfo = self.card_db.get_by_id(card_id) if (card_id and self.card_db) else None
             name = cinfo.get("name", "") if cinfo else ""
             cost = cinfo.get("cost", 0) if cinfo else 0
@@ -562,8 +581,13 @@ class GameState:
                     if is_overdrawn:
                         c["is_overdrawn"] = True
                         c["label"] = "OD"
+                    if is_sog_native:
+                        c["is_created"] = False
+                        c["label"] = (c.get("label") or "").rstrip("*")
                     if creator_name and not c.get("creator_name"):
                         c["creator_name"] = creator_name
+                    if eff_creator_cid and not c.get("creator_cid"):
+                        c["creator_cid"] = eff_creator_cid
                     return
             label = "Coin" if is_coin else ("OD" if is_overdrawn else ("M" if turn == 0 else f"T{turn}"))
             if is_created and not is_coin and not is_overdrawn:
@@ -583,7 +607,8 @@ class GameState:
                 "name": name,
                 "cost": cost,
                 "label": label,
-                "creator_name": creator_name
+                "creator_name": creator_name,
+                "creator_cid": eff_creator_cid,
             })
             self.opponent_hand_count = len(self.opponent_hand_cards)
         self.notify()
@@ -600,18 +625,21 @@ class GameState:
         with self.lock:
             new_list = [c for c in self.opponent_hand_cards if c["entity_id"] in hand_eids]
             existing_eids = {c["entity_id"] for c in new_list}
+            sog_cids = {sc.get("card_id") for sc in self.opponent_start_of_game_cards if sc.get("card_id")}
             for eid in hand_eids:
                 ent_data = entities_dict.get(eid, {}) if entities_dict else {}
                 pos = ent_data.get("zone_position", 999)
                 cid = ent_data.get("card_id", "")
                 name = ent_data.get("name", "")
                 creator_name = ent_data.get("creator_name", "")
+                creator_cid = self._resolve_creator_cid(ent_data.get("creator_cid", ""), creator_name)
                 dark_gift_name = ent_data.get("dark_gift_name", "")
                 dark_gift_cid = ent_data.get("dark_gift_cid", "")
                 if eid in self.opponent_deck_known_cards:
                     del self.opponent_deck_known_cards[eid]
                 is_c = (coin_eid is not None and eid == coin_eid) or ("COIN" in (cid or "").upper()) or name == "The Coin"
-                is_created = ent_data.get("is_created", False) or bool(creator_name)
+                is_sog_native = (bool(cid and cid in sog_cids) or bool(ent_data.get("is_start_of_game"))) and not creator_name and not creator_cid
+                is_created = False if is_sog_native else (ent_data.get("is_created", False) or bool(creator_name) or bool(creator_cid))
                 if is_c:
                     cid = cid or "GAME_005"
                     name = "The Coin"
@@ -641,6 +669,7 @@ class GameState:
                         "pos": pos,
                         "label": label,
                         "creator_name": creator_name,
+                        "creator_cid": creator_cid,
                         "dark_gift_name": dark_gift_name,
                         "dark_gift_cid": dark_gift_cid
                     })
@@ -660,6 +689,10 @@ class GameState:
                                 c["cost"] = cost
                             if creator_name and not c.get("creator_name"):
                                 c["creator_name"] = creator_name
+                            if creator_cid and not c.get("creator_cid"):
+                                c["creator_cid"] = creator_cid
+                            elif not c.get("creator_cid") and c.get("creator_name"):
+                                c["creator_cid"] = self._resolve_creator_cid("", c.get("creator_name", ""))
                             if dark_gift_name and not c.get("dark_gift_name"):
                                 c["dark_gift_name"] = dark_gift_name
                             if dark_gift_cid and not c.get("dark_gift_cid"):
@@ -670,6 +703,9 @@ class GameState:
                                 c["card_id"] = c.get("card_id") or "GAME_005"
                                 c["name"] = "The Coin"
                                 c["cost"] = 0
+                            elif is_sog_native:
+                                c["is_created"] = False
+                                c["label"] = (c.get("label") or "").rstrip("*")
                             elif is_created and not c.get("is_created"):
                                 c["is_created"] = True
                                 if not c["label"].endswith("*"):
@@ -924,7 +960,7 @@ class GameState:
                         "name": cname,
                         "cost": cost,
                         "count": 1,
-                        "source": "Overdrawn (Yakıldı)"
+                        "source": t("opponent.overdrawn_burned")
                     })
         self.notify()
 
@@ -1159,7 +1195,7 @@ class GameState:
                 self.set_battlegrounds_mode()
             else:
                 self.is_dynamic_deck = True
-                self.deck_name = "Özel Mod"
+                self.deck_name = t("app.custom_mode")
                 self.deck_id = "HERO_MODE"
                 self.initial_deck.clear()
                 self.remaining_deck.clear()
@@ -1185,6 +1221,16 @@ class GameState:
                 self.is_brawl = False
         self.notify()
 
+    def _is_trackable_other_card(self, card_id: str) -> bool:
+        """Filters out non-card entities (Enchantments, Hero Powers, UI buttons) from OTHER lists."""
+        if not card_id or not self.card_db:
+            return bool(card_id)
+        cinfo = self.card_db.get_by_id(card_id)
+        if not cinfo:
+            return True
+        ctype = (cinfo.get("type") or "").upper()
+        return ctype not in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "MOVE_MINION_HOVER_TARGET", "INVALID")
+
     def friendly_card_removed_from_hand(self, entity_id: int, new_zone: str, card_id: str = ""):
         """Oyuncu elindeki kartı oynadığında/attığında elden çıkarıp Other/Graveyard'a aktarır."""
         with self.lock:
@@ -1199,7 +1245,7 @@ class GameState:
             self.player_hand = list(self.player_hand_cards)
             
             cid = card_id or (removed.get("card_id", "") if removed else "")
-            if cid and new_zone in ("PLAY", "GRAVEYARD", "SECRET"):
+            if cid and new_zone in ("PLAY", "GRAVEYARD", "SECRET") and self._is_trackable_other_card(cid):
                 if not any(oc["entity_id"] == entity_id for oc in self.player_other_cards):
                     self.player_other_cards.append({
                         "entity_id": entity_id,
@@ -1212,7 +1258,7 @@ class GameState:
     def friendly_card_played_directly(self, entity_id: int, card_id: str, new_zone: str):
         """Desteden veya doğrudan sahaya oynanan/çağrılan kartları Other listesine ekler."""
         with self.lock:
-            if card_id and new_zone in ("PLAY", "GRAVEYARD", "SECRET"):
+            if card_id and new_zone in ("PLAY", "GRAVEYARD", "SECRET") and self._is_trackable_other_card(card_id):
                 if not any(oc["entity_id"] == entity_id for oc in self.player_other_cards):
                     self.player_other_cards.append({
                         "entity_id": entity_id,
@@ -1514,6 +1560,8 @@ class GameState:
             other_counts = {}
             for oc in self.player_other_cards:
                 cid = oc.get("card_id", "")
+                if cid and not self._is_trackable_other_card(cid):
+                    continue
                 created = oc.get("is_created", False)
                 name_hint = oc.get("name", "")
                 key = (cid, created, name_hint)
@@ -1555,11 +1603,21 @@ class GameState:
 
             # Rakibin Diğer / Start of Game / Eldeki Bilinen & Value Kartları (OTHER)
             opp_other = []
+            sog_cids = {sc.get("card_id") for sc in self.opponent_start_of_game_cards if sc.get("card_id")}
+            revealed_hand_cids = {
+                hc.get("card_id")
+                for hc in self.opponent_hand_cards
+                if hc.get("card_id") and not hc.get("is_coin")
+            }
             
             # 1. Start of Game Kartları (Prince Renathal, Genn, Baku, Malchezaar vb.)
+            # Elde zaten açığa çıkmış bir Start of Game kartı varsa çift satır oluşturma (Loop #2 gösterecek).
             for sc in self.opponent_start_of_game_cards:
+                sc_cid = sc.get("card_id")
+                if sc_cid and sc_cid in revealed_hand_cids:
+                    continue
                 opp_other.append({
-                    "card_id": sc.get("card_id"),
+                    "card_id": sc_cid,
                     "name": sc.get("name"),
                     "cost": sc.get("cost", 0),
                     "count": 1,
@@ -1578,6 +1636,10 @@ class GameState:
                 c_name = hc.get("name", "")
                 c_cost = hc.get("cost", 0)
                 cr_name = hc.get("creator_name", "")
+                cr_cid = hc.get("creator_cid", "")
+                is_sog_card = bool(cid and cid in sog_cids) and not cr_name and not cr_cid
+                if is_sog_card:
+                    is_cr = False
                 gift_name = hc.get("dark_gift_name", "")
                 turn_num = hc.get("turn", 0)
                 
@@ -1599,12 +1661,19 @@ class GameState:
                     rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     disp_name = f"{name} [{gift_name}]" if gift_name else name
                     if cid.startswith("DMF_254t"):
-                        tag_str = "⚡ Shattered (C'Thun Parçası)"
+                        tag_str = t("opponent.shattered_fragment")
                         disp_name = f"{name} (⚡ Shattered)"
                     elif cid == "BE_153t":
                         tag_str = "Sun's Reckoning (Final Reckoning)"
+                    elif is_sog_card:
+                        tag_str = f"{t('opponent.revealed_in_hand')} (Start of Game)"
                     else:
-                        tag_str = f"Elde ({gift_name})" if gift_name else (f"Elde ({cr_name})" if cr_name else "Elde (Açığa Çıktı)")
+                        if gift_name:
+                            tag_str = f"{t('opponent.revealed_in_hand')} ({gift_name})"
+                        elif cr_name:
+                            tag_str = f"{t('opponent.revealed_in_hand')} ({cr_name})"
+                        else:
+                            tag_str = t("opponent.revealed_in_hand")
                     opp_other.append({
                         "card_id": cid,
                         "name": disp_name,
@@ -1612,24 +1681,14 @@ class GameState:
                         "count": 1,
                         "rarity": rarity,
                         "is_created": is_cr,
+                        "is_start_of_game": is_sog_card,
                         "in_hand": True,
                         "creator_name": cr_name,
+                        "creator_cid": cr_cid,
                         "tag": tag_str
                     })
-                elif is_cr:
-                    desc_name = f"Oluşturulan Kart [{cr_name}]" if cr_name else f"Oluşturulan Kart (T{turn_num})"
-                    virtual_id = f"CREATED_BY_{cr_name}" if cr_name else "CREATED_UNKNOWN"
-                    opp_other.append({
-                        "card_id": virtual_id,
-                        "name": desc_name,
-                        "cost": c_cost,
-                        "count": 1,
-                        "rarity": "COMMON",
-                        "is_created": True,
-                        "in_hand": True,
-                        "creator_name": cr_name,
-                        "tag": f"Oluşturuldu ({cr_name})" if cr_name else f"Oluşturuldu (Tur {turn_num})"
-                    })
+                # Unknown created cards in hand are rendered directly on that hand card's corner
+                # in OpponentHandScreenOverlay with their creator card's thumbnail (not as a generic gift row in OTHER).
 
             # 3. Rakibin Destesinde Bilinen Kartlar (Sun's Reckoning -> Final Reckoning, Bombalar, Veba vb.)
             deck_card_counts: Dict[str, Dict[str, Any]] = {}
@@ -1644,12 +1703,12 @@ class GameState:
                     dc_rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     cr_name = dc.get("creator_name", "")
                     if dc_cid.startswith("DMF_254t"):
-                        d_tag = "⚡ Shattered (C'Thun Parçası)"
+                        d_tag = t("opponent.shattered_fragment")
                         dc_name = f"{dc_name} (⚡ Shattered)"
                     elif dc_cid == "BE_153t":
                         d_tag = "Sun's Reckoning (Final Reckoning)"
                     else:
-                        d_tag = f"Destede ({cr_name})" if cr_name else "Destede (Oluşturuldu)"
+                        d_tag = f"{t('opponent.in_deck_created')} ({cr_name})" if cr_name else t("opponent.in_deck_created")
                     deck_card_counts[dc_cid] = {
                         "card_id": dc_cid,
                         "name": dc_name,
@@ -1686,7 +1745,7 @@ class GameState:
                     "rarity": gc_rarity,
                     "is_created": True,
                     "is_dark_gift": True,
-                    "tag": f"Dark Gift: {clean_text}" if clean_text else "Dark Gift (Seçildi)"
+                    "tag": f"Dark Gift: {clean_text}" if clean_text else t("opponent.dark_gift_chosen")
                 })
                     
             opp_other.sort(key=lambda c: (c.get("cost", 0), c.get("name", "")))

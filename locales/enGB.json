@@ -1,0 +1,14 @@
+{
+  "impact.armor_suffix": " (+{armor} Armour)",
+  "impact.cthun_e_claw": "Deal 6 damage & Gain 6 Armour",
+  "impact.be087_card": "Defence & Value Pieces",
+  "impact.dg_advice": "Plan your tempo and defence around the Dark Gift bonus attached to opponent's minion.",
+  "discover.cthun_finisher": "4/4 C'Thun Ready!",
+  "discover.cthun_missing": "New ({done}/4)",
+  "discover.cthun_repeat": "Already Picked ({done}/4)",
+  "discover.cthun_complete": "C'Thun 4/4 Unlocked",
+  "discover.cthun_no_targets": "No Valid Targets",
+  "discover.cthun_heal": "Heal +{hp} HP",
+  "discover.cthun_board_wall": "2x 2/2 Taunt Board",
+  "discover.cthun_lethal": "Lethal Reach!"
+}

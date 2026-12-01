@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hearthstone Deck Tracker (Hybrid Edition)</title>
+  <title>Topstone — Hearthstone Deck Tracker</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,18 +11,18 @@
     <!-- Header -->
     <header class="header-bar">
       <div class="logo-area">
-        <div class="title">⚔️ HEARTHSTONE TRACKER</div>
+        <div class="title">⚔️ TOPSTONE TRACKER</div>
         <div class="badge-standard">STANDARD</div>
       </div>
       <div class="match-status">
         <div class="status-dot" id="statusDot"></div>
-        <span id="statusText">Bağlanıyor...</span>
+        <span id="statusText" data-i18n="web.connecting">Connecting...</span>
       </div>
       <div class="controls-bar">
         <select id="deckSelect" class="deck-select">
-          <option value="">Desteler Yükleniyor...</option>
+          <option value="" data-i18n="web.loading_decks">Loading Decks...</option>
         </select>
-        <button id="btnOverlay" class="btn" title="Yan ekranda açmak için çerçevesiz mini pencere">
+        <button id="btnOverlay" class="btn" title="Frameless mini window for secondary display" data-i18n-title="web.mini_overlay_tooltip">
           🪟 Mini HUD
         </button>
       </div>
@@ -30,11 +30,11 @@
 
     <!-- Top Match Info -->
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding: 0 4px;">
-      <div id="matchStateBadge" style="font-weight: 700; font-size: 0.95rem; color: #94a3b8;">
-        ⚪ Oyun Bekleniyor
+      <div id="matchStateBadge" style="font-weight: 700; font-size: 0.95rem; color: #94a3b8;" data-i18n="web.waiting_game">
+        ⚪ Waiting for Game
       </div>
-      <div style="font-size: 0.8rem; color: #64748b;">
-        Hearthstone Logs &middot; Canlı Dinleme Aktif
+      <div style="font-size: 0.8rem; color: #64748b;" data-i18n="web.live_watching">
+        Hearthstone Logs &middot; Live Tracking Active
       </div>
     </div>
 
@@ -44,15 +44,15 @@
       <section class="panel">
         <div class="panel-header">
           <div>
-            <div class="panel-title" id="playerName">Senin Desten</div>
-            <div class="hero-class" id="playerDeckName">Seçili Deste</div>
+            <div class="panel-title" id="playerName" data-i18n="web.your_deck">Your Deck</div>
+            <div class="hero-class" id="playerDeckName" data-i18n="app.selected_deck">Selected Deck</div>
           </div>
           <div class="card-counter">
-            <span id="playerRemaining">0 Kart</span>
+            <span id="playerRemaining">0</span>
           </div>
         </div>
         <div class="card-list" id="playerCardList">
-          <div class="empty-state">Desteniz yükleniyor...</div>
+          <div class="empty-state" data-i18n="web.loading_your_deck">Loading your deck...</div>
         </div>
       </section>
 
@@ -60,15 +60,15 @@
       <section class="panel">
         <div class="panel-header">
           <div>
-            <div class="panel-title" id="opponentName">Rakip</div>
-            <div class="hero-class" id="opponentHero">Bilinmeyen Kahraman</div>
+            <div class="panel-title" id="opponentName" data-i18n="opponent.title">Opponent</div>
+            <div class="hero-class" id="opponentHero" data-i18n="web.unknown_hero">Unknown Hero</div>
           </div>
           <div class="card-counter">
-            <span id="opponentHandCount">0 Kart Elde</span>
+            <span id="opponentHandCount">0</span>
           </div>
         </div>
         <div class="card-list" id="opponentCardList">
-          <div class="empty-state">Henüz oynanan kart yok.</div>
+          <div class="empty-state" data-i18n="web.no_opp_cards_yet">No played cards detected yet.</div>
         </div>
       </section>
     </main>

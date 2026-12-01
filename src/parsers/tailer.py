@@ -10,8 +10,10 @@ class LogTailer:
     Oturum değişimlerinde (oyun yeniden başlatıldığında) ve dosya henüz oluşmadığında
     asla çökmez, dosyanın yazılmasını bekler.
     """
-    def __init__(self, logs_root: str = "d:/Hearthstone/Logs"):
-        self.logs_root = logs_root
+    def __init__(self, logs_root: Optional[str] = None):
+        from src.utils.paths import detect_hearthstone_logs_path
+
+        self.logs_root = logs_root or detect_hearthstone_logs_path()
 
     def get_latest_session_dir(self) -> Optional[str]:
         """En son oluşturulan/değiştirilen Hearthstone_... klasörünü döner."""
