@@ -39,6 +39,7 @@ class GameState:
         self.deck_id: str = ""
         self.deck_signature: str = ""
         self.deck_cards_dict: Dict[int, int] = {}
+        self.bulk_syncing: bool = False
         self.lock = threading.RLock()
         self.reset()
         self._listeners = []
@@ -469,6 +470,8 @@ class GameState:
 
     def record_opponent_start_of_game(self, card_id: str, card_name: str = ""):
         """Rakibin destesinde yer alan ve oyun başında tetiklenen Start of Game kartını kaydeder (Renathal, Baku, Genn vb.)."""
+        if card_name and ("UNKNOWN ENTITY" in card_name.upper() or "cardType=" in card_name):
+            card_name = ""
         with self.lock:
             if not card_id and not card_name:
                 return
@@ -1297,6 +1300,8 @@ class GameState:
         self._listeners.append(callback)
 
     def notify(self):
+        if getattr(self, "bulk_syncing", False):
+            return
         for cb in self._listeners:
             try:
                 cb()
@@ -1407,11 +1412,12 @@ class GameState:
                 if self.enable_archetype_prediction and opp_class != "UNKNOWN":
                     self.prediction = self.archetype_predictor.predict(opp_class, self.opponent_played_ids, game_format=self.game_format)
 
-        try:
-            from src.cards.image_cache import CardImageManager
-            CardImageManager.get_instance().preload_cards([card_id])
-        except Exception:
-            pass
+        if not getattr(self, "bulk_syncing", False):
+            try:
+                from src.cards.image_cache import CardImageManager
+                CardImageManager.get_instance().preload_cards([card_id])
+            except Exception:
+                pass
 
         self.notify()
 
@@ -1695,6 +1701,11 @@ class GameState:
             for eid, dc in self.opponent_deck_known_cards.items():
                 dc_cid = dc.get("card_id", "")
                 if not dc_cid:
+                    continue
+                cr_name = dc.get("creator_name", "")
+                if dc_cid in revealed_hand_cids:
+                    continue
+                if dc_cid in sog_cids and not cr_name:
                     continue
                 if dc_cid not in deck_card_counts:
                     cinfo = self.card_db.get_by_id(dc_cid) if self.card_db else None

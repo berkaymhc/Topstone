@@ -608,6 +608,9 @@ class PowerParser:
                 sname = self.entities[seid].get("name", "")
             if not splr and seid and seid in self.entities:
                 splr = self.entities[seid].get("controller", 0)
+
+            if sname and ("UNKNOWN ENTITY" in sname.upper() or "cardType=" in sname):
+                sname = ""
                 
             if splr == self.state.opponent_id or (self.state.opponent_id == 0 and splr > 0 and splr != self.state.friendly_id):
                 if seid:
@@ -958,7 +961,14 @@ class PowerParser:
                                         self.state.record_shattered_cthun_piece(cid_val, is_friendly=False)
                         elif sval == "DECK" and cid_val:
                             cr_name = ent.get("creator_name", "")
-                            self.state.record_opponent_deck_card(self.current_entity_id, cid_val, creator_name=cr_name)
+                            is_sog_reveal = (
+                                (bool(ent.get("is_start_of_game")) or cid_val in START_OF_GAME_CARD_IDS)
+                                and not cr_name
+                                and not ent.get("creator_cid")
+                                and old_zone in ("DECK", None, "")
+                            )
+                            if not is_sog_reveal:
+                                self.state.record_opponent_deck_card(self.current_entity_id, cid_val, creator_name=cr_name)
                         elif sval == "GRAVEYARD":
                             if self.current_entity_id == getattr(self, "opponent_coin_eid", None):
                                 self.opponent_coin_eid = None
@@ -1889,7 +1899,13 @@ class PowerParser:
                 # Rakip elindeki ve destesindeki kart takibi (Firestone Hand & Deck Tracker)
                 if ctrl == self.state.opponent_id:
                     creator_name = ent.get("creator_name", "")
-                    if val == "DECK" and cid:
+                    is_sog_reveal = (
+                        (bool(ent.get("is_start_of_game")) or (cid and cid in START_OF_GAME_CARD_IDS))
+                        and not creator_name
+                        and not ent.get("creator_cid")
+                        and old_zone in ("DECK", None, "")
+                    )
+                    if val == "DECK" and cid and not is_sog_reveal:
                         self.state.record_opponent_deck_card(eid, cid, creator_name=creator_name)
                     elif old_zone == "DECK" and val == "GRAVEYARD":
                         # Rakibin eli doluyken yanan (Overdrawn) kart

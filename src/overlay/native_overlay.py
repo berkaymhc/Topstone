@@ -5161,6 +5161,8 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     player_overlay.apply_config(init_cfg)
     
     def on_tick():
+        if getattr(game_state, "bulk_syncing", False):
+            return
         cfg = get_config().get("overlay", {})
         curr_op = cfg.get("opacity", 0.85)
         if abs(player_overlay.windowOpacity() - curr_op) > 0.01:

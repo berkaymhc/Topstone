@@ -314,13 +314,33 @@ def decks_log_watcher(logs_dir: str, game_state: GameState):
             time.sleep(1)
 
 def power_log_watcher(logs_dir: str, power_parser: PowerParser):
-    """Power.log dosyasını anlık satır satır dinleyen iş parçacığı."""
+    """Power.log dosyasını dinler; mid-game açılış/yığınlarda arayüzü tek tek güncellemeyip toplu eşitler."""
     while True:
         try:
             tailer = LogTailer(logs_dir)
             print("[Watcher] Power.log izleniyor...")
-            for line in tailer.tail("Power.log", poll_interval=0.03, from_end=True):
-                power_parser.parse_line(line)
+            gs = power_parser.state
+            for batch in tailer.tail_batches("Power.log", poll_interval=0.03, from_end=True):
+                if len(batch) >= 25:
+                    gs.bulk_syncing = True
+                    try:
+                        for line in batch:
+                            power_parser.parse_line(line)
+                    finally:
+                        gs.bulk_syncing = False
+                    try:
+                        from src.cards.image_cache import CardImageManager
+                        preload_ids = list(gs.opponent_played_cards.keys()) + [
+                            c.get("card_id", "") for c in gs.opponent_hand_cards if c.get("card_id")
+                        ]
+                        if preload_ids:
+                            CardImageManager.get_instance().preload_cards(preload_ids)
+                    except Exception:
+                        pass
+                    gs.notify()
+                else:
+                    for line in batch:
+                        power_parser.parse_line(line)
         except Exception:
             time.sleep(1)
 

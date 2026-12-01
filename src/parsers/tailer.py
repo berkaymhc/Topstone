@@ -1,7 +1,7 @@
 import os
 import glob
 import time
-from typing import Optional, Generator
+from typing import Optional, Generator, List
 
 class LogTailer:
     """
@@ -71,18 +71,31 @@ class LogTailer:
         return 0
 
     def tail(self, log_name: str, poll_interval: float = 0.05, from_end: bool = True) -> Generator[str, None, None]:
+        """Belirtilen log dosyasını satır satır dinler."""
+        for batch in self.tail_batches(log_name, poll_interval=poll_interval, from_end=from_end):
+            for line in batch:
+                yield line
+
+    def tail_batches(
+        self,
+        log_name: str,
+        poll_interval: float = 0.05,
+        from_end: bool = True,
+        max_batch: int = 50000,
+    ) -> Generator[List[str], None, None]:
         """
-        Belirtilen log dosyasını dinler ve yeni satırları üretir (yield).
-        Oturum klasörü değişirse güvenli şekilde yeni oturumdaki dosyanın oluşmasını bekler ve baştan okur.
+        Belirtilen log dosyasını dinler ve hazır bekleyen tüm yeni satırları
+        tek bir liste (batch) halinde üretir; böylece mid-game catch-up sırasında
+        binlerce satır anlık olarak tek seferde işlenebilir.
         """
         current_session = None
         file_obj = None
         target_file = None
-        
+
         while True:
             try:
                 latest_dir = self.get_latest_session_dir()
-                
+
                 # Yeni oturum klasörü açılmış mı kontrol et
                 if latest_dir and latest_dir != current_session:
                     current_session = latest_dir
@@ -99,7 +112,6 @@ class LogTailer:
                 if not file_obj and target_file and os.path.exists(target_file):
                     try:
                         file_obj = open(target_file, "r", encoding="utf-8", errors="ignore")
-                        # Yalnızca ilk program açılışında ve from_end=True istendiyse
                         if from_end and current_session == self.get_latest_session_dir():
                             if "Power.log" in target_file:
                                 game_offset = self.find_last_create_game_offset(target_file)
@@ -110,21 +122,26 @@ class LogTailer:
                                     file_obj.seek(0, os.SEEK_END)
                             else:
                                 file_obj.seek(0, os.SEEK_END)
-                        from_end = False # Yeni oturumlarda her zaman baştan itibaren dinle
+                        from_end = False
                         print(f"[LogTailer] Dosya dinleniyor: {target_file}")
                     except Exception:
                         file_obj = None
 
                 if file_obj:
-                    # Dosya küçülmüşse (truncate) başa dön
                     try:
                         curr_pos = file_obj.tell()
                         if os.path.exists(target_file) and os.path.getsize(target_file) < curr_pos:
                             file_obj.seek(0, os.SEEK_SET)
-                            
-                        line = file_obj.readline()
-                        if line:
-                            yield line.rstrip("\r\n")
+
+                        batch: List[str] = []
+                        while len(batch) < max_batch:
+                            line = file_obj.readline()
+                            if not line:
+                                break
+                            batch.append(line.rstrip("\r\n"))
+
+                        if batch:
+                            yield batch
                             continue
                     except Exception:
                         pass
