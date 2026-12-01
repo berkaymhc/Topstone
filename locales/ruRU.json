@@ -430,5 +430,8 @@
   "discover.cthun_no_targets": "Нет целей",
   "discover.cthun_heal": "Лечение +{hp} HP",
   "discover.cthun_board_wall": "2x 2/2 Провокация",
-  "discover.cthun_lethal": "Летал!"
+  "discover.cthun_lethal": "Летал!",
+  "settings.obs_label": "URL браузера OBS (Прозрачный):",
+  "settings.obs_copy": "Копировать URL",
+  "settings.obs_copied": "Скопировано!"
 }

@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Topstone OBS Streamer Overlay</title>
+  <style>
+    :root {
+      --panel-bg: rgba(11, 15, 25, 0.84);
+      --panel-border: rgba(56, 189, 248, 0.28);
+      --gold: #fbbf24;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --mana-bg: linear-gradient(180deg, #0284c7 0%, #0369a1 100%);
+      --rarity-common: #94a3b8;
+      --rarity-rare: #38bdf8;
+      --rarity-epic: #c084fc;
+      --rarity-legendary: #f59e0b;
+      --rarity-free: #64748b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent !important;
+      overflow: hidden;
+      color: var(--text-main);
+    }
+
+    .obs-stage {
+      width: 100%;
+      height: 100%;
+      padding: 12px;
+      display: flex;
+      justify-content: flex-end;
+      align-items: flex-start;
+      gap: 16px;
+      transition: opacity 0.25s ease;
+    }
+
+    .obs-stage.layout-both {
+      justify-content: space-between;
+    }
+
+    .obs-stage.layout-opponent {
+      justify-content: flex-start;
+    }
+
+    .obs-stage.hidden-idle {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .hud-panel {
+      width: 245px;
+      max-height: calc(100vh - 24px);
+      display: flex;
+      flex-direction: column;
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 8px;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      backdrop-filter: blur(6px);
+    }
+
+    .hud-header {
+      padding: 8px 10px 6px;
+      background: linear-gradient(180deg, rgba(30, 41, 59, 0.9) 0%, rgba(15, 23, 42, 0.85) 100%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .hud-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .hud-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-count-pill {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      flex-shrink: 0;
+    }
+
+    .hud-sub {
+      margin-top: 2px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .winrate-pill {
+      color: #34d399;
+      font-weight: 700;
+    }
+
+    .counters-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 5px 8px;
+      background: rgba(15, 23, 42, 0.65);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .counter-chip {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      color: #bae6fd;
+    }
+
+    .counter-chip.ready {
+      background: rgba(16, 185, 129, 0.2);
+      border-color: rgba(52, 211, 153, 0.55);
+      color: #6ee7b7;
+    }
+
+    .section-label {
+      padding: 4px 10px 3px;
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: 0.7px;
+      text-transform: uppercase;
+      color: #64748b;
+      background: rgba(2, 6, 23, 0.35);
+    }
+
+    .card-scroll {
+      overflow-y: auto;
+      scrollbar-width: none;
+      padding: 4px 5px 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .card-scroll::-webkit-scrollbar {
+      display: none;
+    }
+
+    .card-row {
+      position: relative;
+      height: 25px;
+      display: flex;
+      align-items: center;
+      border-radius: 4px;
+      overflow: hidden;
+      background: #141a29;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .card-row.drawn {
+      opacity: 0.44;
+    }
+
+    .card-tile {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: right center;
+      opacity: 0.78;
+    }
+
+    .card-tile-mask {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        90deg,
+        rgba(15, 23, 42, 0.96) 0%,
+        rgba(15, 23, 42, 0.88) 42%,
+        rgba(15, 23, 42, 0.45) 75%,
+        rgba(15, 23, 42, 0.22) 100%
+      );
+    }
+
+    .mana-box {
+      position: relative;
+      z-index: 2;
+      width: 24px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--mana-bg);
+      font-size: 11px;
+      font-weight: 800;
+      color: #fff;
+      border-right: 2px solid var(--rarity-common);
+      flex-shrink: 0;
+    }
+
+    .mana-box.RARE { border-right-color: var(--rarity-rare); }
+    .mana-box.EPIC { border-right-color: var(--rarity-epic); }
+    .mana-box.LEGENDARY { border-right-color: var(--rarity-legendary); }
+    .mana-box.FREE { border-right-color: var(--rarity-free); }
+
+    .card-name {
+      position: relative;
+      z-index: 2;
+      flex: 1;
+      min-width: 0;
+      padding: 0 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #f8fafc;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-prob {
+      position: relative;
+      z-index: 2;
+      padding-right: 5px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #cbd5e1;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+      flex-shrink: 0;
+    }
+
+    .card-qty {
+      position: relative;
+      z-index: 2;
+      width: 20px;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.88);
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--gold);
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+      flex-shrink: 0;
+    }
+
+    .card-qty.gift {
+      color: #fb923c;
+    }
+
+    .hud-footer {
+      padding: 5px 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(8, 12, 20, 0.92);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .brand-mark {
+      color: #fbbf24;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+
+    .empty-note {
+      padding: 14px 10px;
+      text-align: center;
+      font-size: 11px;
+      color: #64748b;
+      font-style: italic;
+    }
+  </style>
+</head>
+<body>
+  <div id="obsStage" class="obs-stage">
+    <div id="oppPanel" class="hud-panel" style="display:none;">
+      <div class="hud-header">
+        <div class="hud-title-row">
+          <div class="hud-title" id="oppTitle">Opponent</div>
+          <div class="hud-count-pill" id="oppCounts">H:0 D:0</div>
+        </div>
+        <div class="hud-sub">
+          <span id="oppSub">Hero</span>
+          <span id="oppArch" style="color:#38bdf8;"></span>
+        </div>
+      </div>
+      <div id="oppCounters" class="counters-bar" style="display:none;"></div>
+      <div id="oppBody" class="card-scroll"></div>
+      <div class="hud-footer">
+        <span id="oppFooterInfo">Played: 0</span>
+        <span class="brand-mark" id="oppBrand">TOPSTONE</span>
+      </div>
+    </div>
+
+    <div id="playerPanel" class="hud-panel">
+      <div class="hud-header">
+        <div class="hud-title-row">
+          <div class="hud-title" id="playerTitle">Topstone</div>
+          <div class="hud-count-pill" id="playerCounts">30</div>
+        </div>
+        <div class="hud-sub">
+          <span id="playerHero">Standard</span>
+          <span class="winrate-pill" id="playerWinrate"></span>
+        </div>
+      </div>
+      <div id="playerCounters" class="counters-bar" style="display:none;"></div>
+      <div id="playerBody" class="card-scroll"></div>
+      <div class="hud-footer">
+        <span id="playerFooterInfo">Hand: 0 • Deck: 0</span>
+        <span class="brand-mark" id="playerBrand">TOPSTONE</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const viewMode = (params.get("view") || "deck").toLowerCase(); // deck | opponent | both
+    const hideIdle = params.get("hideidle") === "1";
+    const showWatermark = params.get("watermark") !== "0";
+
+    let i18n = {};
+    let eventSource = null;
+
+    function esc(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function tr(key, fallback, vars) {
+      let s = i18n[key] || fallback || key;
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) {
+          s = s.split(`{${k}}`).join(String(v));
+        }
+      }
+      return s;
+    }
+
+    function configureLayout() {
+      const stage = document.getElementById("obsStage");
+      const oppPanel = document.getElementById("oppPanel");
+      const playerPanel = document.getElementById("playerPanel");
+
+      stage.classList.remove("layout-both", "layout-opponent");
+      if (viewMode === "both") {
+        stage.classList.add("layout-both");
+        oppPanel.style.display = "flex";
+        playerPanel.style.display = "flex";
+      } else if (viewMode === "opponent") {
+        stage.classList.add("layout-opponent");
+        oppPanel.style.display = "flex";
+        playerPanel.style.display = "none";
+      } else {
+        oppPanel.style.display = "none";
+        playerPanel.style.display = "flex";
+      }
+
+      if (!showWatermark) {
+        document.getElementById("playerBrand").style.display = "none";
+        document.getElementById("oppBrand").style.display = "none";
+      }
+    }
+
+    function renderCardRow(c, opts = {}) {
+      const cid = c.card_id || "";
+      const rarity = (c.rarity || "COMMON").toUpperCase();
+      const count = Number(c.count ?? 1);
+      const isCreated = Boolean(c.is_created);
+      const isDrawn = Boolean(opts.drawn || count <= 0);
+      const prob = opts.showProb && c.draw_prob ? `${c.draw_prob}%` : "";
+      const qtyTxt = isCreated ? "🎁" : (rarity === "LEGENDARY" ? "★" : String(Math.max(1, count)));
+      const tileBg = cid ? `style="background-image:url('/api/tile/${encodeURIComponent(cid)}.jpg')"` : "";
+
+      return `
+        <div class="card-row ${isDrawn ? "drawn" : ""}">
+          ${cid ? `<div class="card-tile" ${tileBg}></div>` : ""}
+          <div class="card-tile-mask"></div>
+          <div class="mana-box ${esc(rarity)}">${esc(c.cost ?? 0)}</div>
+          <div class="card-name">${esc(c.name || cid || "Card")}</div>
+          ${prob ? `<div class="card-prob">${esc(prob)}</div>` : ""}
+          <div class="card-qty ${isCreated ? "gift" : ""}">${esc(qtyTxt)}</div>
+        </div>
+      `;
+    }
+
+    function renderCounters(el, counters) {
+      if (!counters) {
+        el.style.display = "none";
+        el.innerHTML = "";
+        return;
+      }
+      const chips = [];
+      if (counters.cthun_empire) {
+        const ce = counters.cthun_empire;
+        chips.push(`<span class="counter-chip ${ce.quadrupled ? "ready" : ""}">👁 C'Thun ${ce.count}/${ce.total}</span>`);
+      }
+      if (counters.rafaam) {
+        const rf = counters.rafaam;
+        chips.push(`<span class="counter-chip ${rf.ready ? "ready" : ""}">⏳ Rafaam ${rf.played}/${rf.total}</span>`);
+      }
+      if (counters.starship) {
+        const ss = counters.starship;
+        chips.push(`<span class="counter-chip">🚀 ${ss.attack}/${ss.health}</span>`);
+      }
+      if (counters.excavate) {
+        chips.push(`<span class="counter-chip">⛏ Tier ${counters.excavate.tier}</span>`);
+      }
+      if (counters.cthun_stats) {
+        chips.push(`<span class="counter-chip">👁 ${counters.cthun_stats.attack}/${counters.cthun_stats.health}</span>`);
+      }
+      if (chips.length === 0) {
+        el.style.display = "none";
+        el.innerHTML = "";
+      } else {
+        el.style.display = "flex";
+        el.innerHTML = chips.join("");
+      }
+    }
+
+    function renderState(state) {
+      if (!state) return;
+      const stage = document.getElementById("obsStage");
+      const inGame = state.status === "IN_GAME";
+      stage.classList.toggle("hidden-idle", hideIdle && !inGame);
+
+      // Player Deck Panel
+      const p = state.player || {};
+      document.getElementById("playerTitle").textContent = p.deck_name || "Topstone";
+      document.getElementById("playerCounts").textContent = String(p.deck_size ?? p.total_remaining ?? 0);
+      const heroCls = p.hero && p.hero.class ? p.hero.class : (state.game_format || "STANDARD");
+      document.getElementById("playerHero").textContent = heroCls;
+
+      const wr = p.winrate_stats;
+      const wrEl = document.getElementById("playerWinrate");
+      if (wr && wr.total > 0) {
+        wrEl.textContent = `${wr.winrate}% (${wr.wins}-${wr.losses})`;
+      } else {
+        wrEl.textContent = "";
+      }
+
+      renderCounters(document.getElementById("playerCounters"), p.counters);
+
+      const deckCards = p.in_deck || p.cards || [];
+      const inHandCards = p.in_hand || [];
+      const otherCards = p.other || [];
+
+      let pHtml = "";
+      if (deckCards.length === 0 && inHandCards.length === 0 && otherCards.length === 0) {
+        pHtml = `<div class="empty-note">${esc(tr("web.no_cards_remaining", "Waiting for deck..."))}</div>`;
+      } else {
+        if (deckCards.length > 0) {
+          pHtml += `<div class="section-label">${esc(tr("player.in_deck", "In Deck"))} (${p.deck_size ?? deckCards.length})</div>`;
+          pHtml += deckCards.map(c => renderCardRow(c, { showProb: inGame, drawn: (c.count || 0) <= 0 })).join("");
+        }
+        if (inGame && inHandCards.length > 0) {
+          pHtml += `<div class="section-label">${esc(tr("player.in_hand", "In Hand"))} (${p.hand_size ?? inHandCards.length})</div>`;
+          pHtml += inHandCards.map(c => renderCardRow(c)).join("");
+        }
+        if (inGame && otherCards.length > 0) {
+          pHtml += `<div class="section-label">${esc(tr("player.other", "Other"))} (${otherCards.length})</div>`;
+          pHtml += otherCards.map(c => renderCardRow(c)).join("");
+        }
+      }
+      document.getElementById("playerBody").innerHTML = pHtml;
+      document.getElementById("playerFooterInfo").textContent = `Hand: ${p.hand_size ?? 0} • Deck: ${p.deck_size ?? 0}`;
+
+      // Opponent Panel
+      const o = state.opponent || {};
+      const oHero = o.hero || {};
+      document.getElementById("oppTitle").textContent = o.name || tr("web.tab_opponent", "Opponent");
+      document.getElementById("oppCounts").textContent = `H:${o.hand_size ?? 0} D:${o.deck_size ?? 0}`;
+      document.getElementById("oppSub").textContent = oHero.class || tr("web.hero_default", "Hero");
+      document.getElementById("oppArch").textContent = (o.prediction && o.prediction.archetype) ? o.prediction.archetype : "";
+      renderCounters(document.getElementById("oppCounters"), o.counters);
+
+      const oppPlayed = o.played_cards || [];
+      const oppOther = o.other || [];
+      let oHtml = "";
+      if (oppPlayed.length === 0 && oppOther.length === 0) {
+        oHtml = `<div class="empty-note">${esc(tr("web.no_opp_cards_yet", "Waiting for opponent cards..."))}</div>`;
+      } else {
+        if (oppPlayed.length > 0) {
+          oHtml += `<div class="section-label">${esc(tr("opponent.played_cards", "Played Cards"))} (${oppPlayed.length})</div>`;
+          oHtml += oppPlayed.map(c => renderCardRow(c)).join("");
+        }
+        if (oppOther.length > 0) {
+          oHtml += `<div class="section-label">${esc(tr("opponent.other", "Other"))} (${oppOther.length})</div>`;
+          oHtml += oppOther.map(c => renderCardRow(c)).join("");
+        }
+      }
+      document.getElementById("oppBody").innerHTML = oHtml;
+      document.getElementById("oppFooterInfo").textContent = `Turn ${state.turn ?? 0} • Played: ${oppPlayed.length}`;
+    }
+
+    function connectSSE() {
+      if (eventSource) eventSource.close();
+      eventSource = new EventSource("/api/events");
+      eventSource.onmessage = (ev) => {
+        try {
+          renderState(JSON.parse(ev.data));
+        } catch (_) {}
+      };
+      eventSource.onerror = () => {
+        setTimeout(connectSSE, 3000);
+      };
+    }
+
+    configureLayout();
+    fetch("/api/i18n")
+      .then(r => r.json())
+      .then(d => { if (d && d.strings) i18n = d.strings; })
+      .catch(() => {})
+      .finally(() => {
+        fetch("/api/state")
+          .then(r => r.json())
+          .then(renderState)
+          .catch(() => {});
+        connectSSE();
+      });
+  </script>
+</body>
+</html>

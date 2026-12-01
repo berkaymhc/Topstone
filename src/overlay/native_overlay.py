@@ -3280,7 +3280,7 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(t("settings.window_title"))
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setFixedSize(375, 640)
+        self.setFixedSize(375, 685)
         
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(8, 8, 8, 8)
@@ -3443,6 +3443,54 @@ class SettingsDialog(QDialog):
         """)
         self.slider_op.valueChanged.connect(self._on_opacity_slider_changed)
         layout.addWidget(self.slider_op)
+
+        # OBS Streamer Browser Source URL Box
+        try:
+            from src.server import web_server as _ws
+            obs_port = getattr(_ws, "ACTIVE_WEB_PORT", 5878)
+        except Exception:
+            obs_port = 5878
+        self._obs_url = f"http://127.0.0.1:{obs_port}/obs"
+
+        obs_box = QFrame()
+        obs_box.setStyleSheet("""
+            QFrame {
+                background: rgba(15, 23, 42, 0.72);
+                border: 1px solid rgba(16, 185, 129, 0.28);
+                border-radius: 5px;
+            }
+        """)
+        obs_v = QVBoxLayout(obs_box)
+        obs_v.setContentsMargins(6, 4, 6, 4)
+        obs_v.setSpacing(3)
+        obs_lbl = QLabel(t("settings.obs_label"))
+        obs_lbl.setStyleSheet("color: #34d399; font-size: 8.5px; font-weight: 800; border: none; background: transparent;")
+        obs_v.addWidget(obs_lbl)
+
+        obs_row = QHBoxLayout()
+        obs_row.setSpacing(4)
+        obs_url_lbl = QLabel(self._obs_url)
+        obs_url_lbl.setStyleSheet("color: #cbd5e1; font-size: 8.5px; font-weight: 600; border: none; background: transparent;")
+        obs_row.addWidget(obs_url_lbl, 1)
+
+        self.obs_copy_btn = QPushButton(t("settings.obs_copy"))
+        self.obs_copy_btn.setFixedHeight(20)
+        self.obs_copy_btn.setStyleSheet("""
+            QPushButton {
+                background: rgba(16, 185, 129, 0.22);
+                color: #6ee7b7;
+                font-size: 8.5px;
+                font-weight: 700;
+                border: 1px solid rgba(52, 211, 153, 0.45);
+                border-radius: 3px;
+                padding: 0 7px;
+            }
+            QPushButton:hover { background: rgba(16, 185, 129, 0.35); }
+        """)
+        self.obs_copy_btn.clicked.connect(self._copy_obs_url)
+        obs_row.addWidget(self.obs_copy_btn)
+        obs_v.addLayout(obs_row)
+        layout.addWidget(obs_box)
         
         # Live Monitoring & Diagnostics Box (Topstone Watchdog)
         diag_box = QFrame()
@@ -3498,6 +3546,13 @@ class SettingsDialog(QDialog):
         layout.addWidget(save_btn)
         
         main_layout.addWidget(self.frame)
+
+    def _copy_obs_url(self):
+        cb = QApplication.clipboard()
+        if cb and getattr(self, "_obs_url", None):
+            cb.setText(self._obs_url)
+            self.obs_copy_btn.setText(t("settings.obs_copied"))
+            QTimer.singleShot(1600, lambda: self.obs_copy_btn.setText(t("settings.obs_copy")))
 
     def _on_opacity_slider_changed(self, val: int):
         self.lbl_op.setText(t("settings.opacity_label", pct=val))

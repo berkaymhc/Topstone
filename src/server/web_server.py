@@ -7,11 +7,18 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from typing import Set
 from src.utils.i18n import get_all_translations, get_locale, t
 
+ACTIVE_WEB_PORT = 5878
+
+
 class SSEManager:
     """Server-Sent Events (SSE) istemcilerini yönetir."""
     def __init__(self):
         self.clients: Set[queue.Queue] = set()
         self.lock = threading.Lock()
+
+    def has_clients(self) -> bool:
+        with self.lock:
+            return len(self.clients) > 0
 
     def add_client(self) -> queue.Queue:
         q = queue.Queue(maxsize=50)
@@ -24,6 +31,8 @@ class SSEManager:
             self.clients.discard(q)
 
     def broadcast(self, data: dict):
+        if not self.has_clients():
+            return
         payload = f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
         with self.lock:
             for q in list(self.clients):
@@ -38,15 +47,49 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             super().__init__(*args, directory=web_dir, **kwargs)
 
         def do_GET(self):
-            if self.path == "/" or self.path == "/index.html":
+            path_only = self.path.split("?", 1)[0]
+
+            if path_only == "/" or path_only == "/index.html":
                 self.path = "/index.html"
                 return super().do_GET()
             
-            elif self.path == "/overlay" or self.path == "/overlay.html":
+            elif path_only == "/overlay" or path_only == "/overlay.html":
                 self.path = "/overlay.html"
                 return super().do_GET()
 
-            elif self.path == "/api/state":
+            elif path_only == "/obs" or path_only == "/obs.html":
+                self.path = "/obs.html"
+                return super().do_GET()
+
+            elif path_only.startswith("/api/tile/"):
+                raw_cid = os.path.basename(path_only).rsplit(".", 1)[0]
+                cid = "".join(ch for ch in raw_cid if ch.isalnum() or ch == "_")
+                if cid:
+                    try:
+                        from src.cards.image_cache import CardImageManager
+                        cim = CardImageManager.get_instance()
+                        tile_path = cim.get_tile_path(cid)
+                        if os.path.exists(tile_path) and os.path.getsize(tile_path) > 0:
+                            with open(tile_path, "rb") as tf:
+                                data = tf.read()
+                            self.send_response(200)
+                            self.send_header("Content-Type", "image/jpeg")
+                            self.send_header("Cache-Control", "public, max-age=86400")
+                            self.send_header("Access-Control-Allow-Origin", "*")
+                            self.end_headers()
+                            self.wfile.write(data)
+                            return
+                    except Exception:
+                        pass
+                    self.send_response(302)
+                    self.send_header("Location", f"https://art.hearthstonejson.com/v1/tiles/{cid}.jpg")
+                    self.end_headers()
+                    return
+                self.send_response(404)
+                self.end_headers()
+                return
+
+            elif path_only == "/api/state":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
@@ -54,7 +97,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(game_state.to_dict(), ensure_ascii=False).encode("utf-8"))
                 return
 
-            elif self.path == "/api/i18n":
+            elif path_only == "/api/i18n":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
@@ -63,7 +106,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
-            elif self.path == "/api/decks":
+            elif path_only == "/api/decks":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
@@ -72,7 +115,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(decks, ensure_ascii=False).encode("utf-8"))
                 return
 
-            elif self.path == "/api/events":
+            elif path_only == "/api/events":
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
@@ -129,7 +172,18 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
     return TrackerRequestHandler
 
 def run_web_server(host: str, port: int, game_state, sse_manager: SSEManager, web_dir: str, get_recent_decks, select_deck):
+    global ACTIVE_WEB_PORT
     handler_cls = create_handler(game_state, sse_manager, web_dir, get_recent_decks, select_deck)
-    server = ThreadingHTTPServer((host, port), handler_cls)
-    print(f"[WebServer] HTTP & SSE Server active: http://{host}:{port}")
+    server = None
+    for candidate_port in range(port, port + 5):
+        try:
+            server = ThreadingHTTPServer((host, candidate_port), handler_cls)
+            ACTIVE_WEB_PORT = candidate_port
+            break
+        except OSError:
+            continue
+    if server is None:
+        print(f"[WebServer] Could not bind ports {port}-{port+4}")
+        return
+    print(f"[WebServer] HTTP & SSE Server active: http://{host}:{ACTIVE_WEB_PORT} (OBS: http://{host}:{ACTIVE_WEB_PORT}/obs)")
     server.serve_forever()

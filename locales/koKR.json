@@ -430,5 +430,8 @@
   "discover.cthun_no_targets": "대상 없음",
   "discover.cthun_heal": "생명력 +{hp} 회복",
   "discover.cthun_board_wall": "2/2 도발 x2",
-  "discover.cthun_lethal": "킬각!"
+  "discover.cthun_lethal": "킬각!",
+  "settings.obs_label": "OBS 브라우저 소스 URL (투명):",
+  "settings.obs_copy": "URL 복사",
+  "settings.obs_copied": "복사됨!"
 }

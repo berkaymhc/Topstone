@@ -430,5 +430,8 @@
   "discover.cthun_no_targets": "Brak celów",
   "discover.cthun_heal": "Leczenie +{hp} PŻ",
   "discover.cthun_board_wall": "2x 2/2 Prowokacja",
-  "discover.cthun_lethal": "Śmiertelne obrażenia!"
+  "discover.cthun_lethal": "Śmiertelne obrażenia!",
+  "settings.obs_label": "URL źródła przeglądarki OBS (Przezroczysty):",
+  "settings.obs_copy": "Kopiuj URL",
+  "settings.obs_copied": "Skopiowano!"
 }

@@ -430,5 +430,8 @@
   "discover.cthun_no_targets": "Sem alvos",
   "discover.cthun_heal": "Cura +{hp} Vida",
   "discover.cthun_board_wall": "2x 2/2 Provocar",
-  "discover.cthun_lethal": "Letal!"
+  "discover.cthun_lethal": "Letal!",
+  "settings.obs_label": "URL Fonte de Navegador OBS (Transparente):",
+  "settings.obs_copy": "Copiar URL",
+  "settings.obs_copied": "Copiado!"
 }

@@ -430,5 +430,8 @@
   "discover.cthun_no_targets": "Keine Ziele",
   "discover.cthun_heal": "+{hp} Leben",
   "discover.cthun_board_wall": "2x 2/2 Spott",
-  "discover.cthun_lethal": "Lethal möglich!"
+  "discover.cthun_lethal": "Lethal möglich!",
+  "settings.obs_label": "OBS Browser-Quelle URL (Transparent):",
+  "settings.obs_copy": "URL kopieren",
+  "settings.obs_copied": "Kopiert!"
 }

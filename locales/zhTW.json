@@ -430,5 +430,8 @@
   "discover.cthun_no_targets": "無有效目標",
   "discover.cthun_heal": "恢復 +{hp} 生命",
   "discover.cthun_board_wall": "2個 2/2 嘲諷",
-  "discover.cthun_lethal": "斬殺機會！"
+  "discover.cthun_lethal": "斬殺機會！",
+  "settings.obs_label": "OBS 瀏覽器來源 URL（透明）:",
+  "settings.obs_copy": "複製 URL",
+  "settings.obs_copied": "已複製！"
 }

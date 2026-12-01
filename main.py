@@ -21,6 +21,7 @@ from src.utils.paths import (
     detect_hearthstone_logs_path,
     ensure_user_config,
     get_config_path,
+    get_web_dir,
     get_writable_data_path,
 )
 
@@ -459,6 +460,55 @@ def main():
         print(t("console.inspector_started"))
     except Exception as e:
         print(t("console.inspector_failed", err=e))
+
+    # 5.7 OBS Browser Source & Web HUD HTTP/SSE Sunucusu (Hafif Daemon)
+    try:
+        from src.server.web_server import SSEManager, run_web_server
+        sse_manager = SSEManager()
+        _sse_timer_lock = threading.Lock()
+        _sse_pending = {"active": False}
+
+        def _broadcast_debounced():
+            if not sse_manager.has_clients():
+                return
+            with _sse_timer_lock:
+                if _sse_pending["active"]:
+                    return
+                _sse_pending["active"] = True
+
+            def _emit():
+                try:
+                    if sse_manager.has_clients():
+                        sse_manager.broadcast(game_state.to_dict())
+                finally:
+                    with _sse_timer_lock:
+                        _sse_pending["active"] = False
+
+            t_b = threading.Timer(0.08, _emit)
+            t_b.daemon = True
+            t_b.start()
+
+        game_state.add_listener(_broadcast_debounced)
+
+        def _web_select_deck(dname: str, dstring: str) -> bool:
+            try:
+                parsed = parse_deckstring(dstring)
+                if parsed and parsed.get("cards"):
+                    game_state.set_deck(dname, parsed["cards"], dstring)
+                    return True
+            except Exception:
+                pass
+            return False
+
+        web_port = int(config.get("web_port", 5878) or 5878)
+        web_thread = threading.Thread(
+            target=run_web_server,
+            args=("127.0.0.1", web_port, game_state, sse_manager, get_web_dir(), lambda: get_all_decks(logs_dir), _web_select_deck),
+            daemon=True,
+        )
+        web_thread.start()
+    except Exception as e:
+        print(f"[WebServer] Startup skipped: {e}")
 
     # 6. Minimalist, Şeffaf ve Büyütülebilir Overlay'i Başlat
     print(t("console.overlay_starting"))
