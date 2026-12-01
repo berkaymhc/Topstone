@@ -433,5 +433,11 @@
   "discover.cthun_lethal": "Śmiertelne obrażenia!",
   "settings.obs_label": "URL źródła przeglądarki OBS (Przezroczysty):",
   "settings.obs_copy": "Kopiuj URL",
-  "settings.obs_copied": "Skopiowano!"
+  "settings.obs_copied": "Skopiowano!",
+  "tray.tooltip": "Topstone v{version} — Aktywny",
+  "tray.header": "Topstone v{version}",
+  "tray.show_hide": "Pokaż / Minimalizuj nakładkę",
+  "tray.settings": "Ustawienia...",
+  "tray.copy_obs": "Kopiuj URL OBS",
+  "tray.exit": "Zakończ Topstone"
 }

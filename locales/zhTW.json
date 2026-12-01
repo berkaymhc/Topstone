@@ -433,5 +433,11 @@
   "discover.cthun_lethal": "斬殺機會！",
   "settings.obs_label": "OBS 瀏覽器來源 URL（透明）:",
   "settings.obs_copy": "複製 URL",
-  "settings.obs_copied": "已複製！"
+  "settings.obs_copied": "已複製！",
+  "tray.tooltip": "Topstone v{version} — 執行中",
+  "tray.header": "Topstone v{version}",
+  "tray.show_hide": "顯示 / 最小化懸浮窗",
+  "tray.settings": "設定...",
+  "tray.copy_obs": "複製 OBS 瀏覽器來源 URL",
+  "tray.exit": "結束 Topstone"
 }

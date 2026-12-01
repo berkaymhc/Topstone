@@ -433,5 +433,11 @@
   "discover.cthun_lethal": "Letale!",
   "settings.obs_label": "URL sorgente browser OBS (Trasparente):",
   "settings.obs_copy": "Copia URL",
-  "settings.obs_copied": "Copiato!"
+  "settings.obs_copied": "Copiato!",
+  "tray.tooltip": "Topstone v{version} — Attivo",
+  "tray.header": "Topstone v{version}",
+  "tray.show_hide": "Mostra / Riduci Overlay",
+  "tray.settings": "Impostazioni...",
+  "tray.copy_obs": "Copia URL OBS",
+  "tray.exit": "Esci da Topstone"
 }

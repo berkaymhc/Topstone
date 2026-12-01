@@ -11,11 +11,11 @@ user32 = ctypes.windll.user32
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
     QScrollArea, QFrame, QSizePolicy, QSizeGrip, QComboBox, QPushButton, 
-    QToolTip, QDialog, QCheckBox, QSlider, QProgressBar, QMenu
+    QToolTip, QDialog, QCheckBox, QSlider, QProgressBar, QMenu, QSystemTrayIcon
 )
 from PySide6.QtCore import Qt, QPoint, QRect, QTimer, QSize
 from PySide6.QtGui import (
-    QColor, QFont, QPixmap, QPainter, QLinearGradient, QRadialGradient, 
+    QAction, QColor, QFont, QPixmap, QPainter, QLinearGradient, QRadialGradient, 
     QBrush, QPen, QCursor, QPainterPath, QIcon, QRegion
 )
 
@@ -5171,8 +5171,13 @@ def start_overlay_app(game_state, inspector=None, parser=None):
         mode = getattr(game_state, "screen_mode", "TOURNAMENT")
         hide_on_main_menu = cfg.get("hide_on_main_menu", True)
         
-        # Ana menüdeyken (HUB, LOGIN vb.) kullanıcı isteği doğrultusunda gizle (Maç veya Mulligan sırasında ASLA gizlenmez)
-        if hide_on_main_menu and not (getattr(game_state, "game_status", "") == "IN_GAME" or getattr(game_state, "mulligan_active", False)) and mode in ("HUB", "LOGIN", "STARTUP", "JOURNAL", "PACKOPENING"):
+        # Ana menü / mağaza / Darkmoon Faire Treasures (LUCKY_DRAW) vb. oyun dışı ekranlarda gizle
+        non_gameplay_modes = (
+            "HUB", "LOGIN", "STARTUP", "JOURNAL", "PACKOPENING",
+            "LUCKY_DRAW", "SHOP", "STORE", "BACON_COLLECTION",
+            "LETTUCE_VILLAGE", "LETTUCE_COLLECTION", "CREDITS", "RESET",
+        )
+        if hide_on_main_menu and not (getattr(game_state, "game_status", "") == "IN_GAME" or getattr(game_state, "mulligan_active", False)) and mode in non_gameplay_modes:
             if player_overlay.isVisible():
                 player_overlay.hide()
             if hasattr(player_overlay, "floating_logo") and player_overlay.floating_logo.isVisible():
@@ -5358,4 +5363,112 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     timer.start(250)
     
     player_overlay.timer = timer
+
+    # Windows System Tray ("Gizli Simgeler") ikonu ve sağ tık menüsü
+    _tray_icon = _setup_system_tray(app, player_overlay)
+    app._topstone_tray = _tray_icon
+
     app.exec()
+
+
+def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> Optional[QSystemTrayIcon]:
+    """Creates a Windows System Tray icon so users can see Topstone running and exit cleanly."""
+    try:
+        from src.utils.updater import APP_VERSION
+    except Exception:
+        APP_VERSION = "1.0.0"
+
+    ico_path = get_asset_path("topstone.ico")
+    if not os.path.exists(ico_path):
+        ico_path = get_asset_path("topstone_logo.png")
+    app_icon = QIcon(ico_path) if os.path.exists(ico_path) else QIcon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
+
+    if not QSystemTrayIcon.isSystemTrayAvailable() or app_icon.isNull():
+        return None
+
+    tray = QSystemTrayIcon(app_icon, app)
+    menu = QMenu()
+    menu.setStyleSheet("""
+        QMenu {
+            background-color: #0f172a;
+            color: #f8fafc;
+            border: 1px solid #334155;
+            padding: 4px;
+            font-size: 11px;
+        }
+        QMenu::item { padding: 5px 14px; border-radius: 3px; }
+        QMenu::item:selected { background-color: #0284c7; color: #ffffff; }
+        QMenu::item:disabled { color: #38bdf8; font-weight: 800; }
+        QMenu::separator { height: 1px; background: #1e293b; margin: 4px 6px; }
+    """)
+
+    act_header = QAction(t("tray.header", version=APP_VERSION), menu)
+    act_header.setEnabled(False)
+    act_toggle = QAction(t("tray.show_hide"), menu)
+    act_settings = QAction(t("tray.settings"), menu)
+    act_obs = QAction(t("tray.copy_obs"), menu)
+    act_exit = QAction(t("tray.exit"), menu)
+
+    menu.addAction(act_header)
+    menu.addSeparator()
+    menu.addAction(act_toggle)
+    menu.addAction(act_settings)
+    menu.addAction(act_obs)
+    menu.addSeparator()
+    menu.addAction(act_exit)
+
+    def _refresh_tray_texts():
+        tray.setToolTip(t("tray.tooltip", version=APP_VERSION))
+        act_header.setText(t("tray.header", version=APP_VERSION))
+        act_toggle.setText(t("tray.show_hide"))
+        act_settings.setText(t("tray.settings"))
+        act_obs.setText(t("tray.copy_obs"))
+        act_exit.setText(t("tray.exit"))
+
+    def _toggle_overlay():
+        if player_overlay.is_minimized:
+            player_overlay.is_minimized = False
+            player_overlay.show()
+            player_overlay.raise_()
+        else:
+            player_overlay.is_minimized = True
+            player_overlay.hide()
+
+    def _copy_obs():
+        try:
+            from src.server import web_server as _ws
+            port = getattr(_ws, "ACTIVE_WEB_PORT", 5878)
+        except Exception:
+            port = 5878
+        cb = QApplication.clipboard()
+        if cb:
+            cb.setText(f"http://127.0.0.1:{port}/obs")
+
+    def _exit_app():
+        tray.hide()
+        app.quit()
+
+    act_toggle.triggered.connect(_toggle_overlay)
+    act_settings.triggered.connect(player_overlay._open_settings)
+    act_obs.triggered.connect(_copy_obs)
+    act_exit.triggered.connect(_exit_app)
+    tray.activated.connect(lambda reason: _open_on_tray(reason))
+
+    def _open_on_tray(reason):
+        if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
+            player_overlay._open_settings()
+
+    # Keep language live-synced if user switches language in SettingsDialog
+    orig_retranslate = player_overlay.retranslate_ui
+    def _retranslate_with_tray():
+        orig_retranslate()
+        _refresh_tray_texts()
+    player_overlay.retranslate_ui = _retranslate_with_tray
+
+    _refresh_tray_texts()
+    tray.setContextMenu(menu)
+    app.aboutToQuit.connect(tray.hide)
+    tray.show()
+    return tray

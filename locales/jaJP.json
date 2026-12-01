@@ -433,5 +433,11 @@
   "discover.cthun_lethal": "リーサル圏内！",
   "settings.obs_label": "OBS ブラウザソース URL (透過):",
   "settings.obs_copy": "URLをコピー",
-  "settings.obs_copied": "コピー完了!"
+  "settings.obs_copied": "コピー完了!",
+  "tray.tooltip": "Topstone v{version} — 実行中",
+  "tray.header": "Topstone v{version}",
+  "tray.show_hide": "オーバーレイ表示 / 最小化",
+  "tray.settings": "設定...",
+  "tray.copy_obs": "OBS ブラウザソース URL をコピー",
+  "tray.exit": "Topstone を終了"
 }

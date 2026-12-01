@@ -433,5 +433,11 @@
   "discover.cthun_lethal": "킬각!",
   "settings.obs_label": "OBS 브라우저 소스 URL (투명):",
   "settings.obs_copy": "URL 복사",
-  "settings.obs_copied": "복사됨!"
+  "settings.obs_copied": "복사됨!",
+  "tray.tooltip": "Topstone v{version} — 실행 중",
+  "tray.header": "Topstone v{version}",
+  "tray.show_hide": "오버레이 표시 / 최소화",
+  "tray.settings": "설정...",
+  "tray.copy_obs": "OBS 브라우저 소스 URL 복사",
+  "tray.exit": "Topstone 종료"
 }

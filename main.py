@@ -381,8 +381,13 @@ def loading_screen_watcher(logs_dir: str, game_state: GameState):
                         if now - last_journal_scan > 3.0:
                             last_journal_scan = now
                             threading.Thread(target=trigger_journal_quest_sync, daemon=True).start()
-                elif prev_mode and "nextMode=GAMEPLAY" in line:
-                    game_state.set_screen_mode("GAMEPLAY", prev_mode=prev_mode)
+                elif "nextMode=" in line:
+                    try:
+                        next_mode = line.split("nextMode=")[1].split()[0]
+                        if next_mode in ("GAMEPLAY", "HUB", "LUCKY_DRAW", "SHOP", "STORE", "JOURNAL", "PACKOPENING", "TOURNAMENT"):
+                            game_state.set_screen_mode(next_mode, prev_mode=prev_mode)
+                    except Exception:
+                        pass
 
                 if "BoardStandardGame" in line:
                     if not getattr(game_state, "is_brawl", False):

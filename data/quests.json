@@ -15,7 +15,7 @@
     "reward_type": "xp",
     "reward_amount": 2500,
     "text": "Win 5 games in Ranked Traditional Hearthstone",
-    "progress": 4,
+    "progress": 5,
     "max_progress": 5,
     "target_classes": []
   }

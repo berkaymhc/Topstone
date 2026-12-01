@@ -433,5 +433,11 @@
   "discover.cthun_lethal": "ปิดเกมได้!",
   "settings.obs_label": "URL แหล่งเบราว์เซอร์ OBS (โปร่งใส):",
   "settings.obs_copy": "คัดลอก URL",
-  "settings.obs_copied": "คัดลอกแล้ว!"
+  "settings.obs_copied": "คัดลอกแล้ว!",
+  "tray.tooltip": "Topstone v{version} — กำลังทำงาน",
+  "tray.header": "Topstone v{version}",
+  "tray.show_hide": "แสดง / ย่อโอเวอร์เลย์",
+  "tray.settings": "การตั้งค่า...",
+  "tray.copy_obs": "คัดลอก URL สำหรับ OBS",
+  "tray.exit": "ออกจาก Topstone"
 }
