@@ -439,5 +439,22 @@
   "tray.show_hide": "Overlay anzeigen / minimieren",
   "tray.settings": "Einstellungen...",
   "tray.copy_obs": "OBS Browser-Quelle URL kopieren",
-  "tray.exit": "Topstone beenden"
+  "tray.exit": "Topstone beenden",
+  "tray.replays": "Match-Replays...",
+  "web.replays_btn": "🎬 Replays",
+  "replay.title": "Topstone Replay-Viewer",
+  "replay.matches": "Aufgezeichnete Spiele",
+  "replay.no_matches": "Noch keine Replays vorhanden. Beende ein Spiel oder importiere ein geteiltes Replay-JSON.",
+  "replay.import_json": "Replay-JSON importieren",
+  "replay.export_json": "Teilen / JSON exportieren",
+  "replay.back_hud": "Live-HUD",
+  "replay.turn": "Zug {turn}",
+  "replay.mulligan": "Mulligan",
+  "replay.won": "SIEG",
+  "replay.lost": "NIEDERLAGE",
+  "replay.play": "Abspielen",
+  "replay.pause": "Pause",
+  "replay.speed": "Tempo",
+  "replay.step": "Schritt {cur}/{total}",
+  "replay.select_prompt": "Wähle links ein Spiel oder importiere eine Replay-JSON-Datei."
 }

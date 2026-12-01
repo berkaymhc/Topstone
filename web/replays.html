@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Topstone Replay Viewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-dark: #090e1a;
+      --bg-panel: #101827;
+      --bg-card: #172236;
+      --bg-hover: #1e2d46;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-gold: rgba(245, 158, 11, 0.45);
+      --gold: #f59e0b;
+      --blue: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at top center, #131f38 0%, var(--bg-dark) 75%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header.topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: rgba(10, 15, 28, 0.92);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 16px;
+      letter-spacing: 0.3px;
+    }
+    .brand-badge {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.25), rgba(56, 189, 248, 0.2));
+      border: 1px solid var(--border-gold);
+      color: #fde68a;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    .btn:hover:not(:disabled) { background: var(--bg-hover); border-color: rgba(56, 189, 248, 0.45); }
+    .btn:active:not(:disabled) { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      border-color: rgba(56, 189, 248, 0.6);
+    }
+    .btn-gold {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.22));
+      border-color: var(--border-gold);
+      color: #fde68a;
+    }
+
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      min-height: 0;
+    }
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { max-height: 260px; border-right: none; border-bottom: 1px solid var(--border); }
+    }
+
+    .sidebar {
+      background: rgba(16, 24, 39, 0.85);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .sidebar-head {
+      padding: 12px 14px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .match-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .match-item {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(23, 34, 54, 0.72);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .match-item:hover { background: var(--bg-hover); border-color: rgba(148, 163, 184, 0.35); }
+    .match-item.active {
+      background: rgba(2, 132, 199, 0.18);
+      border-color: var(--blue);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+    .match-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .res-pill {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }
+    .res-won { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .res-lost { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .match-vs { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .match-meta { font-size: 11px; color: var(--text-muted); display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+
+    .stage {
+      padding: 16px 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--text-muted);
+      gap: 12px;
+      border: 1px dashed var(--border);
+      border-radius: 14px;
+      background: rgba(16, 24, 39, 0.45);
+    }
+
+    .board-arena {
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, rgba(30, 41, 59, 0.6) 0%, rgba(15, 23, 42, 0.92) 50%, rgba(20, 32, 52, 0.72) 100%);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .player-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: rgba(9, 14, 26, 0.72);
+      border: 1px solid var(--border);
+    }
+    .player-strip.active-turn {
+      border-color: var(--border-gold);
+      box-shadow: inset 0 0 18px rgba(245, 158, 11, 0.08);
+    }
+    .hero-block {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .hero-name { font-size: 14px; font-weight: 700; }
+    .hero-sub { font-size: 11px; color: var(--text-muted); }
+
+    .stat-badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid var(--border);
+    }
+    .badge-hp { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .badge-armor { color: #cbd5e1; border-color: rgba(148, 163, 184, 0.4); }
+    .badge-mana { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.4); }
+    .badge-deck { color: #fde68a; border-color: rgba(245, 158, 11, 0.35); }
+    .badge-weapon { color: #fb923c; border-color: rgba(251, 146, 60, 0.4); }
+
+    .hand-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      min-height: 36px;
+      padding: 4px 2px;
+    }
+    .hand-card {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 8px 0 4px;
+      border-radius: 7px;
+      background: #172338;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: default;
+      max-width: 175px;
+    }
+    .hand-card.created { border-color: rgba(245, 158, 11, 0.55); }
+    .hand-card.hidden-card {
+      width: 24px;
+      padding: 0;
+      justify-content: center;
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      border-color: rgba(148, 163, 184, 0.35);
+      color: #64748b;
+    }
+    .hand-card.hidden-card.created {
+      width: auto;
+      padding: 0 7px 0 4px;
+      color: #fde68a;
+    }
+    .cost-orb {
+      min-width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, #0ea5e9, #0369a1);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .tile-mini {
+      width: 22px;
+      height: 22px;
+      border-radius: 4px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .hand-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .board-row {
+      min-height: 82px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px;
+      border-radius: 12px;
+      background: rgba(10, 16, 29, 0.5);
+      border: 1px solid rgba(148, 163, 184, 0.08);
+    }
+    .minion-card {
+      width: 112px;
+      border-radius: 10px;
+      background: var(--bg-card);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      overflow: hidden;
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+      position: relative;
+      transition: transform 0.12s;
+    }
+    .minion-card.taunt { border-color: #cbd5e1; box-shadow: 0 0 0 2px rgba(203, 213, 225, 0.35); }
+    .minion-card.divine { border-color: #facc15; box-shadow: 0 0 12px rgba(250, 204, 21, 0.3); }
+    .minion-art {
+      width: 100%;
+      height: 44px;
+      object-fit: cover;
+      display: block;
+      background: #0f172a;
+    }
+    .minion-body {
+      padding: 4px 6px 6px;
+      text-align: center;
+    }
+    .minion-name {
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 4px;
+    }
+    .minion-stats {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    .stat-atk { color: #fbbf24; }
+    .stat-hp { color: #f87171; }
+    .board-empty { font-size: 11px; color: rgba(148, 163, 184, 0.45); letter-spacing: 0.4px; }
+
+    .event-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: linear-gradient(90deg, rgba(2, 132, 199, 0.16), rgba(245, 158, 11, 0.16));
+      border: 1px solid rgba(56, 189, 248, 0.32);
+    }
+    .event-main { display: flex; align-items: center; gap: 10px; }
+    .turn-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid var(--border-gold);
+      color: #fde68a;
+      font-size: 12px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .event-text { font-size: 14px; font-weight: 700; }
+    .event-type { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; }
+
+    .controls-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+    }
+    .transport-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .transport-btns { display: flex; align-items: center; gap: 6px; }
+    .scrubber {
+      width: 100%;
+      accent-color: var(--blue);
+      cursor: pointer;
+    }
+    .turn-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .turn-jump {
+      padding: 4px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(23, 34, 54, 0.8);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .turn-jump.active, .turn-jump:hover {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--blue);
+      color: var(--text);
+    }
+
+    .timeline-log {
+      max-height: 190px;
+      overflow-y: auto;
+      border-radius: 12px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .log-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      cursor: pointer;
+      color: var(--text-muted);
+    }
+    .log-row:hover { background: rgba(30, 45, 70, 0.65); color: var(--text); }
+    .log-row.active { background: rgba(2, 132, 199, 0.22); color: var(--text); font-weight: 600; }
+
+    #hoverPreview {
+      position: fixed;
+      pointer-events: none;
+      z-index: 100;
+      display: none;
+      width: 190px;
+      border-radius: 10px;
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.8));
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>🛡️ Topstone</span>
+      <span class="brand-badge" data-i18n="replay.title">Topstone Replay Viewer</span>
+    </div>
+    <div class="top-actions">
+      <label class="btn" style="cursor:pointer;">
+        <span>📥</span>
+        <span data-i18n="replay.import_json">Import Replay JSON</span>
+        <input type="file" id="importInput" accept=".json,application/json" hidden />
+      </label>
+      <button id="btnExport" class="btn btn-gold" disabled>
+        <span>📤</span>
+        <span data-i18n="replay.export_json">Share / Export JSON</span>
+      </button>
+      <a href="/" class="btn btn-primary" data-i18n="replay.back_hud">Live HUD</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span data-i18n="replay.matches">Recorded Matches</span>
+        <span id="matchCount">0</span>
+      </div>
+      <div id="matchList" class="match-list"></div>
+    </aside>
+
+    <main class="stage">
+      <div id="emptyStage" class="empty-state">
+        <div style="font-size: 32px;">🎬</div>
+        <div id="emptyPrompt" data-i18n="replay.select_prompt">Select a match from the left sidebar or import a shared replay JSON.</div>
+      </div>
+
+      <div id="viewerContainer" style="display: none; flex-direction: column; gap: 14px;">
+        <div class="board-arena">
+          <!-- Opponent Hero + Hand -->
+          <div id="oppStrip" class="player-strip">
+            <div class="hero-block">
+              <img id="oppHeroImg" class="tile-mini" style="width:36px;height:36px;border-radius:8px;" alt="" />
+              <div>
+                <div id="oppName" class="hero-name">Opponent</div>
+                <div id="oppClass" class="hero-sub">Class</div>
+              </div>
+            </div>
+            <div class="stat-badges">
+              <span id="oppHp" class="badge badge-hp">❤️ 30</span>
+              <span id="oppArmor" class="badge badge-armor" style="display:none;">🛡️ 0</span>
+              <span id="oppWeapon" class="badge badge-weapon" style="display:none;">⚔️</span>
+              <span id="oppDeck" class="badge badge-deck">🃏 30</span>
+            </div>
+          </div>
+          <div id="oppHand" class="hand-row"></div>
+
+          <!-- Opponent Board -->
+          <div id="oppBoard" class="board-row"></div>
+
+          <!-- Center Event Banner -->
+          <div class="event-banner">
+            <div class="event-main">
+              <span id="turnBadge" class="turn-pill">Turn 1</span>
+              <img id="eventCardImg" class="tile-mini" style="width:30px;height:30px;display:none;" alt="" />
+              <div>
+                <div id="eventSummary" class="event-text">-</div>
+                <div id="eventActor" class="event-type">-</div>
+              </div>
+            </div>
+            <span id="matchResultPill" class="res-pill res-won">VICTORY</span>
+          </div>
+
+          <!-- Friendly Board -->
+          <div id="friendlyBoard" class="board-row"></div>
+
+          <!-- Friendly Hand + Hero -->
+          <div id="friendlyHand" class="hand-row"></div>
+          <div id="friendlyStrip" class="player-strip">
+            <div class="hero-block">
+              <img id="friendlyHeroImg" class="tile-mini" style="width:36px;height:36px;border-radius:8px;" alt="" />
+              <div>
+                <div id="friendlyName" class="hero-name">Player</div>
+                <div id="friendlyDeckName" class="hero-sub">Deck</div>
+              </div>
+            </div>
+            <div class="stat-badges">
+              <span id="friendlyMana" class="badge badge-mana">💎 0/0</span>
+              <span id="friendlyHp" class="badge badge-hp">❤️ 30</span>
+              <span id="friendlyArmor" class="badge badge-armor" style="display:none;">🛡️ 0</span>
+              <span id="friendlyWeapon" class="badge badge-weapon" style="display:none;">⚔️</span>
+              <span id="friendlyDeck" class="badge badge-deck">🃏 30</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-panel">
+          <div class="transport-row">
+            <div class="transport-btns">
+              <button id="btnFirst" class="btn" title="Start">⏮</button>
+              <button id="btnPrev" class="btn" title="Previous">◀</button>
+              <button id="btnPlayPause" class="btn btn-primary">▶ <span data-i18n="replay.play">Play</span></button>
+              <button id="btnNext" class="btn" title="Next">▶</button>
+              <button id="btnLast" class="btn" title="End">⏭</button>
+            </div>
+            <div class="transport-btns">
+              <span id="stepLabel" style="font-size:12px;font-weight:700;color:var(--text-muted);">Step 0/0</span>
+              <select id="speedSelect" class="btn" style="padding:5px 8px;">
+                <option value="1200">1x</option>
+                <option value="600">2x</option>
+                <option value="300">4x</option>
+              </select>
+            </div>
+          </div>
+          <input id="scrubber" type="range" class="scrubber" min="0" max="0" value="0" />
+          <div id="turnPills" class="turn-pills"></div>
+        </div>
+
+        <div id="timelineLog" class="timeline-log"></div>
+      </div>
+    </main>
+  </div>
+
+  <img id="hoverPreview" alt="" />
+
+  <script>
+    let i18nStrings = {};
+    let replaysList = [];
+    let currentReplay = null;
+    let currentIndex = 0;
+    let playTimer = null;
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function t(key, fallback, vars) {
+      let s = i18nStrings[key] || fallback || key;
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) {
+          s = s.split(`{${k}}`).join(String(v));
+        }
+      }
+      return s;
+    }
+
+    function applyTranslations() {
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const k = el.getAttribute("data-i18n");
+        if (i18nStrings[k]) el.textContent = i18nStrings[k];
+      });
+    }
+
+    function loadTranslations() {
+      return fetch("/api/i18n")
+        .then(r => r.json())
+        .then(d => {
+          if (d && d.strings) {
+            i18nStrings = d.strings;
+            document.documentElement.lang = (d.locale || "en").slice(0, 2);
+            applyTranslations();
+          }
+        })
+        .catch(() => {});
+    }
+
+    function stopPlayback() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+      const btn = document.getElementById("btnPlayPause");
+      if (btn) btn.innerHTML = `▶ <span>${esc(t("replay.play", "Play"))}</span>`;
+    }
+
+    function startPlayback() {
+      if (!currentReplay || !currentReplay.frames || !currentReplay.frames.length) return;
+      stopPlayback();
+      if (currentIndex >= currentReplay.frames.length - 1) {
+        currentIndex = 0;
+        renderFrame();
+      }
+      const ms = parseInt(document.getElementById("speedSelect").value, 10) || 1200;
+      const btn = document.getElementById("btnPlayPause");
+      if (btn) btn.innerHTML = `⏸ <span>${esc(t("replay.pause", "Pause"))}</span>`;
+      playTimer = setInterval(() => {
+        if (!currentReplay || currentIndex >= currentReplay.frames.length - 1) {
+          stopPlayback();
+          return;
+        }
+        currentIndex += 1;
+        renderFrame();
+      }, ms);
+    }
+
+    function togglePlay() {
+      if (playTimer) stopPlayback();
+      else startPlayback();
+    }
+
+    function formatDate(ts) {
+      if (!ts) return "";
+      try {
+        return new Date(ts * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      } catch { return ""; }
+    }
+
+    function attachPreview(el, cid) {
+      if (!cid) return;
+      const prev = document.getElementById("hoverPreview");
+      el.addEventListener("mouseenter", e => {
+        prev.src = `https://art.hearthstonejson.com/v1/render/latest/enUS/256x/${cid}.png`;
+        prev.style.display = "block";
+        movePreview(e);
+      });
+      el.addEventListener("mousemove", movePreview);
+      el.addEventListener("mouseleave", () => { prev.style.display = "none"; });
+    }
+
+    function movePreview(e) {
+      const prev = document.getElementById("hoverPreview");
+      if (prev.style.display !== "block") return;
+      const x = Math.min(window.innerWidth - 205, e.clientX + 16);
+      const y = Math.max(12, Math.min(window.innerHeight - 290, e.clientY - 120));
+      prev.style.left = x + "px";
+      prev.style.top = y + "px";
+    }
+
+    async function fetchReplays(selectId = null) {
+      try {
+        const res = await fetch("/api/replays");
+        const data = await res.json();
+        replaysList = data.replays || [];
+        renderSidebar();
+        const urlId = new URLSearchParams(window.location.search).get("id");
+        const target = selectId || urlId || (replaysList[0] && replaysList[0].id);
+        if (target) await loadReplay(target);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function renderSidebar() {
+      const list = document.getElementById("matchList");
+      document.getElementById("matchCount").textContent = String(replaysList.length);
+      if (!replaysList.length) {
+        list.innerHTML = `<div style="padding:16px;font-size:12px;color:var(--text-muted);text-align:center;">${esc(t("replay.no_matches", "No match replays recorded yet."))}</div>`;
+        return;
+      }
+      list.innerHTML = replaysList.map(r => {
+        const p = r.player || {};
+        const o = r.opponent || {};
+        const isWin = r.result === "WON";
+        const active = currentReplay && currentReplay.id === r.id ? "active" : "";
+        return `
+          <div class="match-item ${active}" data-id="${esc(r.id)}">
+            <div class="match-row-top">
+              <div class="match-vs">${esc(p.hero_class || "?")} vs ${esc(o.hero_class || "?")} (${esc(o.name || "Opponent")})</div>
+              <span class="res-pill ${isWin ? "res-won" : "res-lost"}">${esc(isWin ? t("replay.won", "VICTORY") : t("replay.lost", "DEFEAT"))}</span>
+            </div>
+            <div class="match-meta">
+              <span>${esc(p.deck_name || "Deck")}</span>
+              <span>${esc(t("replay.turn", "Turn {turn}", { turn: r.turns || 0 }))} • ${esc(formatDate(r.created_at))}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+      list.querySelectorAll(".match-item").forEach(el => {
+        el.addEventListener("click", () => loadReplay(el.getAttribute("data-id")));
+      });
+    }
+
+    async function loadReplay(id) {
+      stopPlayback();
+      const res = await fetch(`/api/replay/${encodeURIComponent(id)}`);
+      if (!res.ok) return;
+      currentReplay = await res.json();
+      currentIndex = 0;
+      document.getElementById("emptyStage").style.display = "none";
+      document.getElementById("viewerContainer").style.display = "flex";
+      document.getElementById("btnExport").disabled = false;
+      history.replaceState(null, "", `?id=${encodeURIComponent(id)}`);
+      renderSidebar();
+      buildTurnControls();
+      buildTimeline();
+      renderFrame();
+    }
+
+    function buildTurnControls() {
+      const frames = currentReplay.frames || [];
+      const scrubber = document.getElementById("scrubber");
+      scrubber.max = String(Math.max(0, frames.length - 1));
+      scrubber.value = "0";
+
+      const seenTurns = new Map();
+      frames.forEach((f, idx) => {
+        const tr = f.turn || 0;
+        if (!seenTurns.has(tr)) seenTurns.set(tr, idx);
+      });
+      const pills = document.getElementById("turnPills");
+      pills.innerHTML = Array.from(seenTurns.entries()).map(([tr, idx]) => {
+        const label = tr === 0 ? "M" : `T${tr}`;
+        return `<button class="turn-jump" data-idx="${idx}" data-turn="${tr}">${label}</button>`;
+      }).join("");
+      pills.querySelectorAll(".turn-jump").forEach(btn => {
+        btn.addEventListener("click", () => {
+          stopPlayback();
+          currentIndex = parseInt(btn.getAttribute("data-idx"), 10) || 0;
+          renderFrame();
+        });
+      });
+    }
+
+    function buildTimeline() {
+      const log = document.getElementById("timelineLog");
+      const frames = currentReplay.frames || [];
+      log.innerHTML = frames.map((f, idx) => {
+        const tr = f.turn === 0 ? "M" : `T${f.turn}`;
+        const who = f.actor === "opponent" ? "🔴" : "🔵";
+        return `
+          <div class="log-row" data-idx="${idx}">
+            <span>${who} <b>${tr}</b> — ${esc(f.summary)}</span>
+            <span style="font-size:11px;opacity:0.7;">${esc(f.event_type)}</span>
+          </div>
+        `;
+      }).join("");
+      log.querySelectorAll(".log-row").forEach(row => {
+        row.addEventListener("click", () => {
+          stopPlayback();
+          currentIndex = parseInt(row.getAttribute("data-idx"), 10) || 0;
+          renderFrame();
+        });
+      });
+    }
+
+    function renderMinions(containerId, minions) {
+      const el = document.getElementById(containerId);
+      if (!minions || !minions.length) {
+        el.innerHTML = `<span class="board-empty">—</span>`;
+        return;
+      }
+      el.innerHTML = "";
+      minions.forEach(m => {
+        const card = document.createElement("div");
+        card.className = "minion-card" + (m.taunt ? " taunt" : "") + (m.divine_shield ? " divine" : "");
+        const cid = m.card_id || "";
+        const imgHtml = cid ? `<img class="minion-art" src="/api/tile/${esc(cid)}.jpg" alt="" onerror="this.style.display='none'" />` : "";
+        card.innerHTML = `
+          ${imgHtml}
+          <div class="minion-body">
+            <div class="minion-name">${esc(m.name || cid || "Minion")}</div>
+            <div class="minion-stats">
+              <span class="stat-atk">⚔️${m.atk ?? 0}</span>
+              <span class="stat-hp">❤️${m.hp ?? 0}</span>
+            </div>
+          </div>
+        `;
+        attachPreview(card, cid);
+        el.appendChild(card);
+      });
+    }
+
+    function renderHand(containerId, cards, isOpponent) {
+      const el = document.getElementById(containerId);
+      el.innerHTML = "";
+      (cards || []).forEach(c => {
+        const cid = c.card_id || "";
+        const div = document.createElement("div");
+        const isKnown = Boolean(cid);
+        if (!isKnown && isOpponent) {
+          div.className = "hand-card hidden-card" + (c.is_created ? " created" : "");
+          if (c.creator_cid) {
+            div.innerHTML = `<img class="tile-mini" src="/api/tile/${esc(c.creator_cid)}.jpg" alt="" /><span>🎁</span>`;
+            attachPreview(div, c.creator_cid);
+          } else {
+            div.textContent = c.is_created ? "🎁" : "🂠";
+          }
+        } else {
+          div.className = "hand-card" + (c.is_created ? " created" : "");
+          div.innerHTML = `
+            <span class="cost-orb">${c.cost ?? 0}</span>
+            ${cid ? `<img class="tile-mini" src="/api/tile/${esc(cid)}.jpg" alt="" onerror="this.style.display='none'" />` : ""}
+            <span class="hand-title">${esc(c.name || cid || "Card")}</span>
+            ${c.is_created ? `<span title="Created">🎁</span>` : ""}
+          `;
+          attachPreview(div, cid);
+        }
+        el.appendChild(div);
+      });
+    }
+
+    function renderFrame() {
+      if (!currentReplay || !currentReplay.frames || !currentReplay.frames.length) return;
+      const frames = currentReplay.frames;
+      currentIndex = Math.max(0, Math.min(currentIndex, frames.length - 1));
+      const frame = frames[currentIndex];
+      const b = frame.board || {};
+      const p = currentReplay.player || {};
+      const o = currentReplay.opponent || {};
+
+      // Heroes & meta
+      document.getElementById("oppName").textContent = o.name || "Opponent";
+      document.getElementById("oppClass").textContent = [o.hero_class, o.archetype].filter(Boolean).join(" • ");
+      const oppHeroImg = document.getElementById("oppHeroImg");
+      if (o.hero_card_id) { oppHeroImg.src = `/api/tile/${o.hero_card_id}.jpg`; oppHeroImg.style.display = "block"; }
+      else { oppHeroImg.style.display = "none"; }
+
+      document.getElementById("friendlyName").textContent = p.name || "Player";
+      document.getElementById("friendlyDeckName").textContent = [p.hero_class, p.deck_name].filter(Boolean).join(" • ");
+      const frHeroImg = document.getElementById("friendlyHeroImg");
+      if (p.hero_card_id) { frHeroImg.src = `/api/tile/${p.hero_card_id}.jpg`; frHeroImg.style.display = "block"; }
+      else { frHeroImg.style.display = "none"; }
+
+      // Stats
+      document.getElementById("oppHp").textContent = `❤️ ${b.opponent_hp ?? 30}`;
+      const oppArm = document.getElementById("oppArmor");
+      if ((b.opponent_armor || 0) > 0) { oppArm.style.display = "inline-flex"; oppArm.textContent = `🛡️ ${b.opponent_armor}`; }
+      else { oppArm.style.display = "none"; }
+      const oppWep = document.getElementById("oppWeapon");
+      if (b.opponent_weapon && b.opponent_weapon.name) { oppWep.style.display = "inline-flex"; oppWep.textContent = `⚔️ ${b.opponent_weapon.atk}/${b.opponent_weapon.durability}`; }
+      else { oppWep.style.display = "none"; }
+      document.getElementById("oppDeck").textContent = `🃏 ${b.opponent_deck_size ?? 0}`;
+
+      document.getElementById("friendlyMana").textContent = `💎 ${b.friendly_mana ?? 0}/${b.friendly_max_mana ?? 0}`;
+      document.getElementById("friendlyHp").textContent = `❤️ ${b.friendly_hp ?? 30}`;
+      const frArm = document.getElementById("friendlyArmor");
+      if ((b.friendly_armor || 0) > 0) { frArm.style.display = "inline-flex"; frArm.textContent = `🛡️ ${b.friendly_armor}`; }
+      else { frArm.style.display = "none"; }
+      const frWep = document.getElementById("friendlyWeapon");
+      if (b.friendly_weapon && b.friendly_weapon.name) { frWep.style.display = "inline-flex"; frWep.textContent = `⚔️ ${b.friendly_weapon.atk}/${b.friendly_weapon.durability}`; }
+      else { frWep.style.display = "none"; }
+      document.getElementById("friendlyDeck").textContent = `🃏 ${b.friendly_deck_size ?? 0}`;
+
+      // Active highlight
+      document.getElementById("friendlyStrip").classList.toggle("active-turn", frame.active === "friendly");
+      document.getElementById("oppStrip").classList.toggle("active-turn", frame.active === "opponent");
+
+      // Hands & Minions
+      renderHand("oppHand", b.opponent_hand, true);
+      renderMinions("oppBoard", b.opponent_minions);
+      renderMinions("friendlyBoard", b.friendly_minions);
+      renderHand("friendlyHand", b.friendly_hand, false);
+
+      // Center Event Banner
+      document.getElementById("turnBadge").textContent = frame.turn === 0
+        ? t("replay.mulligan", "Mulligan")
+        : t("replay.turn", "Turn {turn}", { turn: frame.turn });
+      document.getElementById("eventSummary").textContent = frame.summary || "-";
+      document.getElementById("eventActor").textContent = `${frame.actor || "system"} • ${frame.event_type || "event"}`;
+      const evImg = document.getElementById("eventCardImg");
+      if (frame.card_id) { evImg.src = `/api/tile/${frame.card_id}.jpg`; evImg.style.display = "block"; }
+      else { evImg.style.display = "none"; }
+
+      const isWin = currentReplay.result === "WON";
+      const resEl = document.getElementById("matchResultPill");
+      resEl.className = `res-pill ${isWin ? "res-won" : "res-lost"}`;
+      resEl.textContent = isWin ? t("replay.won", "VICTORY") : t("replay.lost", "DEFEAT");
+
+      // Controls
+      document.getElementById("scrubber").value = String(currentIndex);
+      document.getElementById("stepLabel").textContent = t("replay.step", "Step {cur}/{total}", {
+        cur: currentIndex + 1,
+        total: frames.length,
+      });
+
+      document.querySelectorAll(".turn-jump").forEach(btn => {
+        btn.classList.toggle("active", parseInt(btn.getAttribute("data-turn"), 10) === frame.turn);
+      });
+      const rows = document.querySelectorAll(".log-row");
+      rows.forEach((row, idx) => {
+        row.classList.toggle("active", idx === currentIndex);
+        if (idx === currentIndex) row.scrollIntoView({ block: "nearest" });
+      });
+    }
+
+    document.getElementById("btnFirst").addEventListener("click", () => { stopPlayback(); currentIndex = 0; renderFrame(); });
+    document.getElementById("btnLast").addEventListener("click", () => {
+      stopPlayback();
+      if (currentReplay && currentReplay.frames) currentIndex = currentReplay.frames.length - 1;
+      renderFrame();
+    });
+    document.getElementById("btnPrev").addEventListener("click", () => { stopPlayback(); currentIndex -= 1; renderFrame(); });
+    document.getElementById("btnNext").addEventListener("click", () => { stopPlayback(); currentIndex += 1; renderFrame(); });
+    document.getElementById("btnPlayPause").addEventListener("click", togglePlay);
+    document.getElementById("speedSelect").addEventListener("change", () => {
+      if (playTimer) startPlayback();
+    });
+    document.getElementById("scrubber").addEventListener("input", e => {
+      stopPlayback();
+      currentIndex = parseInt(e.target.value, 10) || 0;
+      renderFrame();
+    });
+
+    document.getElementById("btnExport").addEventListener("click", () => {
+      if (!currentReplay) return;
+      const blob = new Blob([JSON.stringify(currentReplay, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${currentReplay.id || "topstone_replay"}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+
+    document.getElementById("importInput").addEventListener("change", async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const json = JSON.parse(text);
+        const res = await fetch("/api/replays/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(json),
+        });
+        const data = await res.json();
+        if (res.ok && data.replay && data.replay.id) {
+          await fetchReplays(data.replay.id);
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        e.target.value = "";
+      }
+    });
+
+    document.addEventListener("keydown", e => {
+      if (e.key === "ArrowLeft") { stopPlayback(); currentIndex -= 1; renderFrame(); }
+      else if (e.key === "ArrowRight") { stopPlayback(); currentIndex += 1; renderFrame(); }
+      else if (e.key === " " && document.activeElement.tagName !== "BUTTON" && document.activeElement.tagName !== "SELECT") {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
+
+    loadTranslations().finally(() => fetchReplays());
+  </script>
+</body>
+</html>

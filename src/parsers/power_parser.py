@@ -144,9 +144,14 @@ class PowerParser:
             if eid in self.seen_friendly_draw_entities:
                 return
             self.seen_friendly_draw_entities.add(eid)
+        self.seen_friendly_cards.add(card_id) if hasattr(self, "seen_friendly_cards") else None
         self.state.card_drawn_by_friendly(card_id)
         if hasattr(self.state, "quests_mgr"):
             self.state.quests_mgr.on_card_drawn(1, is_friendly=True)
+        if not self.state.mulligan_active and self.state.turn > 0:
+            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+            cname = cinfo.get("name", card_id) if cinfo else card_id
+            self._record_replay("draw", f"Drew {cname}", actor="friendly", card_id=card_id)
 
     def _get_weapon_info(self, eid: Optional[int]) -> Optional[Dict[str, Any]]:
         if not eid or eid not in self.entities:
@@ -170,7 +175,8 @@ class PowerParser:
             "rarity": cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
         }
 
-    def _build_discover_context(self) -> Dict[str, Any]:
+    def _collect_live_board(self) -> Dict[str, Any]:
+        """Collects live board minions, hero HP/armor, and weapons once for both Discover & Replay."""
         f_weid = self.friendly_weapon_eid
         o_weid = self.opponent_weapon_eid
         if not f_weid or not o_weid:
@@ -180,26 +186,6 @@ class PowerParser:
                         f_weid = e.get("id")
                     elif e.get("controller") == self.state.opponent_id and not o_weid:
                         o_weid = e.get("id")
-        
-        attachments = {}
-        if hasattr(self, "current_discover_eids") and self.current_discover_eids:
-            for deid in self.current_discover_eids:
-                dent = self._get_entity(deid)
-                dcid = dent.get("card_id", "")
-                gift_cid = dent.get("dark_gift_cid", "")
-                gift_eid = dent.get("dark_gift_eid")
-                if not gift_cid and gift_eid:
-                    gent = self._get_entity(gift_eid)
-                    gift_cid = gent.get("card_id", "")
-                gift_name = dent.get("dark_gift_name", "")
-                if not gift_name and gift_cid:
-                    cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
-                    gift_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
-                if gift_cid:
-                    att_info = {"card_id": gift_cid, "name": gift_name}
-                    if dcid:
-                        attachments[dcid] = att_info
-                    attachments[str(deid)] = att_info
 
         friendly_minions = []
         opponent_minions = []
@@ -226,8 +212,9 @@ class PowerParser:
                 dmg = int(e.get("damage", 0) or 0)
                 m_data = {
                     "eid": e.get("id"),
+                    "pos": int(e.get("zone_position", 0) or 0),
                     "card_id": ecid,
-                    "name": e.get("name", ""),
+                    "name": e.get("name", "") or (ci.get("name", "") if ci else ""),
                     "atk": atk,
                     "health": max(0, max_hp - dmg),
                     "max_health": max_hp,
@@ -252,14 +239,12 @@ class PowerParser:
                     opponent_hero_max_hp = max_hp
                     opponent_hero_armor = armor
 
+        friendly_minions.sort(key=lambda m: (m["pos"], m["eid"] or 0))
+        opponent_minions.sort(key=lambda m: (m["pos"], m["eid"] or 0))
+
         return {
-            "source_cid": getattr(self, "current_discover_source_cid", ""),
-            "source_name": getattr(self, "current_discover_source_name", ""),
             "friendly_weapon": self._get_weapon_info(f_weid),
             "opponent_weapon": self._get_weapon_info(o_weid),
-            "recent_hand_cards": list(getattr(self, "recent_friendly_hand_cards", [])),
-            "recent_summons": list(getattr(self, "recent_friendly_summons", [])),
-            "attachments": attachments,
             "friendly_minions": friendly_minions,
             "opponent_minions": opponent_minions,
             "friendly_hero_hp": friendly_hero_hp,
@@ -268,6 +253,127 @@ class PowerParser:
             "opponent_hero_hp": opponent_hero_hp,
             "opponent_hero_max_hp": opponent_hero_max_hp,
             "opponent_hero_armor": opponent_hero_armor,
+        }
+
+    def _build_replay_snapshot(self) -> Dict[str, Any]:
+        board = self._collect_live_board()
+        f_hand = [
+            {
+                "card_id": c.get("card_id", ""),
+                "name": c.get("name", ""),
+                "cost": int(c.get("cost", 0) or 0),
+                "is_created": bool(c.get("is_created", False)),
+            }
+            for c in getattr(self.state, "player_hand_cards", [])
+        ]
+        o_hand = [
+            {
+                "card_id": c.get("card_id", ""),
+                "name": c.get("name", ""),
+                "cost": int(c.get("cost", 0) or 0),
+                "is_created": bool(c.get("is_created", False)),
+                "is_coin": bool(c.get("is_coin", False)),
+                "creator_cid": c.get("creator_cid", ""),
+                "creator_name": c.get("creator_name", ""),
+            }
+            for c in getattr(self.state, "opponent_hand_cards", [])
+        ]
+        f_deck = (
+            self.state.friendly_deck_count
+            if self.state.friendly_deck_count is not None
+            else sum(self.state.remaining_deck.values())
+        )
+        return {
+            "friendly_hp": board["friendly_hero_hp"],
+            "friendly_armor": board["friendly_hero_armor"],
+            "friendly_mana": getattr(self.state, "available_mana", 0),
+            "friendly_max_mana": getattr(self.state, "mana_resources", 0),
+            "opponent_hp": board["opponent_hero_hp"],
+            "opponent_armor": board["opponent_hero_armor"],
+            "friendly_weapon": board["friendly_weapon"],
+            "opponent_weapon": board["opponent_weapon"],
+            "friendly_minions": board["friendly_minions"],
+            "opponent_minions": board["opponent_minions"],
+            "friendly_hand": f_hand,
+            "opponent_hand": o_hand,
+            "friendly_deck_size": int(f_deck or 0),
+            "opponent_deck_size": int(getattr(self.state, "opponent_deck_count", 0) or 0),
+        }
+
+    def _record_replay(
+        self,
+        event_type: str,
+        summary: str,
+        actor: str = "friendly",
+        card_id: str = "",
+        target_card_id: str = "",
+    ) -> None:
+        rec = getattr(self.state, "replay_recorder", None)
+        if not rec:
+            return
+        try:
+            rec.record_event(
+                event_type=event_type,
+                summary=summary,
+                actor=actor,
+                card_id=card_id,
+                target_card_id=target_card_id,
+                board_snapshot=self._build_replay_snapshot(),
+                state=self.state,
+            )
+        except Exception:
+            pass
+
+    def _record_opponent_play_replay(self, eid: int, cid: str, cinfo: Optional[Dict[str, Any]] = None) -> None:
+        if not eid or eid in self.seen_opponent_entities:
+            return
+        self.seen_opponent_entities.add(eid)
+        self.state.card_played_by_opponent(cid)
+        if self.state.mulligan_active or self.state.turn <= 0:
+            return
+        ent = self.entities.get(eid, {})
+        info = cinfo or (self.card_db.get_by_id(cid) if (cid and self.card_db) else None)
+        opp_cname = (info.get("name") if info else None) or ent.get("name", "") or cid or "Card"
+        self._record_replay("play", f"Played {opp_cname}", actor="opponent", card_id=cid)
+
+    def _build_discover_context(self) -> Dict[str, Any]:
+        board = self._collect_live_board()
+        attachments = {}
+        if hasattr(self, "current_discover_eids") and self.current_discover_eids:
+            for deid in self.current_discover_eids:
+                dent = self._get_entity(deid)
+                dcid = dent.get("card_id", "")
+                gift_cid = dent.get("dark_gift_cid", "")
+                gift_eid = dent.get("dark_gift_eid")
+                if not gift_cid and gift_eid:
+                    gent = self._get_entity(gift_eid)
+                    gift_cid = gent.get("card_id", "")
+                gift_name = dent.get("dark_gift_name", "")
+                if not gift_name and gift_cid:
+                    cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                    gift_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                if gift_cid:
+                    att_info = {"card_id": gift_cid, "name": gift_name}
+                    if dcid:
+                        attachments[dcid] = att_info
+                    attachments[str(deid)] = att_info
+
+        return {
+            "source_cid": getattr(self, "current_discover_source_cid", ""),
+            "source_name": getattr(self, "current_discover_source_name", ""),
+            "friendly_weapon": board["friendly_weapon"],
+            "opponent_weapon": board["opponent_weapon"],
+            "recent_hand_cards": list(getattr(self, "recent_friendly_hand_cards", [])),
+            "recent_summons": list(getattr(self, "recent_friendly_summons", [])),
+            "attachments": attachments,
+            "friendly_minions": board["friendly_minions"],
+            "opponent_minions": board["opponent_minions"],
+            "friendly_hero_hp": board["friendly_hero_hp"],
+            "friendly_hero_max_hp": board["friendly_hero_max_hp"],
+            "friendly_hero_armor": board["friendly_hero_armor"],
+            "opponent_hero_hp": board["opponent_hero_hp"],
+            "opponent_hero_max_hp": board["opponent_hero_max_hp"],
+            "opponent_hero_armor": board["opponent_hero_armor"],
             "cthun_abilities": list(getattr(self.state, "friendly_cthun_abilities", [])),
         }
 
@@ -523,6 +629,8 @@ class PowerParser:
             else:
                 self._refresh_active_deck()
             self.state.reset_for_new_game()
+            if hasattr(self.state, "replay_recorder") and self.state.replay_recorder:
+                self.state.replay_recorder.start_match(self.state)
             self.entities.clear()
             self.hero_entity_to_player.clear()
             self.seen_opponent_entities.clear()
@@ -949,9 +1057,7 @@ class PowerParser:
                             if sval in ("PLAY", "SECRET") and cid_val:
                                 cinfo = self.card_db.get_by_id(cid_val) if self.card_db else None
                                 if self._is_real_playable_card(cid_val, cinfo):
-                                    if self.current_entity_id not in self.seen_opponent_entities:
-                                        self.seen_opponent_entities.add(self.current_entity_id)
-                                        self.state.card_played_by_opponent(cid_val)
+                                    self._record_opponent_play_replay(self.current_entity_id, cid_val, cinfo)
                                     cid_lower = cid_val.lower()
                                     if cid_lower in ("be_013t1", "be_013t2", "be_013t3", "be_013t4", "be_013t6"):
                                         self.state.record_cthun_ability(cid_val, is_friendly=False)
@@ -1281,12 +1387,12 @@ class PowerParser:
                     # Tokens (Fleeing Ur'zul vb.) ve Başlangıç kahramanları ASLA oynanmış kart değildir!
                     if ezone in ("PLAY", "SECRET"):
                         is_from_hand = (ent.get("zone") == "HAND") or ("zone=HAND" in estr)
-                        if is_from_hand and eid and eid not in self.seen_opponent_entities:
-                            self.seen_opponent_entities.add(eid)
-                            self.state.card_played_by_opponent(cid)
                         if eid:
                             self.state.opponent_card_removed_from_hand(eid)
                             self.state.remove_opponent_deck_card(eid)
+                            self._sync_opponent_hand_now()
+                        if is_from_hand and eid and eid not in self.seen_opponent_entities:
+                            self._record_opponent_play_replay(eid, cid, cinfo)
                     elif ezone == "DECK":
                         self.state.record_opponent_deck_card(eid, cid, creator_name=ent.get("creator_name", ""))
                     elif ezone == "HAND":
@@ -1303,7 +1409,7 @@ class PowerParser:
             else:
                 self.state.record_fatigue(is_friendly=True)
 
-        # 6. BLOCK_START BlockType=ATTACK (Saldırı başladığında Discover kapanır)
+        # 6. BLOCK_START BlockType=ATTACK (Saldırı başladığında Discover kapanır + Replay kaydedilir)
         if "BLOCK_START BlockType=ATTACK" in line:
             if getattr(self.state, "discover_active", False):
                 self.in_discover_choices = False
@@ -1311,6 +1417,25 @@ class PowerParser:
                 if hasattr(self, "current_discover_eids"):
                     self.current_discover_eids.clear()
                 self.state.clear_discover_choices()
+            if "GameState.DebugPrintPower()" in line:
+                m_att = re.search(r'Entity=(\[[^\]]+\]|\S+).*?Target=(\[[^\]]+\]|\S+)', line)
+                if m_att:
+                    att_eid = self._extract_id(m_att.group(1))
+                    tgt_eid = self._extract_id(m_att.group(2))
+                    att_ent = self.entities.get(att_eid, {}) if att_eid else {}
+                    tgt_ent = self.entities.get(tgt_eid, {}) if tgt_eid else {}
+                    att_cid = att_ent.get("card_id", "") or (self._extract_card_id(m_att.group(1)) or "")
+                    tgt_cid = tgt_ent.get("card_id", "") or (self._extract_card_id(m_att.group(2)) or "")
+                    att_name = att_ent.get("name", "") or (self._extract_entity_name(m_att.group(1)) or att_cid or "Minion")
+                    tgt_name = tgt_ent.get("name", "") or (self._extract_entity_name(m_att.group(2)) or tgt_cid or "Target")
+                    actor = "friendly" if att_ent.get("controller") == self.state.friendly_id else "opponent"
+                    self._record_replay(
+                        "attack",
+                        f"{att_name} → {tgt_name}",
+                        actor=actor,
+                        card_id=att_cid,
+                        target_card_id=tgt_cid,
+                    )
 
         m_play = self.re_block_play.search(line)
         if m_play:
@@ -1337,11 +1462,11 @@ class PowerParser:
                     ent_data = self.entities.get(eid, {})
                     if eid and (eid in self.mulligan_eids or eid in self.seen_friendly_draw_entities or ent_data.get("controller") == self.state.friendly_id):
                         return
-                    if eid and eid not in self.seen_opponent_entities:
-                        self.seen_opponent_entities.add(eid)
-                        self.state.card_played_by_opponent(cid)
                     if eid:
                         self.state.opponent_card_removed_from_hand(eid)
+                        self._sync_opponent_hand_now()
+                    if eid and eid not in self.seen_opponent_entities:
+                        self._record_opponent_play_replay(eid, cid, cinfo)
             return
 
         # 6.5 HIDE_ENTITY (Mulligan veya desteye dönen kartlar)
@@ -1603,6 +1728,8 @@ class PowerParser:
                         else:
                             to_val = 75
                     self.state.turn_timeout = to_val
+                    turn_actor = "friendly" if self.state.active_player_id == self.state.friendly_id else "opponent"
+                    self._record_replay("turn_start", f"Turn {self.state.turn}", actor=turn_actor)
                     self.state.notify()
                 elif val in ("MAIN_END", "FINAL_WRAPUP", "FINAL_GAMEOVER"):
                     self.state.turn_start_time = 0
@@ -1627,6 +1754,8 @@ class PowerParser:
                         else:
                             to_val = 75
                     self.state.turn_timeout = to_val
+                    turn_actor = "friendly" if self.state.active_player_id == self.state.friendly_id else "opponent"
+                    self._record_replay("turn_start", f"Turn {self.state.turn}", actor=turn_actor)
                     self.state.notify()
                 except ValueError:
                     pass
@@ -1661,6 +1790,8 @@ class PowerParser:
                         else:
                             to_val = 75
                     self.state.turn_timeout = to_val
+                    turn_actor = "friendly" if self.state.active_player_id == self.state.friendly_id else "opponent"
+                    self._record_replay("turn_start", f"Turn {self.state.turn}", actor=turn_actor)
                     self.state.notify()
 
             # Mulligan Aşaması Takibi (Firestone)
@@ -1808,6 +1939,9 @@ class PowerParser:
                         self.state.friendly_card_removed_from_hand(eid, val, cid or "")
                         if val in ("PLAY", "GRAVEYARD", "SECRET"):
                             card_info = self.card_db.get_by_id(cid) if cid else None
+                            play_name = (card_info.get("name") if card_info else None) or ent.get("name", "") or cid
+                            if cid and play_name:
+                                self._record_replay("play", f"Played {play_name}", actor="friendly", card_id=cid)
                             if card_info:
                                 cost = card_info.get("cost", 0)
                                 self.state.record_friendly_card_played_mana(cost)
@@ -1948,6 +2082,10 @@ class PowerParser:
                             is_overdrawn=is_overdrawn_card,
                             creator_cid=ent.get("creator_cid", ""),
                         )
+                        if old_zone == "DECK" and not self.state.mulligan_active and self.state.turn > 0:
+                            self._sync_opponent_hand_now()
+                            self._sync_deck_counts_now()
+                            self._record_replay("draw", "Drew a card", actor="opponent")
                     elif old_zone == "HAND" and val != "HAND":
                         if eid == getattr(self, "opponent_coin_eid", None):
                             self.opponent_coin_eid = None
@@ -1956,8 +2094,7 @@ class PowerParser:
                         cinfo = self.card_db.get_by_id(cid) if cid else None
                         is_playable = self._is_real_playable_card(cid, cinfo)
                         if val in ("PLAY", "SECRET") and is_playable and eid not in self.seen_opponent_entities:
-                            self.seen_opponent_entities.add(eid)
-                            self.state.card_played_by_opponent(cid)
+                            self._record_opponent_play_replay(eid, cid, cinfo)
                             if cid:
                                 cname = (cinfo.get("name") or "").lower() if cinfo else ""
                                 if cid == "TIME_005" or cid.startswith("TIME_005t") or "rafaam" in cname:
@@ -2016,11 +2153,11 @@ class PowerParser:
                     if is_friendly:
                         res = "LOST" if val in ("LOST", "CONCEDED") else "WON"
                         self.match_recorded = True
-                        self.state.record_match_result(res)
+                        self.state.record_match_result(res, replay_board=self._build_replay_snapshot())
                         self.state.reset_deck_on_match_end()
                     elif is_opponent:
                         res = "WON" if val in ("LOST", "CONCEDED") else "LOST"
                         self.match_recorded = True
-                        self.state.record_match_result(res)
+                        self.state.record_match_result(res, replay_board=self._build_replay_snapshot())
                         self.state.reset_deck_on_match_end()
                 self.state.notify()

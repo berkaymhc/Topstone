@@ -61,6 +61,37 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.path = "/obs.html"
                 return super().do_GET()
 
+            elif path_only == "/replays" or path_only == "/replays.html":
+                self.path = "/replays.html"
+                return super().do_GET()
+
+            elif path_only == "/api/replays":
+                rec = getattr(game_state, "replay_recorder", None)
+                items = rec.list_replays(limit=100) if rec else []
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps({"replays": items}, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only.startswith("/api/replay/"):
+                raw_id = os.path.basename(path_only).rsplit(".", 1)[0]
+                rec = getattr(game_state, "replay_recorder", None)
+                data = rec.load_replay(raw_id) if rec else None
+                if data is None:
+                    self.send_response(404)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": "Replay not found"}).encode("utf-8"))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only.startswith("/api/tile/"):
                 raw_cid = os.path.basename(path_only).rsplit(".", 1)[0]
                 cid = "".join(ch for ch in raw_cid if ch.isalnum() or ch == "_")
@@ -147,7 +178,8 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             return super().do_GET()
 
         def do_POST(self):
-            if self.path == "/api/select_deck":
+            path_only = self.path.split("?", 1)[0]
+            if path_only == "/api/select_deck":
                 content_len = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_len)
                 try:
@@ -161,6 +193,37 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     self.wfile.write(json.dumps({"success": success}).encode("utf-8"))
                 except Exception as e:
                     self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/replays/import":
+                content_len = int(self.headers.get("Content-Length", 0))
+                if content_len <= 0 or content_len > 8 * 1024 * 1024:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": "Invalid payload size"}).encode("utf-8"))
+                    return
+                body = self.rfile.read(content_len)
+                try:
+                    data = json.loads(body.decode("utf-8"))
+                    rec = getattr(game_state, "replay_recorder", None)
+                    meta = rec.import_replay(data) if rec else None
+                    if meta is None:
+                        self.send_response(400)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"error": "Invalid replay JSON"}).encode("utf-8"))
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": True, "replay": meta}, ensure_ascii=False).encode("utf-8"))
+                except Exception as e:
+                    self.send_response(500)
+                    self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
                 return

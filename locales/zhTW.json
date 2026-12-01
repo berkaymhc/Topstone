@@ -439,5 +439,22 @@
   "tray.show_hide": "顯示 / 最小化懸浮窗",
   "tray.settings": "設定...",
   "tray.copy_obs": "複製 OBS 瀏覽器來源 URL",
-  "tray.exit": "結束 Topstone"
+  "tray.exit": "結束 Topstone",
+  "tray.replays": "對戰重播...",
+  "web.replays_btn": "🎬 重播",
+  "replay.title": "Topstone 重播檢視器",
+  "replay.matches": "已記錄的對戰",
+  "replay.no_matches": "尚無重播。完成一場對戰或匯入分享的 JSON 檔案。",
+  "replay.import_json": "匯入重播 JSON",
+  "replay.export_json": "分享 / 匯出 JSON",
+  "replay.back_hud": "即時 HUD",
+  "replay.turn": "第 {turn} 回合",
+  "replay.mulligan": "起手調度",
+  "replay.won": "勝利",
+  "replay.lost": "落敗",
+  "replay.play": "播放",
+  "replay.pause": "暫停",
+  "replay.speed": "倍速",
+  "replay.step": "步驟 {cur}/{total}",
+  "replay.select_prompt": "在左側選擇一場對戰或匯入重播 JSON。"
 }

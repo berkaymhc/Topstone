@@ -439,5 +439,22 @@
   "tray.show_hide": "แสดง / ย่อโอเวอร์เลย์",
   "tray.settings": "การตั้งค่า...",
   "tray.copy_obs": "คัดลอก URL สำหรับ OBS",
-  "tray.exit": "ออกจาก Topstone"
+  "tray.exit": "ออกจาก Topstone",
+  "tray.replays": "รีเพลย์แมตช์...",
+  "web.replays_btn": "🎬 รีเพลย์",
+  "replay.title": "ตัวเล่นรีเพลย์ Topstone",
+  "replay.matches": "แมตช์ที่บันทึกไว้",
+  "replay.no_matches": "ยังไม่มีรีเพลย์ เล่นให้จบแมตช์หรือนำเข้าไฟล์ JSON ที่แชร์",
+  "replay.import_json": "นำเข้า JSON",
+  "replay.export_json": "แชร์ / ส่งออก JSON",
+  "replay.back_hud": "HUD สด",
+  "replay.turn": "เทิร์น {turn}",
+  "replay.mulligan": "มัลลิแกน",
+  "replay.won": "ชนะ",
+  "replay.lost": "แพ้",
+  "replay.play": "เล่น",
+  "replay.pause": "หยุดชั่วคราว",
+  "replay.speed": "ความเร็ว",
+  "replay.step": "ขั้นตอน {cur}/{total}",
+  "replay.select_prompt": "เลือกแมตช์ทางซ้ายหรือนำเข้าไฟล์รีเพลย์ JSON"
 }

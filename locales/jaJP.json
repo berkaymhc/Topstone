@@ -439,5 +439,22 @@
   "tray.show_hide": "オーバーレイ表示 / 最小化",
   "tray.settings": "設定...",
   "tray.copy_obs": "OBS ブラウザソース URL をコピー",
-  "tray.exit": "Topstone を終了"
+  "tray.exit": "Topstone を終了",
+  "tray.replays": "対戦リプレイ...",
+  "web.replays_btn": "🎬 リプレイ",
+  "replay.title": "Topstone リプレイビューアー",
+  "replay.matches": "記録された対戦",
+  "replay.no_matches": "リプレイがまだありません。対戦を終えるか、共有JSONをインポートしてください。",
+  "replay.import_json": "JSONインポート",
+  "replay.export_json": "共有 / JSON出力",
+  "replay.back_hud": "ライブHUD",
+  "replay.turn": "ターン {turn}",
+  "replay.mulligan": "マリガン",
+  "replay.won": "勝利",
+  "replay.lost": "敗北",
+  "replay.play": "再生",
+  "replay.pause": "一時停止",
+  "replay.speed": "速度",
+  "replay.step": "ステップ {cur}/{total}",
+  "replay.select_prompt": "左のリストから対戦を選ぶか、リプレイJSONを読み込んでください。"
 }

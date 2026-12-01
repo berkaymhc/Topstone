@@ -439,5 +439,22 @@
   "tray.show_hide": "Show / Minimize Overlay",
   "tray.settings": "Settings...",
   "tray.copy_obs": "Copy OBS Browser Source URL",
-  "tray.exit": "Exit Topstone"
+  "tray.exit": "Exit Topstone",
+  "tray.replays": "Match Replays...",
+  "web.replays_btn": "🎬 Replays",
+  "replay.title": "Topstone Replay Viewer",
+  "replay.matches": "Recorded Matches",
+  "replay.no_matches": "No match replays recorded yet. Finish a match to view it here or import a shared JSON replay.",
+  "replay.import_json": "Import Replay JSON",
+  "replay.export_json": "Share / Export JSON",
+  "replay.back_hud": "Live HUD",
+  "replay.turn": "Turn {turn}",
+  "replay.mulligan": "Mulligan",
+  "replay.won": "VICTORY",
+  "replay.lost": "DEFEAT",
+  "replay.play": "Play",
+  "replay.pause": "Pause",
+  "replay.speed": "Speed",
+  "replay.step": "Step {cur}/{total}",
+  "replay.select_prompt": "Select a match from the left sidebar or import a shared replay JSON."
 }

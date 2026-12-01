@@ -439,5 +439,22 @@
   "tray.show_hide": "Mostra / Riduci Overlay",
   "tray.settings": "Impostazioni...",
   "tray.copy_obs": "Copia URL OBS",
-  "tray.exit": "Esci da Topstone"
+  "tray.exit": "Esci da Topstone",
+  "tray.replays": "Replay partite...",
+  "web.replays_btn": "🎬 Replay",
+  "replay.title": "Visualizzatore Replay Topstone",
+  "replay.matches": "Partite registrate",
+  "replay.no_matches": "Nessun replay registrato. Completa una partita o importa un JSON condiviso.",
+  "replay.import_json": "Importa JSON",
+  "replay.export_json": "Condividi / Esporta JSON",
+  "replay.back_hud": "HUD Live",
+  "replay.turn": "Turno {turn}",
+  "replay.mulligan": "Mulligan",
+  "replay.won": "VITTORIA",
+  "replay.lost": "SCONFITTA",
+  "replay.play": "Riproduci",
+  "replay.pause": "Pausa",
+  "replay.speed": "Velocità",
+  "replay.step": "Passo {cur}/{total}",
+  "replay.select_prompt": "Seleziona una partita a sinistra o importa un replay JSON."
 }

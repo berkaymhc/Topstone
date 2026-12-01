@@ -439,5 +439,22 @@
   "tray.show_hide": "Показать / Свернуть оверлей",
   "tray.settings": "Настройки...",
   "tray.copy_obs": "Копировать URL для OBS",
-  "tray.exit": "Выйти из Topstone"
+  "tray.exit": "Выйти из Topstone",
+  "tray.replays": "Повторы матчей...",
+  "web.replays_btn": "🎬 Повторы",
+  "replay.title": "Просмотр повторов Topstone",
+  "replay.matches": "Записанные матчи",
+  "replay.no_matches": "Повторов пока нет. Завершите матч или импортируйте JSON-файл.",
+  "replay.import_json": "Импорт JSON",
+  "replay.export_json": "Поделиться / Экспорт JSON",
+  "replay.back_hud": "Живой HUD",
+  "replay.turn": "Ход {turn}",
+  "replay.mulligan": "Муллиган",
+  "replay.won": "ПОБЕДА",
+  "replay.lost": "ПОРАЖЕНИЕ",
+  "replay.play": "Воспроизвести",
+  "replay.pause": "Пауза",
+  "replay.speed": "Скорость",
+  "replay.step": "Шаг {cur}/{total}",
+  "replay.select_prompt": "Выберите матч слева или импортируйте JSON повтора."
 }

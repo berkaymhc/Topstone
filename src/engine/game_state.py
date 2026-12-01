@@ -34,6 +34,9 @@ class GameState:
         self.turn_advisor = TurnPlayAdvisor(card_db)
         self.stats_mgr = StatsManager(card_db=card_db)
         self.quests_mgr = QuestsManager()
+        from src.engine.replay_recorder import ReplayRecorder
+        self.replay_recorder = ReplayRecorder()
+        self.last_replay_id: Optional[str] = None
         cfg = get_config()
         self.enable_archetype_prediction = cfg.get("overlay", {}).get("enable_archetype_prediction", False)
         self.deck_id: str = ""
@@ -1362,8 +1365,8 @@ class GameState:
 
         self.notify()
 
-    def record_match_result(self, result: str):
-        """Maç bittiğinde sonucu istatistiklere işler ve görevleri günceller."""
+    def record_match_result(self, result: str, replay_board: Optional[Dict[str, Any]] = None):
+        """Maç bittiğinde sonucu istatistiklere işler, replay kaydeder ve görevleri günceller."""
         with self.lock:
             f_cls = self.friendly_hero.get("class", "PRIEST")
             o_cls = self.opponent_hero.get("class", "WARRIOR")
@@ -1377,6 +1380,13 @@ class GameState:
                 cards=getattr(self, "deck_cards_dict", {}),
                 game_mode=getattr(self, "game_mode", "TOURNAMENT")
             )
+            try:
+                if hasattr(self, "replay_recorder") and self.replay_recorder:
+                    self.last_replay_id = self.replay_recorder.finalize_match(
+                        result, state=self, board_snapshot=replay_board
+                    )
+            except Exception:
+                pass
             is_win = (result.upper() in ("WON", "WIN"))
             is_ranked = (getattr(self, "game_mode", "") == "RANKED" or self.game_format != "CASUAL")
             if hasattr(self, "quests_mgr") and self.quests_mgr:

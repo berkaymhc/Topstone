@@ -439,5 +439,22 @@
   "tray.show_hide": "Pokaż / Minimalizuj nakładkę",
   "tray.settings": "Ustawienia...",
   "tray.copy_obs": "Kopiuj URL OBS",
-  "tray.exit": "Zakończ Topstone"
+  "tray.exit": "Zakończ Topstone",
+  "tray.replays": "Powtórki meczów...",
+  "web.replays_btn": "🎬 Powtórki",
+  "replay.title": "Odtwarzacz powtórek Topstone",
+  "replay.matches": "Zapisane mecze",
+  "replay.no_matches": "Brak zapisanych powtórek. Zakończ mecz lub zaimportuj plik JSON.",
+  "replay.import_json": "Importuj JSON",
+  "replay.export_json": "Udostępnij / Eksportuj JSON",
+  "replay.back_hud": "HUD na żywo",
+  "replay.turn": "Tura {turn}",
+  "replay.mulligan": "Wymiana kart",
+  "replay.won": "ZWYCIĘSTWO",
+  "replay.lost": "PORAŻKA",
+  "replay.play": "Odtwórz",
+  "replay.pause": "Pauza",
+  "replay.speed": "Prędkość",
+  "replay.step": "Krok {cur}/{total}",
+  "replay.select_prompt": "Wybierz mecz z listy po lewej lub zaimportuj powtórkę JSON."
 }
