@@ -1,97 +1,90 @@
-# Topstone - Next-Generation Hearthstone Deck Tracker & AI Coach
+# Topstone — Next-Generation Hearthstone Deck Tracker, Analytics & AI Coach
 
 ![Topstone Banner](assets/topstone_logo.png)
 
-Topstone, Hearthstone için geliştirilmiş yeni nesil, bellek enjeksiyonu yapmayan (Memory Injection Free - Log Based), doğrudan oyun ekranına duyarlı (Direct-to-Game Transparent HUD) profesyonel bir Deck Tracker ve Yapay Zeka Karar Destek Asistanıdır.
+Topstone, Hearthstone için geliştirilmiş; bellek enjeksiyonu yapmayan (**Memory Injection Free / Zero-Overwolf**), Blizzard'ın resmi yerel logları (`Power.log`, `Decks.log`, `LoadingScreen.log`) üzerinden çalışan **Direct-to-Game Transparent HUD**, **Maç Replay İzleyici**, **İstatistik & Meta Portalı**, **Koleksiyon/Dust Danışmanı** ve **OBS Yayıncı Stüdyosu** platformudur.
 
-Blizzard'ın resmi log mekanizması (`Power.log`, `Decks.log`, `LoadingScreen.log`) üzerinden sıfır gecikmeyle (Zero Latency) çalışır.
+> **Hızlı Kurulum:** Python veya ek araç kurmadan [GitHub Releases](https://github.com/berkaymhc/Topstone/releases/latest) sayfasından **`Topstone-Setup-v1.2.0.exe`** (Tek Tıkla Kurulum) veya **`Topstone-v1.2.0-win64-portable.zip`** indirip hemen oynayabilirsiniz.
 
 ---
 
 ## 🌟 Öne Çıkan Özellikler
 
 ### 1. Doğrudan Oyun Ekranı Üzerinde HUD (In-Game Direct HUD)
-- **Direct-on-Screen Mulligan Asistanı:** Mulligan ekranında kartların tam tepesinde beliren Kept% (elde tutma) ve Mulligan Impact (kazanma etkisine katkı) rozetleri.
-- **Akıllı Keşfet / Discover Asistanı:** Choose One ve Discover seçim ekranlarında (2, 3 veya 4 kart) beliren anlık sinerji ve kazanma oranı önerisi.
-- **Rakip El Takibi (Opponent Hand Badges):**
-  - **The Coin (🪙):** Rakibin elindeki The Coin slotunu altın sikke ikonuyla anında tanır.
-  - **Açığa Çıkan Kartlar (Revealed/Created):** Rakibin elindeki bilinen kartları minyatür tile ve mana rozetiyle gösterir; üzerine gelindiğinde tam kart önizlemesi açılır.
-  - **Tur ve Oluşturulma İndikatörleri:** Rakibin kartı hangi turda çektiğini veya keşfettiğini / oluşturduğunu (Mulligan `M`, Çekildiği tur `T1..T10`, Hediye `🎁`, Overdrawn `OD`) gösterir.
-- **Dinamik Çekme Olasılığı:** Destedeki her kartın bir sonraki tur çekilme olasılığını anlık hesaplar ve yüzde olarak gösterir (`10%`, `20%` vb.).
+- **Direct-on-Screen Mulligan & Discover Asistanı:** Mulligan ve Discover / Choose One kartlarının tam üzerinde anlık Kept%, Impact, tahta/mana durumu ve dinamik C'Thun (`X/4`) puanlaması.
+- **Rakip El & Yaratılan Kart Takibi (Opponent Hand Badges):**
+  - **The Coin (`🪙`):** Rakibin elindeki The Coin slotunu altın sikke ikonuyla takip eder.
+  - **Oluşturulan Kart Kaynağı & Hover Bilgisi:** Bilinmeyen oluşturulan kartların üzerinde kaynağına ait minyatür portre (veya `🎁` rozeti) gösterir; `ENCHANTMENT` yaratıcıları otomatik ana karta çözümlenir ve üzerine gelindiğinde kart/tur/creator önizlemesi açılır.
+  - **Otomatik Menü Gizleme:** Koleksiyon, Dükkan, Paket Açma ve *Darkmoon Faire Treasures* (`LUCKY_DRAW`) ekranlarında HUD otomatik gizlenir; Windows Sistem Tepsisi (System Tray) üzerinden tek tıkla kontrol edilir.
+- **5 Özel Masaüstü Overlay Teması:** Ayarlar menüsünden anlık değiştirilebilen `Midnight Slate`, `Parchment Gold`, `Emerald Dream`, `Crimson Blood` ve `Tournament Minimal` temaları.
+- **Canlı Rakip Tehdit / Alan Temizliği Uyarısı (`OpponentThreatAdvisor`):** Rakibin bir sonraki tur manasına (`next_mana`), arketip tahminine ve oynadığı kopyalara göre olası AOE / Removal / Burst kartlarını uyarır (`⚠️ Next (5M): Brawl...`).
 
-### 2. Gelişmiş Özel Sayaçlar & Mekanik Takibi
-- **C'Thun Sayacı:** Herald of C'Thun, C'Thun Ritual vb. kartlarla tetiklenen C'Thun yeteneklerini anlık sayar (`X/4`) ve detaylı tooltip ile hangi yeteneklerin tamamlandığını listeler.
-- **Rafaam Sayacı:** Rafaam ve şemaları (schemes) canlı olarak takip edilir.
-- **Starship (Yıldız Gemisi) Takibi:** Fırlatılan ve inşa edilen yıldız gemisi parçalarını takip eder.
-- **Deathrattle & Canlandırma Havuzları:** N'Zoth veya benzeri diriltme kartları için ölen özel minyon havuzlarını takip eder.
-- **Büyü Okulu & Sinerji Işıltıları:** Elinizde veya destenizde sinerji oluşturan kartları altın/mavi ışıltılarla vurgular.
+### 2. Maç Replay İzleyici, Analitik, Meta & Koleksiyon Portalı (Web UI)
+Topstone çalıştığı anda yerel Web sunucusu (`http://127.0.0.1:5878`) otomatik başlar ve Sistem Tepsisi / HUD üzerinden tek tıkla açılır:
+- **İnteraktif Tur Tur Replay İzleyici (`/replays`):** Her maçı otomatik kaydeder (son 100 maç). Tahta/el/can/zırh/mana/silah kareleriyle `1x/2x/4x` oynatma, tur atlama (`M`, `T1`...), klavye kısayolları ve **JSON İçe/Dışa Aktarım (Paylaşım)** sunar.
+- **Kişisel İstatistik & Matchup Matrisi (`/stats`):** Genel kazanma oranı, aktif/en iyi galibiyet serisi, **İlk Başlama vs The Coin** istatistikleri, 11 sınıfa karşı Matchup Matrisi ve doğrudan replay bağlantılı maç geçmişi.
+- **Meta Tier Listesi (`/stats`):** `STANDARD` ve `WILD` meta arketiplerini kazanma oranı ve anahtar kart görselleriyle listeler.
+- **Koleksiyon & Arcane Dust Craft Danışmanı (`/stats` → `💎 Collection & Craft`):** Mevcut destelerinizden (`Decks.log`) sahip olduğunuz kartları otomatik öğrenir, herhangi bir Deckstring (`AAEBA...`) veya Meta arketipi için eksik kartları ve tam **Arcane Dust** maliyetini hesaplar.
 
-### 3. İçerik Tabanlı Deste ve Kazanma Oranı Takibi (Content-Based Signature)
-- Deste adı oyunda değiştirilse bile destenin benzersiz kart içeriği (MD5 Signature) sayesinde maç geçmişi ve kazanma oranları asla sıfırlanmaz veya kaybolmaz.
-- Sınıf bazlı ve eşleşme bazlı (Matchup Winrates) detaylı istatistik kaydı.
+### 3. Twitch / Kick Yayıncıları İçin OBS Stüdyosu (`/obs` & `/obs-studio`)
+- **Canlı OBS Stüdyosu (`/obs-studio`):** Tek panel (`deck` / `opponent`) veya çift panel (`both`), 5 şeffaf tema, ölçekleme, kompakt görünüm, özel yayıncı etiketi ve maç dışında otomatik gizleme ayarlarını canlı önizleme üzerinde oluşturup tek tıkla OBS Browser Source URL'si kopyalamanızı sağlar.
 
-### 4. Grandmaster AI Coach (OpenRouter Entegrasyonu)
-- DeepSeek V3, DeepSeek R1 ve GPT-4o altyapısıyla tahta durumunu analiz edip o tur oynanabilecek en optimal hamle sırasını üretir.
-- Canlı lethal hesaplaması ve adım adım oyun planı tavsiyesi sunar.
+### 4. Çoklu Dil (15 Battle.net Dili), Sayaçlar & AI Koç
+- **15 Tam Battle.net Dili Desteği:** İngilizce (`enUS` varsayılan, `enGB`), Türkçe/yerel deste uyumlu arayüz dahil `deDE`, `esES`, `esMX`, `frFR`, `itIT`, `jaJP`, `koKR`, `plPL`, `ptBR`, `ruRU`, `thTH`, `zhCN`, `zhTW` ve otomatik istemci dili algılama.
+- **Mekanik & Havuz Sayaçları:** C'Thun, Rafaam, Starship, Deathrattle/Resurrect/Reborn havuzları, dinamik çekme yüzdeleri ve içerik imzalı (SHA-256) kalıcı deste istatistikleri.
+- **Grandmaster AI Coach & İsteğe Bağlı Telemetri:** Opsiyonel OpenRouter AI koç desteği (`DeepSeek` / `GPT-4o`) ve varsayılanı kapalı, BattleTag/dosya yolu toplamayan anonim topluluk telemetrisi (`Opt-In`).
 
 ---
 
-## 🚀 Kurulum ve Başlatma
+## 🚀 Kurulum
 
-### Gereksinimler
-- Windows 10 / 11
-- Python 3.10 veya üzeri
-- Hearthstone (Standard / Wild formatları)
+### Seçenek A — Tek Tıkla Windows Kurulumu (Önerilen)
+1. [Releases](https://github.com/berkaymhc/Topstone/releases/latest) sayfasından **`Topstone-Setup-v1.2.0.exe`** dosyasını indirin ve çalıştırın.
+2. Masaüstü/Başlat kısayolu ile **Topstone**'u açın — Hearthstone yolu, `log.config` ve dil otomatik yapılandırılır.
+3. Uygulama arka planda açıkken Windows sağ alt köşedeki **Sistem Tepsisi** simgesinden Ayarlar, Replay, İstatistik/Craft ve OBS Stüdyosu ekranlarına ulaşabilirsiniz.
 
-### Adım 1: Bağımlılıkları Yükleyin
+### Seçenek B — Kaynak Koddan Çalıştırma (Geliştiriciler)
+- **Gereksinimler:** Windows 10/11, Python 3.10+
 ```powershell
 pip install -r requirements.txt
-```
-
-### Adım 2: Konfigürasyon
-`config.example.json` dosyasını `config.json` olarak kopyalayabilir veya doğrudan programı çalıştırabilirsiniz (`main.py` otomatik oluşturur).
-```powershell
 cp config.example.json config.json
-```
-- Hearthstone kurulu olduğu dizin varsayılan olarak tespit edilir. Gerekirse `logs_path` yolunu `config.json` dosyasından güncelleyebilirsiniz.
-- AI Karar Motorunu kullanmak isterseniz `config.json` içerisine veya `OPENROUTER_API_KEY` ortam değişkenine OpenRouter API anahtarınızı ekleyebilirsiniz.
-
-### Adım 3: Çalıştırın
-```powershell
 python main.py
 ```
-veya pratik başlatıcıyı kullanın:
-```cmd
-start.bat
+Kendi Windows `.exe` / Setup paketinizi derlemek için:
+```powershell
+python scripts/build_exe.py
 ```
 
 ---
 
 ## 📁 Proje Mimarisi
 
-```
+```text
 deck-tracker/
-├── assets/                  # Logo, ikonlar ve grafik materyalleri
-├── data/                    # Önbellek ve yerel veriler (git-ignored)
+├── assets/                  # Uygulama ikonu (.ico) ve marka görselleri
+├── locales/                 # 15 Battle.net dili için i18n JSON sözlükleri
+├── scripts/                 # PyInstaller derleme (build_exe.py) ve tek tıkla kurulum sihirbazı
 ├── src/
-│   ├── cards/               # Kart veritabanı (HearthstoneJSON) & Deckstrings çözücü
-│   ├── engine/              # Oyun durumu, sayaçlar, sinerji, AI koç ve istatistik motoru
-│   ├── meta/                # Mulligan istatistikleri ve arketip tahminleyicisi
-│   ├── overlay/             # Doğrudan oyun ekranı Direct-HUD (PySide6)
-│   ├── parsers/             # Power.log, Decks.log ve LoadingScreen.log tailer ve ayrıştırıcıları
-│   └── utils/               # Güncelleme ve sistem yardımcıları
+│   ├── cards/               # HearthstoneJSON kart önbelleği, görsel cache & deckstring çözücü
+│   ├── engine/              # GameState, ReplayRecorder, StatsManager, CollectionManager, ThreatAdvisor, Telemetry, AI
+│   ├── meta/                # MulliganAdvisor ve ArchetypePredictor (Standard/Wild meta)
+│   ├── overlay/             # Şeffaf masaüstü Direct-HUD (PySide6) & Sistem Tepsisi
+│   ├── parsers/             # Power.log, Decks.log, LoadingScreen.log tailer & ayrıştırıcılar
+│   ├── server/              # Yerel HTTP/SSE sunucusu (/obs, /obs-studio, /replays, /stats & API)
+│   └── utils/               # Tek örnek (single-instance), AutoUpdater, log.config & i18n yardımcıları
+├── web/                     # Canlı Web HUD, Replay İzleyici, Analitik/Craft Portalı ve OBS Stüdyosu
 ├── config.example.json      # Örnek yapılandırma şablonu
-├── main.py                  # Ana giriş noktası
+├── main.py                  # Ana uygulama giriş noktası
 └── requirements.txt         # Python bağımlılıkları
 ```
 
 ---
 
 ## 🛡️ Blizzard Hizmet Şartları Uyumluluğu
-Topstone, Blizzard'ın "üçüncü taraf araç politikası" (Third-Party Tool Guidelines) ilkelerine %100 uyar:
-1. Oyun belleğine (memory/RAM injection) müdahale etmez.
-2. Oyun dosyalarını değiştirmez veya paketleri modifiye etmez.
-3. Yalnızca Blizzard Hearthstone istemcisinin diske yazdığı yerel metin loglarını (`Power.log` vb.) okur ve oyuncuya kağıt-kalemle yapılabilecek bilgileri görselleştirir.
+Topstone, Blizzard'ın üçüncü taraf araç politikasına %100 uygundur:
+1. Oyun belleğine (RAM/DLL injection) hiçbir şekilde dokunmaz.
+2. Oyun dosyalarını değiştirmez.
+3. Yalnızca Blizzard Hearthstone istemcisinin diske yazdığı resmi yerel metin loglarını (`Power.log`, `Decks.log`, `LoadingScreen.log`) okur.
 
 ---
 
