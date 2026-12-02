@@ -247,6 +247,7 @@
         <span data-i18n="stats.export_json">Export Stats JSON</span>
       </button>
       <a href="/replays" class="btn" data-i18n="web.replays_btn">🎬 Replays</a>
+      <a href="/obs-studio" class="btn" data-i18n="web.obs_studio_btn">🎥 OBS Studio</a>
       <a href="/" class="btn btn-primary" data-i18n="replay.back_hud">Live HUD</a>
     </div>
   </header>
@@ -312,6 +313,20 @@
             </thead>
             <tbody id="decksTableBody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">
+          <span data-i18n="telemetry.title">Anonymous Community Telemetry (Opt-In)</span>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="chkTelemetryOptIn" />
+            <span id="telemetryStateBadge" style="color:var(--text-muted);" data-i18n="telemetry.disabled">Disabled</span>
+          </label>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span data-i18n="telemetry.desc">Helps improve Topstone live meta tier lists without collecting Battletags or file paths.</span>
+          <span id="telemetryQueueInfo" style="font-weight:700;color:#7dd3fc;"></span>
         </div>
       </div>
     </section>
@@ -646,9 +661,38 @@
       URL.revokeObjectURL(url);
     });
 
+    async function loadTelemetryStatus() {
+      try {
+        const res = await fetch("/api/telemetry");
+        const st = await res.json();
+        const chk = document.getElementById("chkTelemetryOptIn");
+        const badge = document.getElementById("telemetryStateBadge");
+        const qInfo = document.getElementById("telemetryQueueInfo");
+        chk.checked = Boolean(st.enabled);
+        badge.textContent = st.enabled ? t("telemetry.enabled", "Enabled") : t("telemetry.disabled", "Disabled");
+        badge.style.color = st.enabled ? "#4ade80" : "var(--text-muted)";
+        qInfo.textContent = t("telemetry.queue_count", "Queued: {pending} • Sent: {sent}", {
+          pending: st.pending_count ?? 0,
+          sent: st.sent_count ?? 0,
+        });
+      } catch (_) {}
+    }
+
+    document.getElementById("chkTelemetryOptIn").addEventListener("change", async e => {
+      try {
+        await fetch("/api/telemetry/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: e.target.checked }),
+        });
+        loadTelemetryStatus();
+      } catch (_) {}
+    });
+
     loadTranslations().finally(() => {
       loadStats();
       loadMeta();
+      loadTelemetryStatus();
     });
   </script>
 </body>

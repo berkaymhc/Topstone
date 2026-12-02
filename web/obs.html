@@ -54,9 +54,52 @@
       justify-content: flex-start;
     }
 
+    .obs-stage.align-left {
+      justify-content: flex-start;
+    }
+
+    .obs-stage.align-right {
+      justify-content: flex-end;
+    }
+
     .obs-stage.hidden-idle {
       opacity: 0;
       pointer-events: none;
+    }
+
+    /* Streamer Themes */
+    body.theme-parchment {
+      --panel-bg: rgba(41, 29, 18, 0.90);
+      --panel-border: rgba(245, 158, 11, 0.55);
+      --gold: #fde68a;
+      --mana-bg: linear-gradient(180deg, #b45309 0%, #78350f 100%);
+    }
+    body.theme-emerald {
+      --panel-bg: rgba(6, 28, 24, 0.88);
+      --panel-border: rgba(16, 185, 129, 0.50);
+      --gold: #6ee7b7;
+      --mana-bg: linear-gradient(180deg, #059669 0%, #065f46 100%);
+    }
+    body.theme-crimson {
+      --panel-bg: rgba(31, 12, 18, 0.88);
+      --panel-border: rgba(244, 63, 94, 0.45);
+      --gold: #fda4af;
+      --mana-bg: linear-gradient(180deg, #be123c 0%, #881337 100%);
+    }
+    body.theme-minimal {
+      --panel-bg: rgba(10, 12, 18, 0.72);
+      --panel-border: rgba(255, 255, 255, 0.14);
+    }
+
+    body.compact .card-row {
+      height: 21px;
+    }
+    body.compact .mana-box {
+      width: 20px;
+      font-size: 10px;
+    }
+    body.compact .card-name {
+      font-size: 10.5px;
     }
 
     .hud-panel {
@@ -344,6 +387,14 @@
     const viewMode = (params.get("view") || "deck").toLowerCase(); // deck | opponent | both
     const hideIdle = params.get("hideidle") === "1";
     const showWatermark = params.get("watermark") !== "0";
+    const themeName = (params.get("theme") || "midnight").toLowerCase();
+    const alignMode = (params.get("align") || "").toLowerCase();
+    const showCounters = params.get("counters") !== "0";
+    const showWinrate = params.get("winrate") !== "0";
+    const showProbs = params.get("probs") !== "0";
+    const compactMode = params.get("compact") === "1";
+    const scaleVal = Math.max(0.7, Math.min(1.5, parseFloat(params.get("scale") || "1") || 1));
+    const streamerTag = (params.get("streamer") || "").trim();
 
     let i18n = {};
     let eventSource = null;
@@ -372,7 +423,19 @@
       const oppPanel = document.getElementById("oppPanel");
       const playerPanel = document.getElementById("playerPanel");
 
-      stage.classList.remove("layout-both", "layout-opponent");
+      document.body.classList.remove("theme-parchment", "theme-emerald", "theme-crimson", "theme-minimal", "compact");
+      if (["parchment", "emerald", "crimson", "minimal"].includes(themeName)) {
+        document.body.classList.add(`theme-${themeName}`);
+      }
+      if (compactMode) {
+        document.body.classList.add("compact");
+      }
+      if (scaleVal !== 1) {
+        stage.style.transform = `scale(${scaleVal})`;
+        stage.style.transformOrigin = viewMode === "opponent" || alignMode === "left" ? "top left" : "top right";
+      }
+
+      stage.classList.remove("layout-both", "layout-opponent", "align-left", "align-right");
       if (viewMode === "both") {
         stage.classList.add("layout-both");
         oppPanel.style.display = "flex";
@@ -385,7 +448,14 @@
         oppPanel.style.display = "none";
         playerPanel.style.display = "flex";
       }
+      if (viewMode !== "both" && (alignMode === "left" || alignMode === "right")) {
+        stage.classList.add(`align-${alignMode}`);
+      }
 
+      if (streamerTag) {
+        document.getElementById("playerBrand").textContent = streamerTag.toUpperCase();
+        document.getElementById("oppBrand").textContent = streamerTag.toUpperCase();
+      }
       if (!showWatermark) {
         document.getElementById("playerBrand").style.display = "none";
         document.getElementById("oppBrand").style.display = "none";
@@ -463,13 +533,13 @@
 
       const wr = p.winrate_stats;
       const wrEl = document.getElementById("playerWinrate");
-      if (wr && wr.total > 0) {
+      if (showWinrate && wr && wr.total > 0) {
         wrEl.textContent = `${wr.winrate}% (${wr.wins}-${wr.losses})`;
       } else {
         wrEl.textContent = "";
       }
 
-      renderCounters(document.getElementById("playerCounters"), p.counters);
+      renderCounters(document.getElementById("playerCounters"), showCounters ? p.counters : null);
 
       const deckCards = p.in_deck || p.cards || [];
       const inHandCards = p.in_hand || [];
@@ -481,7 +551,7 @@
       } else {
         if (deckCards.length > 0) {
           pHtml += `<div class="section-label">${esc(tr("player.in_deck", "In Deck"))} (${p.deck_size ?? deckCards.length})</div>`;
-          pHtml += deckCards.map(c => renderCardRow(c, { showProb: inGame, drawn: (c.count || 0) <= 0 })).join("");
+          pHtml += deckCards.map(c => renderCardRow(c, { showProb: inGame && showProbs, drawn: (c.count || 0) <= 0 })).join("");
         }
         if (inGame && inHandCards.length > 0) {
           pHtml += `<div class="section-label">${esc(tr("player.in_hand", "In Hand"))} (${p.hand_size ?? inHandCards.length})</div>`;
@@ -502,7 +572,7 @@
       document.getElementById("oppCounts").textContent = `H:${o.hand_size ?? 0} D:${o.deck_size ?? 0}`;
       document.getElementById("oppSub").textContent = oHero.class || tr("web.hero_default", "Hero");
       document.getElementById("oppArch").textContent = (o.prediction && o.prediction.archetype) ? o.prediction.archetype : "";
-      renderCounters(document.getElementById("oppCounters"), o.counters);
+      renderCounters(document.getElementById("oppCounters"), showCounters ? o.counters : null);
 
       const oppPlayed = o.played_cards || [];
       const oppOther = o.other || [];

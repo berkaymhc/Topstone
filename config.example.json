@@ -12,6 +12,10 @@
     "fallback_model": "openai/gpt-4o-mini",
     "auto_request_on_turn": false
   },
+  "telemetry": {
+    "enabled": false,
+    "endpoint": ""
+  },
   "overlay": {
     "opacity": 0.88,
     "show_player_deck": true,

@@ -61,6 +61,20 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.path = "/obs.html"
                 return super().do_GET()
 
+            elif path_only == "/obs-studio" or path_only == "/obs_studio.html":
+                self.path = "/obs_studio.html"
+                return super().do_GET()
+
+            elif path_only == "/api/telemetry":
+                tm = getattr(game_state, "telemetry_mgr", None)
+                payload = tm.get_status() if tm else {"enabled": False, "pending_count": 0, "sent_count": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/replays" or path_only == "/replays.html":
                 self.path = "/replays.html"
                 return super().do_GET()
@@ -263,6 +277,37 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/telemetry/toggle":
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                try:
+                    data = json.loads(body.decode("utf-8"))
+                    tm = getattr(game_state, "telemetry_mgr", None)
+                    enabled = tm.set_enabled(bool(data.get("enabled", False))) if tm else False
+                    status_payload = tm.get_status() if tm else {"enabled": enabled}
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(status_payload, ensure_ascii=False).encode("utf-8"))
+                except Exception as e:
+                    self.send_response(500)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/telemetry/clear":
+                tm = getattr(game_state, "telemetry_mgr", None)
+                if tm:
+                    tm.clear_queue()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(tm.get_status() if tm else {"enabled": False, "pending_count": 0}).encode("utf-8"))
                 return
 
         def log_message(self, format, *args):

@@ -36,7 +36,9 @@ class GameState:
         self.stats_mgr = StatsManager(card_db=card_db)
         self.quests_mgr = QuestsManager()
         from src.engine.replay_recorder import ReplayRecorder
+        from src.engine.telemetry import TelemetryManager
         self.replay_recorder = ReplayRecorder()
+        self.telemetry_mgr = TelemetryManager()
         self.last_replay_id: Optional[str] = None
         cfg = get_config()
         self.enable_archetype_prediction = cfg.get("overlay", {}).get("enable_archetype_prediction", False)
@@ -1423,6 +1425,11 @@ class GameState:
                     self.last_replay_id = self.replay_recorder.finalize_match(
                         result, state=self, board_snapshot=replay_board
                     )
+            except Exception:
+                pass
+            try:
+                if hasattr(self, "telemetry_mgr") and self.telemetry_mgr:
+                    self.telemetry_mgr.enqueue_match(self, result)
             except Exception:
                 pass
             is_win = (result.upper() in ("WON", "WIN"))

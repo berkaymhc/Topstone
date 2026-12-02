@@ -3470,6 +3470,11 @@ class SettingsDialog(QDialog):
         self.cb_pred.setChecked(ov_cfg.get("enable_archetype_prediction", False))
         self.cb_pred.setStyleSheet(cb_style)
         layout.addWidget(self.cb_pred)
+
+        self.cb_telemetry = QCheckBox(t("settings.enable_telemetry"))
+        self.cb_telemetry.setChecked(self.cfg.get("telemetry", {}).get("enabled", False))
+        self.cb_telemetry.setStyleSheet(cb_style)
+        layout.addWidget(self.cb_telemetry)
         
         init_pct = int(self.orig_opacity * 100)
         self.lbl_op = QLabel(t("settings.opacity_label", pct=init_pct))
@@ -3531,6 +3536,23 @@ class SettingsDialog(QDialog):
         """)
         self.obs_copy_btn.clicked.connect(self._copy_obs_url)
         obs_row.addWidget(self.obs_copy_btn)
+
+        self.obs_studio_btn = QPushButton(t("settings.obs_studio_open"))
+        self.obs_studio_btn.setFixedHeight(20)
+        self.obs_studio_btn.setStyleSheet("""
+            QPushButton {
+                background: rgba(56, 189, 248, 0.20);
+                color: #7dd3fc;
+                font-size: 8.5px;
+                font-weight: 700;
+                border: 1px solid rgba(56, 189, 248, 0.45);
+                border-radius: 3px;
+                padding: 0 7px;
+            }
+            QPushButton:hover { background: rgba(56, 189, 248, 0.35); }
+        """)
+        self.obs_studio_btn.clicked.connect(self._open_obs_studio)
+        obs_row.addWidget(self.obs_studio_btn)
         obs_v.addLayout(obs_row)
         layout.addWidget(obs_box)
         
@@ -3596,6 +3618,15 @@ class SettingsDialog(QDialog):
             self.obs_copy_btn.setText(t("settings.obs_copied"))
             QTimer.singleShot(1600, lambda: self.obs_copy_btn.setText(t("settings.obs_copy")))
 
+    def _open_obs_studio(self):
+        import webbrowser
+        try:
+            from src.server import web_server as _ws
+            port = getattr(_ws, "ACTIVE_WEB_PORT", 5878)
+        except Exception:
+            port = 5878
+        webbrowser.open(f"http://127.0.0.1:{port}/obs-studio")
+
     def _on_opacity_slider_changed(self, val: int):
         self.lbl_op.setText(t("settings.opacity_label", pct=val))
         if self.parent_overlay and hasattr(self.parent_overlay, "apply_opacity_preview"):
@@ -3617,6 +3648,8 @@ class SettingsDialog(QDialog):
         ov["show_opponent_hand_turns"] = self.cb_opp_turns.isChecked()
         ov["enable_archetype_prediction"] = self.cb_pred.isChecked()
         ov["opacity"] = self.slider_op.value() / 100.0
+        tel = self.cfg.setdefault("telemetry", {})
+        tel["enabled"] = self.cb_telemetry.isChecked()
         save_config(self.cfg)
 
         resolved_loc = set_locale(new_locale, game_path=self.cfg.get("game_path"))
@@ -5454,6 +5487,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_settings = QAction(t("tray.settings"), menu)
     act_stats = QAction(t("tray.stats"), menu)
     act_replays = QAction(t("tray.replays"), menu)
+    act_obs_studio = QAction(t("tray.obs_studio"), menu)
     act_obs = QAction(t("tray.copy_obs"), menu)
     act_exit = QAction(t("tray.exit"), menu)
 
@@ -5463,6 +5497,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     menu.addAction(act_settings)
     menu.addAction(act_stats)
     menu.addAction(act_replays)
+    menu.addAction(act_obs_studio)
     menu.addAction(act_obs)
     menu.addSeparator()
     menu.addAction(act_exit)
@@ -5474,6 +5509,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         act_settings.setText(t("tray.settings"))
         act_stats.setText(t("tray.stats"))
         act_replays.setText(t("tray.replays"))
+        act_obs_studio.setText(t("tray.obs_studio"))
         act_obs.setText(t("tray.copy_obs"))
         act_exit.setText(t("tray.exit"))
 
@@ -5514,6 +5550,15 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
             port = 5878
         webbrowser.open(f"http://127.0.0.1:{port}/replays")
 
+    def _open_obs_studio():
+        import webbrowser
+        try:
+            from src.server import web_server as _ws
+            port = getattr(_ws, "ACTIVE_WEB_PORT", 5878)
+        except Exception:
+            port = 5878
+        webbrowser.open(f"http://127.0.0.1:{port}/obs-studio")
+
     def _exit_app():
         tray.hide()
         app.quit()
@@ -5522,6 +5567,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_settings.triggered.connect(player_overlay._open_settings)
     act_stats.triggered.connect(_open_stats)
     act_replays.triggered.connect(_open_replays)
+    act_obs_studio.triggered.connect(_open_obs_studio)
     act_obs.triggered.connect(_copy_obs)
     act_exit.triggered.connect(_exit_app)
     tray.activated.connect(lambda reason: _open_on_tray(reason))

@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Topstone OBS Studio Customizer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-dark: #090e1a;
+      --bg-panel: #101827;
+      --bg-card: #172236;
+      --bg-hover: #1e2d46;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-gold: rgba(245, 158, 11, 0.45);
+      --blue: #38bdf8;
+      --green: #22c55e;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: radial-gradient(circle at top center, #131f38 0%, var(--bg-dark) 75%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header.topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: rgba(10, 15, 28, 0.92);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .brand-badge {
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(16, 185, 129, 0.18);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #6ee7b7;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover { background: var(--bg-hover); border-color: rgba(56, 189, 248, 0.45); }
+    .btn-primary { background: linear-gradient(135deg, #0284c7, #0369a1); border-color: rgba(56, 189, 248, 0.6); }
+    .btn-emerald { background: linear-gradient(135deg, #059669, #047857); border-color: rgba(52, 211, 153, 0.55); }
+
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      min-height: 0;
+    }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .sidebar {
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .ctrl-group { display: flex; flex-direction: column; gap: 6px; }
+    .ctrl-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-muted); }
+    select.ctrl, input.ctrl-input {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .chk-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: rgba(23, 34, 54, 0.65);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preview-area {
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .url-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--bg-panel);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+    .url-code {
+      flex: 1;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      color: #6ee7b7;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .canvas-mock {
+      flex: 1;
+      min-height: 520px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background:
+        linear-gradient(45deg, rgba(30, 41, 59, 0.45) 25%, transparent 25%),
+        linear-gradient(-45deg, rgba(30, 41, 59, 0.45) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, rgba(30, 41, 59, 0.45) 75%),
+        linear-gradient(-45deg, transparent 75%, rgba(30, 41, 59, 0.45) 75%);
+      background-size: 28px 28px;
+      background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+      background-color: #0b1120;
+      position: relative;
+      overflow: hidden;
+    }
+    iframe#obsPreviewFrame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>🛡️ Topstone</span>
+      <span class="brand-badge" data-i18n="obs.studio_title">OBS & Streamer Studio</span>
+    </div>
+    <div class="top-actions">
+      <a href="/stats" class="btn" data-i18n="web.stats_btn">📊 Stats & Meta</a>
+      <a href="/replays" class="btn" data-i18n="web.replays_btn">🎬 Replays</a>
+      <a href="/" class="btn btn-primary" data-i18n="replay.back_hud">Live HUD</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="ctrl-group">
+        <label class="ctrl-label" data-i18n="obs.layout">Layout Mode</label>
+        <select id="optView" class="ctrl">
+          <option value="deck">Deck Only (Player)</option>
+          <option value="opponent">Opponent Only</option>
+          <option value="both">Dual Side-by-Side (Both)</option>
+        </select>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-label" data-i18n="obs.theme">Overlay Theme</label>
+        <select id="optTheme" class="ctrl">
+          <option value="midnight">Midnight Slate (Default)</option>
+          <option value="parchment">Hearthstone Parchment Gold</option>
+          <option value="emerald">Emerald Dream</option>
+          <option value="crimson">Crimson Blood</option>
+          <option value="minimal">Tournament Minimal</option>
+        </select>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-label" data-i18n="obs.align">Single-Panel Alignment</label>
+        <select id="optAlign" class="ctrl">
+          <option value="right">Right Edge</option>
+          <option value="left">Left Edge</option>
+        </select>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-label"><span data-i18n="obs.scale">Scale</span>: <span id="scaleValLabel">1.00x</span></label>
+        <input id="optScale" type="range" min="0.75" max="1.35" step="0.05" value="1" />
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-label" data-i18n="obs.streamer_label">Custom Streamer Footer Tag</label>
+        <input id="optStreamer" class="ctrl-input" type="text" maxlength="20" placeholder="TOPSTONE" />
+      </div>
+
+      <label class="chk-row">
+        <span data-i18n="obs.hide_idle">Hide when not in match</span>
+        <input id="optHideIdle" type="checkbox" />
+      </label>
+      <label class="chk-row">
+        <span data-i18n="obs.show_probs">Show draw probabilities (%)</span>
+        <input id="optProbs" type="checkbox" checked />
+      </label>
+      <label class="chk-row">
+        <span data-i18n="obs.show_counters">Show C'Thun / Rafaam / Starship</span>
+        <input id="optCounters" type="checkbox" checked />
+      </label>
+      <label class="chk-row">
+        <span data-i18n="obs.show_winrate">Show deck winrate</span>
+        <input id="optWinrate" type="checkbox" checked />
+      </label>
+      <label class="chk-row">
+        <span data-i18n="obs.compact">Compact card rows</span>
+        <input id="optCompact" type="checkbox" />
+      </label>
+      <label class="chk-row">
+        <span data-i18n="obs.watermark">Show Topstone watermark</span>
+        <input id="optWatermark" type="checkbox" checked />
+      </label>
+    </aside>
+
+    <main class="preview-area">
+      <div class="url-box">
+        <div id="obsUrlOutput" class="url-code">http://127.0.0.1:5878/obs</div>
+        <button id="btnCopyObsUrl" class="btn btn-emerald" data-i18n="settings.obs_copy">Copy URL</button>
+        <a id="btnOpenObsRaw" href="/obs" target="_blank" class="btn" data-i18n="obs.open_tab">Open Raw</a>
+      </div>
+      <div class="canvas-mock">
+        <iframe id="obsPreviewFrame" src="/obs"></iframe>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    let i18nStrings = {};
+
+    function applyTranslations() {
+      document.querySelectorAll("[data-i18n]").forEach(el => {
+        const k = el.getAttribute("data-i18n");
+        if (i18nStrings[k]) el.textContent = i18nStrings[k];
+      });
+    }
+
+    fetch("/api/i18n")
+      .then(r => r.json())
+      .then(d => {
+        if (d && d.strings) {
+          i18nStrings = d.strings;
+          document.documentElement.lang = (d.locale || "en").slice(0, 2);
+          applyTranslations();
+        }
+      })
+      .catch(() => {});
+
+    function buildObsUrl() {
+      const p = new URLSearchParams();
+      const view = document.getElementById("optView").value;
+      const theme = document.getElementById("optTheme").value;
+      const align = document.getElementById("optAlign").value;
+      const scale = parseFloat(document.getElementById("optScale").value || "1");
+      const streamer = document.getElementById("optStreamer").value.trim();
+
+      document.getElementById("scaleValLabel").textContent = `${scale.toFixed(2)}x`;
+
+      if (view !== "deck") p.set("view", view);
+      if (theme !== "midnight") p.set("theme", theme);
+      if (view !== "both" && align !== "right") p.set("align", align);
+      if (Math.abs(scale - 1.0) > 0.01) p.set("scale", scale.toFixed(2));
+      if (streamer) p.set("streamer", streamer);
+      if (document.getElementById("optHideIdle").checked) p.set("hideidle", "1");
+      if (!document.getElementById("optProbs").checked) p.set("probs", "0");
+      if (!document.getElementById("optCounters").checked) p.set("counters", "0");
+      if (!document.getElementById("optWinrate").checked) p.set("winrate", "0");
+      if (document.getElementById("optCompact").checked) p.set("compact", "1");
+      if (!document.getElementById("optWatermark").checked) p.set("watermark", "0");
+
+      const qs = p.toString();
+      const rel = qs ? `/obs?${qs}` : "/obs";
+      const abs = `${window.location.origin}${rel}`;
+      document.getElementById("obsUrlOutput").textContent = abs;
+      document.getElementById("btnOpenObsRaw").href = rel;
+      document.getElementById("obsPreviewFrame").src = rel;
+    }
+
+    [
+      "optView", "optTheme", "optAlign", "optScale", "optStreamer",
+      "optHideIdle", "optProbs", "optCounters", "optWinrate", "optCompact", "optWatermark"
+    ].forEach(id => {
+      document.getElementById(id).addEventListener("input", buildObsUrl);
+      document.getElementById(id).addEventListener("change", buildObsUrl);
+    });
+
+    document.getElementById("btnCopyObsUrl").addEventListener("click", async () => {
+      const txt = document.getElementById("obsUrlOutput").textContent;
+      try {
+        await navigator.clipboard.writeText(txt);
+        const btn = document.getElementById("btnCopyObsUrl");
+        btn.textContent = i18nStrings["settings.obs_copied"] || "Copied!";
+        setTimeout(() => {
+          btn.textContent = i18nStrings["settings.obs_copy"] || "Copy URL";
+        }, 1600);
+      } catch (_) {}
+    });
+
+    buildObsUrl();
+  </script>
+</body>
+</html>
