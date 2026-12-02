@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 import time
 import json
 import ctypes
@@ -3633,6 +3634,37 @@ class SettingsDialog(QDialog):
         self.lbl_diag_info.setWordWrap(True)
         self.lbl_diag_info.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 600; border: none; background: transparent;")
         d_layout.addWidget(self.lbl_diag_info)
+
+        upd_row = QHBoxLayout()
+        upd_row.setSpacing(6)
+        self._updater = get_shared_updater()
+        upd_txt = (
+            t("settings.update_ready", version=self._updater.latest_version)
+            if self._updater.update_available and self._updater.latest_version
+            else t("settings.up_to_date", version=self._updater.current_version)
+        )
+        self.lbl_update_status = QLabel(upd_txt)
+        self.lbl_update_status.setStyleSheet("color: #6ee7b7; font-size: 8px; font-weight: 700; border: none; background: transparent;")
+        upd_row.addWidget(self.lbl_update_status, 1)
+
+        self.btn_check_update = QPushButton(t("settings.check_updates"))
+        self.btn_check_update.setFixedHeight(20)
+        self.btn_check_update.setStyleSheet("""
+            QPushButton {
+                background: rgba(245, 158, 11, 0.20);
+                color: #fde68a;
+                font-size: 8px;
+                font-weight: 700;
+                border: 1px solid rgba(245, 158, 11, 0.45);
+                border-radius: 3px;
+                padding: 0 7px;
+            }
+            QPushButton:hover { background: rgba(245, 158, 11, 0.35); }
+        """)
+        self.btn_check_update.clicked.connect(self._on_update_clicked)
+        upd_row.addWidget(self.btn_check_update)
+        d_layout.addLayout(upd_row)
+
         layout.addWidget(diag_box)
         layout.addStretch()
         
@@ -3675,6 +3707,33 @@ class SettingsDialog(QDialog):
         except Exception:
             port = 5878
         webbrowser.open(f"http://127.0.0.1:{port}/obs-studio")
+
+    def _on_update_clicked(self):
+        upd = self._updater
+        if upd.update_available and upd.download_url:
+            self.btn_check_update.setEnabled(False)
+            self.btn_check_update.setText(t("settings.updating", pct=0))
+            def _dl():
+                ok = upd.download_and_apply(
+                    on_progress=lambda pct: QTimer.singleShot(0, lambda p=pct: self.btn_check_update.setText(t("settings.updating", pct=p)))
+                )
+                if ok:
+                    QTimer.singleShot(300, QApplication.quit)
+                else:
+                    QTimer.singleShot(0, lambda: (self.btn_check_update.setEnabled(True), self.btn_check_update.setText(t("settings.check_updates"))))
+            threading.Thread(target=_dl, daemon=True).start()
+            return
+
+        self.btn_check_update.setEnabled(False)
+        def _chk():
+            upd._check_sync(on_update_found=lambda info: QTimer.singleShot(0, lambda: (
+                self.lbl_update_status.setText(t("settings.update_ready", version=info["version"])),
+                self.btn_check_update.setText(t("tray.install_update", version=info["version"])),
+            )))
+            if not upd.update_available:
+                QTimer.singleShot(0, lambda: self.lbl_update_status.setText(t("settings.up_to_date", version=upd.current_version)))
+            QTimer.singleShot(0, lambda: self.btn_check_update.setEnabled(True))
+        threading.Thread(target=_chk, daemon=True).start()
 
     def _on_opacity_slider_changed(self, val: int):
         self.lbl_op.setText(t("settings.opacity_label", pct=val))
@@ -5546,12 +5605,23 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     app.exec()
 
 
+_SHARED_UPDATER = None
+
+
+def get_shared_updater():
+    global _SHARED_UPDATER
+    if _SHARED_UPDATER is None:
+        from src.utils.updater import AutoUpdater
+        _SHARED_UPDATER = AutoUpdater()
+    return _SHARED_UPDATER
+
+
 def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> Optional[QSystemTrayIcon]:
     """Creates a Windows System Tray icon so users can see Topstone running and exit cleanly."""
     try:
         from src.utils.updater import APP_VERSION
     except Exception:
-        APP_VERSION = "1.2.0"
+        APP_VERSION = "1.3.0"
 
     ico_path = get_asset_path("topstone.ico")
     if not os.path.exists(ico_path):
@@ -5587,6 +5657,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_replays = QAction(t("tray.replays"), menu)
     act_obs_studio = QAction(t("tray.obs_studio"), menu)
     act_obs = QAction(t("tray.copy_obs"), menu)
+    act_update = QAction(t("tray.check_updates"), menu)
     act_exit = QAction(t("tray.exit"), menu)
 
     menu.addAction(act_header)
@@ -5597,8 +5668,11 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     menu.addAction(act_replays)
     menu.addAction(act_obs_studio)
     menu.addAction(act_obs)
+    menu.addAction(act_update)
     menu.addSeparator()
     menu.addAction(act_exit)
+
+    updater = get_shared_updater()
 
     def _refresh_tray_texts():
         tray.setToolTip(t("tray.tooltip", version=APP_VERSION))
@@ -5609,6 +5683,10 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         act_replays.setText(t("tray.replays"))
         act_obs_studio.setText(t("tray.obs_studio"))
         act_obs.setText(t("tray.copy_obs"))
+        if updater.update_available and updater.latest_version:
+            act_update.setText(t("tray.install_update", version=updater.latest_version))
+        else:
+            act_update.setText(t("tray.check_updates"))
         act_exit.setText(t("tray.exit"))
 
     def _toggle_overlay():
@@ -5657,6 +5735,22 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
             port = 5878
         webbrowser.open(f"http://127.0.0.1:{port}/obs-studio")
 
+    def _handle_tray_update():
+        if updater.update_available and updater.download_url:
+            def _dl():
+                if updater.download_and_apply():
+                    QTimer.singleShot(300, app.quit)
+            threading.Thread(target=_dl, daemon=True).start()
+        else:
+            def _chk():
+                updater._check_sync(on_update_found=lambda info: QTimer.singleShot(0, lambda: (
+                    act_update.setText(t("tray.install_update", version=info["version"])),
+                    tray.showMessage("Topstone", t("settings.update_ready", version=info["version"])),
+                )))
+                if not updater.update_available:
+                    QTimer.singleShot(0, lambda: tray.showMessage("Topstone", t("settings.up_to_date", version=APP_VERSION)))
+            threading.Thread(target=_chk, daemon=True).start()
+
     def _exit_app():
         tray.hide()
         app.quit()
@@ -5667,7 +5761,15 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_replays.triggered.connect(_open_replays)
     act_obs_studio.triggered.connect(_open_obs_studio)
     act_obs.triggered.connect(_copy_obs)
+    act_update.triggered.connect(_handle_tray_update)
     act_exit.triggered.connect(_exit_app)
+
+    updater.check_in_background(
+        on_update_found=lambda info: QTimer.singleShot(0, lambda: (
+            act_update.setText(t("tray.install_update", version=info["version"])),
+            tray.showMessage("Topstone", t("settings.update_ready", version=info["version"])),
+        ))
+    )
     tray.activated.connect(lambda reason: _open_on_tray(reason))
 
     def _open_on_tray(reason):

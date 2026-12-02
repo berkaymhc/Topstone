@@ -331,6 +331,18 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/meta/sync":
+                ap = getattr(game_state, "archetype_predictor", None)
+                updated = ap.sync_remote_meta(force=True) if ap else False
+                payload = ap.get_meta_explorer_data(game_format="ALL") if ap else {"tier_list": [], "by_class": {}, "total_archetypes": 0}
+                payload["synced"] = updated
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/api/collection/analyze":
                 content_len = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_len) if content_len > 0 else b"{}"

@@ -433,9 +433,12 @@ def main():
     cache_path = rel_cache if os.path.isabs(rel_cache) else get_writable_data_path(os.path.basename(rel_cache))
     card_db = CardDatabase(cache_file=cache_path, locale=get_card_db_locale(active_locale))
     card_db.load()
+    card_db.refresh_in_background_if_stale(max_age_hours=24.0)
 
     # 2. Oyun Durumu
     game_state = GameState(card_db)
+    if hasattr(game_state, "archetype_predictor") and game_state.archetype_predictor:
+        game_state.archetype_predictor.sync_remote_meta_async(max_age_hours=6.0)
     power_parser = PowerParser(game_state, card_db, logs_dir=logs_dir)
 
     # 3. En Son Oynanan / Seçilen Desteyi Yükle

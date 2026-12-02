@@ -1,10 +1,13 @@
 import os
 import json
+import threading
+import time
 import urllib.request
 from typing import Dict, List, Any, Optional
 from src.utils.i18n import t
 
 HSGURU_API_URL = "https://www.hsguru.com/api/deck-info/{deckcode}"
+DEFAULT_REMOTE_META_URL = "https://raw.githubusercontent.com/berkaymhc/Topstone/main/data/meta_archetypes.json"
 
 class ArchetypePredictor:
     """
@@ -434,3 +437,36 @@ class ArchetypePredictor:
             "tier_list": all_tiers,
             "by_class": result_classes,
         }
+
+    def sync_remote_meta(self, remote_url: str = DEFAULT_REMOTE_META_URL, max_age_hours: float = 6.0, force: bool = False) -> bool:
+        """Downloads latest meta_archetypes.json from GitHub/CDN when local cache is stale."""
+        if not remote_url or not remote_url.startswith("https://"):
+            return False
+        if not force and os.path.exists(self.data_path):
+            try:
+                if (time.time() - os.path.getmtime(self.data_path)) <= (float(max_age_hours) * 3600.0):
+                    return False
+            except Exception:
+                pass
+        try:
+            req = urllib.request.Request(
+                remote_url,
+                headers={"User-Agent": "TopstoneTracker/1.3"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                if resp.status == 200:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(payload, dict) and any(isinstance(v, list) for v in payload.values()):
+                        self.archetypes_by_class = payload
+                        self.save()
+                        return True
+        except Exception:
+            pass
+        return False
+
+    def sync_remote_meta_async(self, remote_url: str = DEFAULT_REMOTE_META_URL, max_age_hours: float = 6.0, force: bool = False) -> None:
+        threading.Thread(
+            target=self.sync_remote_meta,
+            args=(remote_url, max_age_hours, force),
+            daemon=True,
+        ).start()

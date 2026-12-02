@@ -376,6 +376,7 @@
               <option value="STANDARD">STANDARD</option>
               <option value="WILD">WILD</option>
             </select>
+            <button id="btnSyncMeta" class="btn btn-primary" data-i18n="stats.sync_meta">🔄 Sync Meta</button>
           </div>
         </div>
         <div id="metaGrid" class="meta-grid"></div>
@@ -708,6 +709,15 @@
     document.getElementById("histResultFilter").addEventListener("change", renderHistory);
     document.getElementById("metaClassFilter").addEventListener("change", renderMeta);
     document.getElementById("metaFormatFilter").addEventListener("change", loadMeta);
+    document.getElementById("btnSyncMeta").addEventListener("click", async () => {
+      const btn = document.getElementById("btnSyncMeta");
+      btn.disabled = true;
+      try {
+        await fetch("/api/meta/sync", { method: "POST", body: "{}" });
+        await loadMeta();
+      } catch (_) {}
+      finally { btn.disabled = false; }
+    });
 
     document.getElementById("btnExportStats").addEventListener("click", () => {
       if (!statsData) return;

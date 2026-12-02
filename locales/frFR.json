@@ -527,5 +527,12 @@
   "craft.pick_meta": "Choisir un archétype méta...",
   "craft.owned_summary": "Possédé : {cards} cartes ({copies} copies)",
   "craft.completeness": "{pct}% complet • {owned}/{total} cartes • {miss} manquantes",
-  "craft.all_owned": "Toutes les cartes possédées — 0 poussière !"
+  "craft.all_owned": "Toutes les cartes possédées — 0 poussière !",
+  "tray.check_updates": "Rechercher des mises à jour...",
+  "tray.install_update": "⬆ Installer la mise à jour v{version}",
+  "settings.check_updates": "Vérifier",
+  "settings.up_to_date": "À jour (v{version})",
+  "settings.update_ready": "Mise à jour v{version} disponible !",
+  "settings.updating": "Mise à jour... {pct}%",
+  "stats.sync_meta": "🔄 Synchroniser Méta"
 }

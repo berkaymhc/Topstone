@@ -107,5 +107,12 @@
   "craft.pick_meta": "Pick Meta Archetype...",
   "craft.owned_summary": "Owned: {cards} cards ({copies} copies)",
   "craft.completeness": "{pct}% Complete • {owned}/{total} Cards Owned • {miss} Missing",
-  "craft.all_owned": "All cards owned — 0 Dust needed!"
+  "craft.all_owned": "All cards owned — 0 Dust needed!",
+  "tray.check_updates": "Check for Updates...",
+  "tray.install_update": "⬆ Install Update v{version}",
+  "settings.check_updates": "Check Updates",
+  "settings.up_to_date": "Up to date (v{version})",
+  "settings.update_ready": "Update v{version} available!",
+  "settings.updating": "Updating... {pct}%",
+  "stats.sync_meta": "🔄 Sync Meta"
 }

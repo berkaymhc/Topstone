@@ -527,5 +527,12 @@
   "craft.pick_meta": "Elegir arquetipo meta...",
   "craft.owned_summary": "En colección: {cards} cartas ({copies} copias)",
   "craft.completeness": "{pct}% completo • {owned}/{total} cartas • Faltan {miss}",
-  "craft.all_owned": "¡Tienes todas las cartas — 0 polvo!"
+  "craft.all_owned": "¡Tienes todas las cartas — 0 polvo!",
+  "tray.check_updates": "Buscar actualizaciones...",
+  "tray.install_update": "⬆ Instalar actualización v{version}",
+  "settings.check_updates": "Buscar",
+  "settings.up_to_date": "Actualizado (v{version})",
+  "settings.update_ready": "¡Actualización v{version} disponible!",
+  "settings.updating": "Actualizando... {pct}%",
+  "stats.sync_meta": "🔄 Sincronizar Meta"
 }

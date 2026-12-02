@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import threading
+import time
 import urllib.request
 from typing import Dict, Any, Optional
 
@@ -84,6 +86,49 @@ class CardDatabase:
                 f.write(content)
         self._index(json.loads(content))
         print(t("console.carddb_cached", count=len(self.cards_by_dbfid), locale=self.locale))
+
+    def refresh_in_background_if_stale(self, max_age_hours: float = 24.0, force: bool = False, on_updated=None) -> bool:
+        """Refreshes cards JSON from HearthstoneJSON in background if cache is missing or older than max_age_hours."""
+        if getattr(self, "_refresh_in_flight", False):
+            return False
+        is_stale = force or not os.path.exists(self.cache_file)
+        if not is_stale:
+            try:
+                age_sec = time.time() - os.path.getmtime(self.cache_file)
+                is_stale = age_sec > (float(max_age_hours) * 3600.0)
+            except Exception:
+                is_stale = True
+        if not is_stale:
+            return False
+
+        self._refresh_in_flight = True
+
+        def _worker():
+            try:
+                url = DEFAULT_URL.format(locale=self.locale)
+                req = urllib.request.Request(
+                    url,
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopstoneTracker/1.3"},
+                )
+                with urllib.request.urlopen(req, timeout=30) as response:
+                    content = response.read().decode("utf-8")
+                parsed = json.loads(content)
+                if isinstance(parsed, list) and len(parsed) > 1000:
+                    os.makedirs(os.path.dirname(self.cache_file) or ".", exist_ok=True)
+                    tmp_path = self.cache_file + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.write(content)
+                    os.replace(tmp_path, self.cache_file)
+                    self._index(parsed)
+                    if on_updated:
+                        on_updated(len(self.cards_by_dbfid))
+            except Exception:
+                pass
+            finally:
+                self._refresh_in_flight = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
 
     def _read_cache(self) -> None:
         with open(self.cache_file, "r", encoding="utf-8") as f:

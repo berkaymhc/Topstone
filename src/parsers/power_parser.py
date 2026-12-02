@@ -1258,6 +1258,11 @@ class PowerParser:
                 if cid:
                     ent["card_id"] = cid
                     cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    if not cinfo and self.card_db and hasattr(self.card_db, "refresh_in_background_if_stale"):
+                        now_ts = time.time()
+                        if now_ts - getattr(self, "_last_patch_refresh", 0.0) > 1800.0:
+                            self._last_patch_refresh = now_ts
+                            self.card_db.refresh_in_background_if_stale(max_age_hours=0.0)
                     if cinfo:
                         if not ent.get("name"):
                             ent["name"] = cinfo.get("name", "")
@@ -1314,6 +1319,11 @@ class PowerParser:
                 if cid:
                     ent["card_id"] = cid
                     cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    if not cinfo and self.card_db and hasattr(self.card_db, "refresh_in_background_if_stale"):
+                        now_ts = time.time()
+                        if now_ts - getattr(self, "_last_patch_refresh", 0.0) > 1800.0:
+                            self._last_patch_refresh = now_ts
+                            self.card_db.refresh_in_background_if_stale(max_age_hours=0.0)
                     if cinfo:
                         if not ent.get("name"):
                             ent["name"] = cinfo.get("name", "")

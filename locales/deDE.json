@@ -527,5 +527,12 @@
   "craft.pick_meta": "Meta-Deck wählen...",
   "craft.owned_summary": "Im Besitz: {cards} Karten ({copies} Exemplare)",
   "craft.completeness": "{pct}% vollständig • {owned}/{total} im Besitz • {miss} fehlend",
-  "craft.all_owned": "Alle Karten vorhanden — 0 Staub benötigt!"
+  "craft.all_owned": "Alle Karten vorhanden — 0 Staub benötigt!",
+  "tray.check_updates": "Nach Updates suchen...",
+  "tray.install_update": "⬆ Update v{version} installieren",
+  "settings.check_updates": "Updates prüfen",
+  "settings.up_to_date": "Aktuell (v{version})",
+  "settings.update_ready": "Update v{version} verfügbar!",
+  "settings.updating": "Wird aktualisiert... {pct}%",
+  "stats.sync_meta": "🔄 Meta synchronisieren"
 }
