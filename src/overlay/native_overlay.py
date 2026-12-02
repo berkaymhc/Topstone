@@ -2034,11 +2034,11 @@ class OpponentCardBadge(QFrame):
     """
     Tek bir rakip el kartı üzerindeki dairesel Firestone rozeti (Coin, Açığa Çıkan Kart veya Tur).
     """
-    def __init__(self, card_data: Dict[str, Any], card_db, parent=None):
+    def __init__(self, card_data: Dict[str, Any], card_db, parent=None, badge_size: int = 28):
         super().__init__(parent)
         self.card_data = card_data
         self.card_db = card_db
-        self.setFixedSize(28, 28)
+        self.setFixedSize(badge_size, badge_size)
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         
@@ -2324,10 +2324,23 @@ class OpponentHandScreenOverlay(QWidget):
                 self.hide()
             return
 
-        overlay_x = wx + int(ww * 0.15)
-        overlay_y = wy + int(wh * 0.012)
-        overlay_w = int(ww * 0.70)
-        overlay_h = int(wh * 0.14)
+        target_ratio = 16.0 / 9.0
+        current_ratio = ww / max(1, wh)
+        if current_ratio > target_ratio:
+            game_w = wh * target_ratio
+            game_h = wh
+            game_x = wx + (ww - game_w) / 2.0
+            game_y = wy
+        else:
+            game_w = ww
+            game_h = ww / target_ratio
+            game_x = wx
+            game_y = wy + (wh - game_h) / 2.0
+
+        overlay_x = int(game_x + game_w * 0.15)
+        overlay_y = int(game_y + game_h * 0.012)
+        overlay_w = int(game_w * 0.70)
+        overlay_h = int(game_h * 0.14)
         
         self.setGeometry(overlay_x, overlay_y, overlay_w, overlay_h)
         
@@ -2363,11 +2376,11 @@ class OpponentHandScreenOverlay(QWidget):
         self.badge_widgets.clear()
 
         cx = overlay_w / 2.0
-        spacing = min(48.0 * (wh / 1080.0), (overlay_w * 0.46) / max(n_cards, 1))
+        spacing = min(48.0 * (game_h / 1080.0), (overlay_w * 0.44) / max(n_cards, 1))
         total_span = (n_cards - 1) * spacing
         start_x = cx - (total_span / 2.0)
         
-        badge_size = 28
+        badge_size = max(22, min(32, int(28.0 * (game_h / 1080.0) * 1.12)))
         mask_region = QRegion()
 
         for i, card in enumerate(hand_cards):
@@ -2381,10 +2394,10 @@ class OpponentHandScreenOverlay(QWidget):
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
             norm_i = (i - (n_cards - 1) / 2.0) / max(n_cards / 2.0, 1.0)
-            arc_offset = int((norm_i ** 2) * 8.0)
+            arc_offset = int((norm_i ** 2) * (8.0 * (game_h / 1080.0)))
             by = int(overlay_h * 0.28) + arc_offset
 
-            badge = OpponentCardBadge(card, self.card_db, self)
+            badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size)
             badge.setGeometry(bx, by, badge_size, badge_size)
             badge.show()
             self.badge_widgets.append(badge)
@@ -3322,7 +3335,6 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(t("settings.window_title"))
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setFixedSize(375, 685)
         
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(8, 8, 8, 8)
@@ -3336,10 +3348,10 @@ class SettingsDialog(QDialog):
             }
         """)
         self.frame.setObjectName("SettingsFrame")
-        layout = QVBoxLayout(self.frame)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(6)
-        
+        outer_layout = QVBoxLayout(self.frame)
+        outer_layout.setContentsMargins(14, 12, 14, 12)
+        outer_layout.setSpacing(6)
+
         h_layout = QHBoxLayout()
         title = QLabel(t("settings.header"))
         title.setStyleSheet("color: #38bdf8; font-size: 12.5px; font-weight: 900; letter-spacing: 0.5px; border: none; background: transparent;")
@@ -3360,7 +3372,19 @@ class SettingsDialog(QDialog):
         """)
         close_btn.clicked.connect(self.reject)
         h_layout.addWidget(close_btn)
-        layout.addLayout(h_layout)
+        outer_layout.addLayout(h_layout)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        body_widget = QWidget()
+        body_widget.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(body_widget)
+        layout.setContentsMargins(0, 2, 4, 2)
+        layout.setSpacing(6)
+        scroll.setWidget(body_widget)
+        outer_layout.addWidget(scroll, 1)
         
         self.cfg = get_config()
         ov_cfg = self.cfg.setdefault("overlay", {})
@@ -3606,9 +3630,11 @@ class SettingsDialog(QDialog):
             pass
             
         self.lbl_diag_info = QLabel(diag_text)
+        self.lbl_diag_info.setWordWrap(True)
         self.lbl_diag_info.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 600; border: none; background: transparent;")
         d_layout.addWidget(self.lbl_diag_info)
         layout.addWidget(diag_box)
+        layout.addStretch()
         
         save_btn = QPushButton(t("settings.save_apply"))
         save_btn.setFixedHeight(28)
@@ -3624,9 +3650,15 @@ class SettingsDialog(QDialog):
             QPushButton:hover { background: #0369a1; }
         """)
         save_btn.clicked.connect(self._save_settings)
-        layout.addWidget(save_btn)
+        outer_layout.addWidget(save_btn)
         
         main_layout.addWidget(self.frame)
+        scr = QApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else QRect(0, 0, 1920, 1080)
+        dlg_w = max(430, min(avail.width() - 40, body_widget.sizeHint().width() + 56))
+        ideal_h = body_widget.sizeHint().height() + 108
+        dlg_h = min(avail.height() - 40, max(540, ideal_h))
+        self.setFixedSize(dlg_w, dlg_h)
 
     def _copy_obs_url(self):
         cb = QApplication.clipboard()

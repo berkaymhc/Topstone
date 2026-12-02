@@ -43,6 +43,8 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   background: var(--bg-card);
   border: 1px solid var(--border-gold);
   border-radius: 10px;
@@ -109,8 +111,9 @@ body {
 
 .controls-bar {
   display: flex;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
 .deck-select {
