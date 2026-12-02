@@ -5452,6 +5452,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_header.setEnabled(False)
     act_toggle = QAction(t("tray.show_hide"), menu)
     act_settings = QAction(t("tray.settings"), menu)
+    act_stats = QAction(t("tray.stats"), menu)
     act_replays = QAction(t("tray.replays"), menu)
     act_obs = QAction(t("tray.copy_obs"), menu)
     act_exit = QAction(t("tray.exit"), menu)
@@ -5460,6 +5461,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     menu.addSeparator()
     menu.addAction(act_toggle)
     menu.addAction(act_settings)
+    menu.addAction(act_stats)
     menu.addAction(act_replays)
     menu.addAction(act_obs)
     menu.addSeparator()
@@ -5470,6 +5472,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         act_header.setText(t("tray.header", version=APP_VERSION))
         act_toggle.setText(t("tray.show_hide"))
         act_settings.setText(t("tray.settings"))
+        act_stats.setText(t("tray.stats"))
         act_replays.setText(t("tray.replays"))
         act_obs.setText(t("tray.copy_obs"))
         act_exit.setText(t("tray.exit"))
@@ -5493,6 +5496,15 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         if cb:
             cb.setText(f"http://127.0.0.1:{port}/obs")
 
+    def _open_stats():
+        import webbrowser
+        try:
+            from src.server import web_server as _ws
+            port = getattr(_ws, "ACTIVE_WEB_PORT", 5878)
+        except Exception:
+            port = 5878
+        webbrowser.open(f"http://127.0.0.1:{port}/stats")
+
     def _open_replays():
         import webbrowser
         try:
@@ -5508,6 +5520,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     act_toggle.triggered.connect(_toggle_overlay)
     act_settings.triggered.connect(player_overlay._open_settings)
+    act_stats.triggered.connect(_open_stats)
     act_replays.triggered.connect(_open_replays)
     act_obs.triggered.connect(_copy_obs)
     act_exit.triggered.connect(_exit_app)

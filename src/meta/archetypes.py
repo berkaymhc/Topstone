@@ -362,3 +362,75 @@ class ArchetypePredictor:
                 }
             ]
         }
+
+    def get_meta_explorer_data(self, game_format: str = "ALL") -> Dict[str, Any]:
+        """Returns archetypes grouped by class with enriched card metadata and sorted by winrate."""
+        fmt_filter = str(game_format or "ALL").upper()
+        result_classes: Dict[str, List[Dict[str, Any]]] = {}
+        all_tiers: List[Dict[str, Any]] = []
+
+        for cls_name, arch_list in (self.archetypes_by_class or {}).items():
+            cls_upper = str(cls_name).upper()
+            cls_items: List[Dict[str, Any]] = []
+            for arch in arch_list:
+                arch_fmt = str(arch.get("format", "STANDARD")).upper()
+                if fmt_filter != "ALL" and arch_fmt != fmt_filter:
+                    continue
+                raw_wr = str(arch.get("winrate", "50.0%")).replace("%", "").strip()
+                try:
+                    wr_num = float(raw_wr)
+                except ValueError:
+                    wr_num = 50.0
+
+                cards_dict = arch.get("cards", {}) or {}
+                enriched_cards: List[Dict[str, Any]] = []
+                total_cards = 0
+                for cid, cnt in cards_dict.items():
+                    cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    c_cnt = int(cnt or 1)
+                    total_cards += c_cnt
+                    enriched_cards.append({
+                        "card_id": cid,
+                        "name": cinfo.get("name", cid) if cinfo else cid,
+                        "cost": int(cinfo.get("cost", 0) or 0) if cinfo else 0,
+                        "rarity": cinfo.get("rarity", "COMMON") if cinfo else "COMMON",
+                        "count": c_cnt,
+                    })
+                enriched_cards.sort(key=lambda x: (x["cost"], x["name"]))
+
+                sig_cids = list(arch.get("signature_cards", []) or [])
+                if not sig_cids:
+                    sig_cids = [c["card_id"] for c in sorted(enriched_cards, key=lambda x: (x["rarity"] != "LEGENDARY", -x["cost"]))[:4]]
+                sig_enriched = []
+                for scid in sig_cids[:6]:
+                    sinfo = self.card_db.get_by_id(scid) if self.card_db else None
+                    sig_enriched.append({
+                        "card_id": scid,
+                        "name": sinfo.get("name", scid) if sinfo else scid,
+                        "cost": int(sinfo.get("cost", 0) or 0) if sinfo else 0,
+                    })
+
+                entry = {
+                    "name": arch.get("name", "Meta Deck"),
+                    "hero_class": cls_upper,
+                    "format": arch_fmt,
+                    "winrate": f"{wr_num:.1f}%",
+                    "winrate_num": wr_num,
+                    "total_cards": total_cards,
+                    "signature_cards": sig_enriched,
+                    "cards": enriched_cards,
+                }
+                cls_items.append(entry)
+                all_tiers.append(entry)
+
+            cls_items.sort(key=lambda x: x["winrate_num"], reverse=True)
+            if cls_items:
+                result_classes[cls_upper] = cls_items
+
+        all_tiers.sort(key=lambda x: x["winrate_num"], reverse=True)
+        return {
+            "format": fmt_filter,
+            "total_archetypes": len(all_tiers),
+            "tier_list": all_tiers,
+            "by_class": result_classes,
+        }

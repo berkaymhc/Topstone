@@ -95,11 +95,16 @@ def build(build_installer: bool = True):
 
     staging_data = prepare_clean_data(os.path.join(BASE_DIR, "build", "staging_data"))
 
-    # 1. Build Main Topstone App (--onedir)
+    staging_dist = os.path.join(BASE_DIR, "build", "staging_dist")
+    shutil.rmtree(staging_dist, ignore_errors=True)
+    os.makedirs(staging_dist, exist_ok=True)
+
+    # 1. Build Main Topstone App (--onedir) into isolated staging_dist so open Explorer handles on dist/Topstone don't fail COLLECT
     app_cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconsole",
         "--noconfirm",
+        f"--distpath={staging_dist}",
         "--name=Topstone",
         "--clean",
         "--onedir",
@@ -119,6 +124,17 @@ def build(build_installer: bool = True):
     subprocess.run(app_cmd, check=True)
 
     dist_app_dir = os.path.join(BASE_DIR, "dist", "Topstone")
+    os.makedirs(dist_app_dir, exist_ok=True)
+    for item in os.listdir(dist_app_dir):
+        p = os.path.join(dist_app_dir, item)
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    shutil.copytree(os.path.join(staging_dist, "Topstone"), dist_app_dir, dirs_exist_ok=True)
     portable_zip = os.path.join(BASE_DIR, "dist", f"Topstone-v{APP_VERSION}-win64-portable.zip")
     print(f"[Build] Packaging portable ZIP: {portable_zip}")
     zip_directory(dist_app_dir, portable_zip)

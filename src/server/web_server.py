@@ -65,6 +65,43 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.path = "/replays.html"
                 return super().do_GET()
 
+            elif path_only == "/stats" or path_only == "/stats.html":
+                self.path = "/stats.html"
+                return super().do_GET()
+
+            elif path_only == "/api/stats":
+                query_str = self.path.split("?", 1)[1] if "?" in self.path else ""
+                deck_filter = ""
+                if query_str:
+                    from urllib.parse import parse_qs
+                    qs = parse_qs(query_str)
+                    deck_filter = (qs.get("deck") or [""])[0]
+                sm = getattr(game_state, "stats_mgr", None)
+                rec = getattr(game_state, "replay_recorder", None)
+                payload = sm.get_analytics_summary(replay_recorder=rec, deck_filter=deck_filter) if sm else {}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/meta":
+                query_str = self.path.split("?", 1)[1] if "?" in self.path else ""
+                fmt = "ALL"
+                if query_str:
+                    from urllib.parse import parse_qs
+                    qs = parse_qs(query_str)
+                    fmt = (qs.get("format") or ["ALL"])[0]
+                ap = getattr(game_state, "archetype_predictor", None)
+                payload = ap.get_meta_explorer_data(game_format=fmt) if ap else {"tier_list": [], "by_class": {}, "total_archetypes": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/api/replays":
                 rec = getattr(game_state, "replay_recorder", None)
                 items = rec.list_replays(limit=100) if rec else []

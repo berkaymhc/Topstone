@@ -424,6 +424,253 @@ class StatsManager:
             "deck_name": deck_data.get("latest_name", deck_name)
         }
 
+    ALL_CLASSES = (
+        "DEATHKNIGHT", "DEMONHUNTER", "DRUID", "HUNTER", "MAGE",
+        "PALADIN", "PRIEST", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR",
+    )
+
+    def _compute_streaks(self, history: List[Dict[str, Any]]) -> Tuple[int, str, int]:
+        """Returns (current_streak_len, 'WON'|'LOST'|'', best_win_streak) ordered chronologically."""
+        if not history:
+            return 0, "", 0
+        ordered = sorted(history, key=lambda h: float(h.get("timestamp", 0) or 0))
+        best_win = 0
+        running_win = 0
+        for item in ordered:
+            res = str(item.get("result", "")).upper()
+            if res in ("WON", "WIN"):
+                running_win += 1
+                if running_win > best_win:
+                    best_win = running_win
+            else:
+                running_win = 0
+        last_res = "WON" if str(ordered[-1].get("result", "")).upper() in ("WON", "WIN") else "LOST"
+        cur_streak = 0
+        for item in reversed(ordered):
+            r = "WON" if str(item.get("result", "")).upper() in ("WON", "WIN") else "LOST"
+            if r == last_res:
+                cur_streak += 1
+            else:
+                break
+        return cur_streak, last_res, best_win
+
+    def get_analytics_summary(self, replay_recorder=None, deck_filter: str = "") -> Dict[str, Any]:
+        """Builds structured personal winrate, matchup matrix, match history, and replay analytics."""
+        deck_sigs = self.stats.get("deck_signatures", {}) or {}
+        history = list(self.stats.get("history", []) or [])
+
+        # Index replays newest-first and inspect first/coin info for recent replays
+        replays_list = replay_recorder.list_replays(limit=100) if replay_recorder else []
+        turns_sum = 0
+        dur_sum = 0
+        replay_turn_cnt = 0
+        first_wins = 0
+        first_games = 0
+        coin_wins = 0
+        coin_games = 0
+
+        for idx, r in enumerate(replays_list):
+            tr = int(r.get("turns", 0) or 0)
+            du = int(r.get("duration_sec", 0) or 0)
+            if tr > 0:
+                turns_sum += tr
+                replay_turn_cnt += 1
+            if du > 0:
+                dur_sum += du
+            if idx < 40 and replay_recorder:
+                try:
+                    full_r = replay_recorder.load_replay(r["id"])
+                    frames = (full_r or {}).get("frames", [])
+                    if frames:
+                        b0 = frames[0].get("board", {})
+                        f_hand = b0.get("friendly_hand", []) or []
+                        has_coin = any(
+                            "COIN" in str(c.get("card_id", "")).upper() or c.get("name") == "The Coin"
+                            for c in f_hand
+                        )
+                        is_win = str(r.get("result", "")).upper() == "WON"
+                        if has_coin:
+                            coin_games += 1
+                            if is_win:
+                                coin_wins += 1
+                        else:
+                            first_games += 1
+                            if is_win:
+                                first_wins += 1
+                except Exception:
+                    pass
+
+        # Cross-link history rows with saved replays by closest timestamp + result + opponent class
+        used_replays = set()
+        enriched_history: List[Dict[str, Any]] = []
+        for h in sorted(history, key=lambda x: float(x.get("timestamp", 0) or 0), reverse=True):
+            ts = float(h.get("timestamp", 0) or 0)
+            res_u = "WON" if str(h.get("result", "")).upper() in ("WON", "WIN") else "LOST"
+            opp_u = str(h.get("opponent_class") or "UNKNOWN").upper()
+            matched_r = None
+            best_dt = 90.0
+            for r in replays_list:
+                rid = r.get("id")
+                if not rid or rid in used_replays:
+                    continue
+                if str(r.get("result", "")).upper() != res_u:
+                    continue
+                r_opp = str((r.get("opponent") or {}).get("hero_class") or "").upper()
+                if r_opp and r_opp != "UNKNOWN" and opp_u != "UNKNOWN" and r_opp != opp_u:
+                    continue
+                dt = abs(float(r.get("created_at", 0) or 0) - ts)
+                if dt < best_dt:
+                    best_dt = dt
+                    matched_r = r
+            if matched_r:
+                used_replays.add(matched_r["id"])
+            enriched_history.append({
+                "timestamp": int(ts),
+                "deck_signature": h.get("deck_signature", ""),
+                "deck_name": h.get("deck_name", "Custom Deck"),
+                "friendly_class": str(h.get("friendly_class") or "UNKNOWN").upper(),
+                "opponent_class": opp_u,
+                "opponent_name": ((matched_r or {}).get("opponent") or {}).get("name", ""),
+                "opponent_archetype": ((matched_r or {}).get("opponent") or {}).get("archetype", ""),
+                "result": res_u,
+                "game_mode": h.get("game_mode", (matched_r or {}).get("game_mode", "TOURNAMENT")),
+                "game_format": (matched_r or {}).get("game_format", "STANDARD"),
+                "turns": (matched_r or {}).get("turns", 0),
+                "duration_sec": (matched_r or {}).get("duration_sec", 0),
+                "replay_id": matched_r["id"] if matched_r else "",
+            })
+
+        # Also surface any unlinked standalone replays in recent history
+        for r in replays_list:
+            if r["id"] in used_replays:
+                continue
+            p = r.get("player") or {}
+            o = r.get("opponent") or {}
+            enriched_history.append({
+                "timestamp": int(r.get("created_at", 0) or 0),
+                "deck_signature": p.get("deck_signature", ""),
+                "deck_name": p.get("deck_name", "Custom Deck"),
+                "friendly_class": str(p.get("hero_class") or "UNKNOWN").upper(),
+                "opponent_class": str(o.get("hero_class") or "UNKNOWN").upper(),
+                "opponent_name": o.get("name", ""),
+                "opponent_archetype": o.get("archetype", ""),
+                "result": str(r.get("result", "WON")).upper(),
+                "game_mode": r.get("game_mode", "TOURNAMENT"),
+                "game_format": r.get("game_format", "STANDARD"),
+                "turns": int(r.get("turns", 0) or 0),
+                "duration_sec": int(r.get("duration_sec", 0) or 0),
+                "replay_id": r["id"],
+            })
+
+        enriched_history.sort(key=lambda x: x["timestamp"], reverse=True)
+
+        # Build deck performance list from deck_signatures (and fallback from history if no deck sigs)
+        decks_list: List[Dict[str, Any]] = []
+        replay_counts_by_sig: Dict[str, int] = {}
+        for r in replays_list:
+            psig = str((r.get("player") or {}).get("deck_signature") or "")
+            if psig:
+                replay_counts_by_sig[psig] = replay_counts_by_sig.get(psig, 0) + 1
+
+        total_wins = 0
+        total_losses = 0
+        matrix: Dict[str, Dict[str, Any]] = {
+            cls: {"wins": 0, "losses": 0, "games": 0, "winrate": 0.0}
+            for cls in self.ALL_CLASSES
+        }
+
+        filter_norm = str(deck_filter or "").strip()
+        for sig, entry in deck_sigs.items():
+            w = int(entry.get("wins", 0) or 0)
+            l = int(entry.get("losses", 0) or 0)
+            g = w + l
+            if g == 0 and sig not in replay_counts_by_sig:
+                continue
+            dname = entry.get("latest_name") or "Custom Deck"
+            wr = round((w / g) * 100.0, 1) if g > 0 else 0.0
+            vs_clean: Dict[str, Dict[str, Any]] = {}
+            for k, v in (entry.get("vs") or {}).items():
+                ck = str(k or "UNKNOWN").upper()
+                cw = int(v.get("wins", 0) or 0)
+                cl = int(v.get("losses", 0) or 0)
+                cg = cw + cl
+                vs_clean[ck] = {
+                    "wins": cw,
+                    "losses": cl,
+                    "games": cg,
+                    "winrate": round((cw / cg) * 100.0, 1) if cg > 0 else 0.0,
+                }
+            decks_list.append({
+                "signature": sig,
+                "deck_name": dname,
+                "wins": w,
+                "losses": l,
+                "games": g,
+                "winrate": wr,
+                "replay_count": replay_counts_by_sig.get(sig, 0),
+                "vs": vs_clean,
+            })
+
+            if not filter_norm or filter_norm in (sig, dname):
+                total_wins += w
+                total_losses += l
+                for ck, cv in vs_clean.items():
+                    cell = matrix.setdefault(ck, {"wins": 0, "losses": 0, "games": 0, "winrate": 0.0})
+                    cell["wins"] += cv["wins"]
+                    cell["losses"] += cv["losses"]
+                    cell["games"] += cv["games"]
+
+        # Fallback aggregation directly from history if deck_signatures was empty
+        if total_wins + total_losses == 0 and enriched_history:
+            for item in enriched_history:
+                if filter_norm and filter_norm not in (item.get("deck_signature"), item.get("deck_name")):
+                    continue
+                is_w = item["result"] == "WON"
+                if is_w:
+                    total_wins += 1
+                else:
+                    total_losses += 1
+                opp_c = item.get("opponent_class", "UNKNOWN")
+                if opp_c in matrix:
+                    matrix[opp_c]["wins"] += 1 if is_w else 0
+                    matrix[opp_c]["losses"] += 0 if is_w else 1
+                    matrix[opp_c]["games"] += 1
+
+        for cell in matrix.values():
+            cg = cell["games"]
+            cell["winrate"] = round((cell["wins"] / cg) * 100.0, 1) if cg > 0 else 0.0
+
+        decks_list.sort(key=lambda d: (d["games"], d["winrate"]), reverse=True)
+        total_games = total_wins + total_losses
+        overall_wr = round((total_wins / total_games) * 100.0, 1) if total_games > 0 else 0.0
+        filtered_hist = [
+            h for h in enriched_history
+            if not filter_norm or filter_norm in (h.get("deck_signature"), h.get("deck_name"))
+        ]
+        cur_streak, streak_type, best_streak = self._compute_streaks(filtered_hist)
+
+        return {
+            "summary": {
+                "total_games": total_games,
+                "wins": total_wins,
+                "losses": total_losses,
+                "winrate": overall_wr,
+                "current_streak": cur_streak,
+                "streak_type": streak_type,
+                "best_win_streak": best_streak,
+                "avg_turns": round(turns_sum / replay_turn_cnt, 1) if replay_turn_cnt > 0 else 0.0,
+                "avg_duration_sec": int(round(dur_sum / len(replays_list))) if replays_list else 0,
+                "first_games": first_games,
+                "first_winrate": round((first_wins / first_games) * 100.0, 1) if first_games > 0 else 0.0,
+                "coin_games": coin_games,
+                "coin_winrate": round((coin_wins / coin_games) * 100.0, 1) if coin_games > 0 else 0.0,
+                "replay_count": len(replays_list),
+            },
+            "decks": decks_list,
+            "matchup_matrix": matrix,
+            "recent_matches": filtered_hist[:100],
+        }
+
     def reset_all(self):
         """Tüm istatistikleri sıfırlar."""
         self.stats = {
