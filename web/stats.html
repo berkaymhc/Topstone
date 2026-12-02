@@ -258,6 +258,7 @@
         <button class="tab-btn active" data-tab="overview" data-i18n="stats.tab_overview">Overview & Matchups</button>
         <button class="tab-btn" data-tab="history" data-i18n="stats.tab_history">Match History</button>
         <button class="tab-btn" data-tab="meta" data-i18n="stats.tab_meta">Meta Tier List</button>
+        <button class="tab-btn" data-tab="craft" data-i18n="stats.tab_craft">💎 Collection & Craft</button>
       </div>
       <div id="deckFilterWrap">
         <select id="deckFilterSelect" class="ctrl-select"></select>
@@ -378,6 +379,46 @@
           </div>
         </div>
         <div id="metaGrid" class="meta-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: COLLECTION & CRAFT ADVISOR -->
+    <section id="tabCraft" style="display:none;flex-direction:column;gap:14px;">
+      <div class="section-card">
+        <div class="section-title">
+          <span data-i18n="stats.tab_craft">Collection & Craft Advisor</span>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span id="collectionOwnedSummary" style="font-size:12px;color:#7dd3fc;">Owned: 0</span>
+            <button id="btnSyncCollection" class="btn btn-primary" data-i18n="craft.sync_decks">🔍 Sync from My Decks</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input id="craftDeckstringInput" type="text" placeholder="Paste Hearthstone Deckstring (AAEBA...)..." style="flex:1;min-width:260px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font-size:12px;" />
+          <button id="btnAnalyzeDeckstring" class="btn btn-gold" data-i18n="craft.analyze_btn">💎 Analyze Dust Cost</button>
+          <select id="craftMetaPicker" class="ctrl-select"></select>
+        </div>
+      </div>
+
+      <div id="craftResultCard" class="section-card" style="display:none;">
+        <div class="section-title">
+          <span id="craftResultTitle">Deck</span>
+          <span id="craftDustBadge" style="font-size:14px;font-weight:800;color:#fbbf24;">0 Dust</span>
+        </div>
+        <div id="craftResultSub" style="font-size:12px;color:var(--text-muted);"></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="craft.card">Card</th>
+                <th data-i18n="craft.rarity">Rarity</th>
+                <th data-i18n="craft.owned_req">Owned / Req</th>
+                <th data-i18n="craft.dust">Dust Cost</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="craftMissingBody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>
@@ -624,19 +665,39 @@
           attachPreview(chip, sc.card_id);
           strip.appendChild(chip);
         });
+        const craftBtn = document.createElement("button");
+        craftBtn.className = "btn btn-gold";
+        craftBtn.style.marginTop = "4px";
+        craftBtn.style.alignSelf = "flex-start";
+        craftBtn.textContent = t("craft.check_meta", "💎 Check Craft Cost");
+        craftBtn.addEventListener("click", () => {
+          switchTab("craft");
+          const cmap = {};
+          (a.cards || []).forEach(c => { cmap[c.card_id] = c.count; });
+          analyzePayload({ cards: cmap, deck_name: `${a.name} (${a.hero_class})` });
+        });
+        card.appendChild(craftBtn);
         grid.appendChild(card);
       });
+
+      const metaPicker = document.getElementById("craftMetaPicker");
+      if (metaPicker) {
+        metaPicker.innerHTML = `<option value="">${esc(t("craft.pick_meta", "Pick Meta Archetype..."))}</option>` +
+          tiers.map((a, idx) => `<option value="${idx}">${esc(a.name)} (${esc(a.hero_class)})</option>`).join("");
+      }
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.getAttribute("data-tab") === tab));
+      document.getElementById("tabOverview").style.display = tab === "overview" ? "flex" : "none";
+      document.getElementById("tabHistory").style.display = tab === "history" ? "flex" : "none";
+      document.getElementById("tabMeta").style.display = tab === "meta" ? "flex" : "none";
+      document.getElementById("tabCraft").style.display = tab === "craft" ? "flex" : "none";
+      document.getElementById("deckFilterWrap").style.display = (tab === "meta" || tab === "craft") ? "none" : "block";
     }
 
     document.querySelectorAll(".tab-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        const tab = btn.getAttribute("data-tab");
-        document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b === btn));
-        document.getElementById("tabOverview").style.display = tab === "overview" ? "flex" : "none";
-        document.getElementById("tabHistory").style.display = tab === "history" ? "flex" : "none";
-        document.getElementById("tabMeta").style.display = tab === "meta" ? "flex" : "none";
-        document.getElementById("deckFilterWrap").style.display = tab === "meta" ? "none" : "block";
-      });
+      btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
     });
 
     document.getElementById("deckFilterSelect").addEventListener("change", e => {
@@ -689,10 +750,95 @@
       } catch (_) {}
     });
 
+    let lastCraftPayload = null;
+
+    async function loadCollectionSummary() {
+      try {
+        const res = await fetch("/api/collection");
+        const c = await res.json();
+        document.getElementById("collectionOwnedSummary").textContent =
+          t("craft.owned_summary", "Owned: {cards} cards ({copies} copies)", {
+            cards: c.unique_cards ?? 0,
+            copies: c.total_copies ?? 0,
+          });
+      } catch (_) {}
+    }
+
+    async function analyzePayload(payload) {
+      lastCraftPayload = payload;
+      try {
+        const res = await fetch("/api/collection/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) return;
+        document.getElementById("craftResultCard").style.display = "flex";
+        document.getElementById("craftResultTitle").textContent = data.deck_name || "Analyzed Deck";
+        document.getElementById("craftDustBadge").textContent = `${Number(data.missing_dust || 0).toLocaleString()} Dust`;
+        document.getElementById("craftResultSub").textContent =
+          t("craft.completeness", "{pct}% Complete • {owned}/{total} Cards Owned • {miss} Missing", {
+            pct: data.completeness_pct ?? 0,
+            owned: data.owned_cards ?? 0,
+            total: data.total_cards ?? 0,
+            miss: data.missing_cards ?? 0,
+          });
+        const tbody = document.getElementById("craftMissingBody");
+        const missList = data.missing || [];
+        if (!missList.length) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#4ade80;font-weight:700;">${esc(t("craft.all_owned", "All cards owned — 0 Dust needed!"))}</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = missList.map(m => `
+          <tr>
+            <td style="font-weight:700;"><span class="pill pill-fmt" style="margin-right:6px;">${m.cost}</span>${esc(m.name)}</td>
+            <td>${esc(m.rarity)}</td>
+            <td>${m.owned} / ${m.required}</td>
+            <td style="color:#fbbf24;font-weight:800;">${m.missing_dust}</td>
+            <td><button class="btn mark-owned-btn" data-cid="${esc(m.card_id)}" data-req="${m.required}" style="padding:4px 8px;font-size:11px;">+Owned</button></td>
+          </tr>
+        `).join("");
+        tbody.querySelectorAll(".mark-owned-btn").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            await fetch("/api/collection/update", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ card_id: btn.getAttribute("data-cid"), count: parseInt(btn.getAttribute("data-req"), 10) || 1 }),
+            });
+            await loadCollectionSummary();
+            if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+          });
+        });
+      } catch (_) {}
+    }
+
+    document.getElementById("btnSyncCollection").addEventListener("click", async () => {
+      await fetch("/api/collection/scan", { method: "POST", body: "{}" });
+      await loadCollectionSummary();
+      if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+    });
+
+    document.getElementById("btnAnalyzeDeckstring").addEventListener("click", () => {
+      const ds = (document.getElementById("craftDeckstringInput").value || "").trim();
+      if (ds) analyzePayload({ deckstring: ds, deck_name: "Custom Deckstring" });
+    });
+
+    document.getElementById("craftMetaPicker").addEventListener("change", e => {
+      const idx = e.target.value;
+      if (idx === "" || !metaData || !metaData.tier_list) return;
+      const arch = metaData.tier_list[parseInt(idx, 10)];
+      if (!arch) return;
+      const cmap = {};
+      (arch.cards || []).forEach(c => { cmap[c.card_id] = c.count; });
+      analyzePayload({ cards: cmap, deck_name: `${arch.name} (${arch.hero_class})` });
+    });
+
     loadTranslations().finally(() => {
       loadStats();
       loadMeta();
       loadTelemetryStatus();
+      loadCollectionSummary();
     });
   </script>
 </body>

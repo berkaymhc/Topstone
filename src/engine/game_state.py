@@ -35,8 +35,12 @@ class GameState:
         self.turn_advisor = TurnPlayAdvisor(card_db)
         self.stats_mgr = StatsManager(card_db=card_db)
         self.quests_mgr = QuestsManager()
+        from src.engine.collection_manager import CollectionManager
         from src.engine.replay_recorder import ReplayRecorder
         from src.engine.telemetry import TelemetryManager
+        from src.engine.threat_advisor import OpponentThreatAdvisor
+        self.collection_mgr = CollectionManager(card_db)
+        self.threat_advisor = OpponentThreatAdvisor(card_db)
         self.replay_recorder = ReplayRecorder()
         self.telemetry_mgr = TelemetryManager()
         self.last_replay_id: Optional[str] = None
@@ -1941,6 +1945,18 @@ class GameState:
             # 4. Turn Advisor (Kullanıcı talebiyle şimdilik devre dışı)
             turn_advice = {"active": False, "primary": None, "secondary": None}
 
+            opp_next_mana = min(10, max(1, (self.mana_resources or self.turn or 0) + (0 if self.active_player_id == self.opponent_id else 1)))
+            opp_threats = (
+                self.threat_advisor.get_next_turn_threats(
+                    self.opponent_hero.get("class", "UNKNOWN"),
+                    opp_next_mana,
+                    list(self.opponent_played_ids),
+                    prediction=self.prediction,
+                )
+                if self.game_status == "IN_GAME" and hasattr(self, "threat_advisor") and self.threat_advisor
+                else {"next_mana": opp_next_mana, "items": []}
+            )
+
             return {
                 "status": self.game_status,
                 "screen_mode": self.screen_mode,
@@ -2002,6 +2018,7 @@ class GameState:
                     "other": opp_other,
                     "counters": opponent_counters,
                     "starship": opponent_counters.get("starship") or {},
-                    "prediction": self.prediction
+                    "prediction": self.prediction,
+                    "threats": opp_threats,
                 }
             }

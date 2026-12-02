@@ -18,6 +18,7 @@
   },
   "overlay": {
     "opacity": 0.88,
+    "theme": "midnight",
     "show_player_deck": true,
     "show_opponent_played": true,
     "show_probabilities": true,

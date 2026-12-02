@@ -75,6 +75,16 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/collection":
+                cm = getattr(game_state, "collection_mgr", None)
+                payload = cm.get_summary() if cm else {"unique_cards": 0, "total_copies": 0, "last_sync": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/replays" or path_only == "/replays.html":
                 self.path = "/replays.html"
                 return super().do_GET()
@@ -308,6 +318,61 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(tm.get_status() if tm else {"enabled": False, "pending_count": 0}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/scan":
+                cm = getattr(game_state, "collection_mgr", None)
+                decks = get_recent_decks_func() or []
+                summary = cm.sync_from_decks(decks) if cm else {"unique_cards": 0, "total_copies": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/analyze":
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                try:
+                    data = json.loads(body.decode("utf-8"))
+                    cm = getattr(game_state, "collection_mgr", None)
+                    if not cm:
+                        raise RuntimeError("CollectionManager unavailable")
+                    if data.get("deckstring"):
+                        res = cm.analyze_deckstring(str(data["deckstring"]), deck_name=str(data.get("deck_name", "")))
+                    else:
+                        res = cm.analyze_card_map(data.get("cards") or {}, deck_name=str(data.get("deck_name", "")))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(res, ensure_ascii=False).encode("utf-8"))
+                except Exception as e:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/update":
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                try:
+                    data = json.loads(body.decode("utf-8"))
+                    cm = getattr(game_state, "collection_mgr", None)
+                    if cm and data.get("card_id"):
+                        cm.set_owned_count(str(data["card_id"]), int(data.get("count", 1)))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(cm.get_summary() if cm else {}).encode("utf-8"))
+                except Exception as e:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
                 return
 
         def log_message(self, format, *args):

@@ -3405,6 +3405,23 @@ class SettingsDialog(QDialog):
                 self.combo_lang.setCurrentIndex(en_idx)
         lang_row.addWidget(self.combo_lang, 1)
         layout.addLayout(lang_row)
+
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(8)
+        lbl_theme = QLabel(t("settings.theme_label"))
+        lbl_theme.setStyleSheet("color: #cbd5e1; font-size: 9.5px; font-weight: 700; border: none; background: transparent;")
+        theme_row.addWidget(lbl_theme)
+
+        self.combo_theme = QComboBox()
+        self.combo_theme.setStyleSheet(self.combo_lang.styleSheet())
+        for th_key in ("midnight", "parchment", "emerald", "crimson", "minimal"):
+            self.combo_theme.addItem(t(f"theme.{th_key}"), th_key)
+        cur_th = ov_cfg.get("theme", "midnight")
+        th_idx = self.combo_theme.findData(cur_th)
+        if th_idx >= 0:
+            self.combo_theme.setCurrentIndex(th_idx)
+        theme_row.addWidget(self.combo_theme, 1)
+        layout.addLayout(theme_row)
         
         cb_style = """
             QCheckBox {
@@ -3647,6 +3664,7 @@ class SettingsDialog(QDialog):
         ov["show_synergies"] = self.cb_synergy.isChecked()
         ov["show_opponent_hand_turns"] = self.cb_opp_turns.isChecked()
         ov["enable_archetype_prediction"] = self.cb_pred.isChecked()
+        ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
         tel = self.cfg.setdefault("telemetry", {})
         tel["enabled"] = self.cb_telemetry.isChecked()
@@ -4009,6 +4027,30 @@ class CounterBadgeWidget(QWidget):
         return self.labels[key]
 
 
+OVERLAY_THEMES = {
+    "midnight": {"bg": "rgba(10, 15, 26, 0.78)", "border": "rgba(56, 189, 248, 0.24)"},
+    "parchment": {"bg": "rgba(38, 27, 18, 0.84)", "border": "rgba(245, 158, 11, 0.45)"},
+    "emerald": {"bg": "rgba(6, 28, 24, 0.82)", "border": "rgba(16, 185, 129, 0.42)"},
+    "crimson": {"bg": "rgba(31, 12, 18, 0.82)", "border": "rgba(244, 63, 94, 0.40)"},
+    "minimal": {"bg": "rgba(8, 10, 15, 0.68)", "border": "rgba(148, 163, 184, 0.16)"},
+}
+
+
+def apply_overlay_container_theme(widget, theme_name: str = "midnight") -> None:
+    """Applies a themed QFrame#MainContainer stylesheet if container exists."""
+    container = getattr(widget, "container", None)
+    if container is None:
+        return
+    pal = OVERLAY_THEMES.get(theme_name, OVERLAY_THEMES["midnight"])
+    container.setStyleSheet(f"""
+        QFrame#MainContainer {{
+            background-color: {pal["bg"]};
+            border: 1px solid {pal["border"]};
+            border-radius: 8px;
+        }}
+    """)
+
+
 class PlayerDeckOverlay(ResizableOverlay):
     """
     Sağ panel: Oyuncunun Destesi (HDT + Firestone + HSGuru Sentezi).
@@ -4041,14 +4083,8 @@ class PlayerDeckOverlay(ResizableOverlay):
         main_layout.setContentsMargins(6, 6, 6, 6)
         
         self.container = QFrame(self)
-        self.container.setStyleSheet("""
-            QFrame#MainContainer {
-                background-color: rgba(10, 15, 26, 0.72);
-                border: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 8px;
-            }
-        """)
         self.container.setObjectName("MainContainer")
+        self.apply_theme(get_config().get("overlay", {}).get("theme", "midnight"))
         c_layout = QVBoxLayout(self.container)
         c_layout.setContentsMargins(7, 5, 7, 7)
         c_layout.setSpacing(3)
@@ -4512,9 +4548,13 @@ class PlayerDeckOverlay(ResizableOverlay):
         if getattr(self, "opponent_overlay", None) and hasattr(self.opponent_overlay, "setWindowOpacity"):
             self.opponent_overlay.setWindowOpacity(op)
 
+    def apply_theme(self, theme_name: str = "midnight"):
+        apply_overlay_container_theme(self, theme_name)
+
     def apply_config(self, cfg: Dict[str, Any] = None):
         if cfg is None:
             cfg = get_config().get("overlay", {})
+        self.apply_theme(cfg.get("theme", "midnight"))
         op = max(0.2, min(1.0, cfg.get("opacity", 0.85)))
         self.setWindowOpacity(op)
         if hasattr(self, "floating_logo") and self.floating_logo:
@@ -4845,14 +4885,8 @@ class OpponentDeckOverlay(ResizableOverlay):
         main_layout.setContentsMargins(6, 6, 6, 6)
         
         self.container = QFrame(self)
-        self.container.setStyleSheet("""
-            QFrame#MainContainer {
-                background-color: rgba(10, 15, 26, 0.72);
-                border: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 8px;
-            }
-        """)
         self.container.setObjectName("MainContainer")
+        self.apply_theme(get_config().get("overlay", {}).get("theme", "midnight"))
         c_layout = QVBoxLayout(self.container)
         c_layout.setContentsMargins(7, 5, 7, 7)
         c_layout.setSpacing(3)
@@ -4915,6 +4949,21 @@ class OpponentDeckOverlay(ResizableOverlay):
         pill_layout.addWidget(self.pred_text)
         self.pred_pill.setVisible(show_prediction)
         c_layout.addWidget(self.pred_pill)
+
+        # Canlı Rakip Tehdit / Alan Temizliği Uyarısı (Faz 3 Threat Advisor)
+        self.threat_lbl = QLabel("")
+        self.threat_lbl.setWordWrap(True)
+        self.threat_lbl.setStyleSheet("""
+            background: rgba(239, 68, 68, 0.14);
+            color: #fca5a5;
+            border: 1px solid rgba(248, 113, 113, 0.35);
+            border-radius: 4px;
+            font-size: 8.5px;
+            font-weight: 700;
+            padding: 2px 5px;
+        """)
+        self.threat_lbl.setVisible(False)
+        c_layout.addWidget(self.threat_lbl)
         
         # Özel Mekanik Sayaç Rozetleri (Rafaam, C'Thun, Excavate, Starship, Overdrawn)
         self.counters_bar = CounterBadgeWidget()
@@ -5082,6 +5131,19 @@ class OpponentDeckOverlay(ResizableOverlay):
             pred_display = f"{pname} ({rate}%){wr_str}" if rate > 0 else f"{pname}"
             if self.pred_text.text() != pred_display:
                 self.pred_text.setText(pred_display)
+
+        threats_data = opp.get("threats", {}) or {}
+        t_items = threats_data.get("items", []) or []
+        if show_prediction and t_items and state.get("status") == "IN_GAME":
+            next_m = threats_data.get("next_mana", 1)
+            names = ", ".join(it.get("name", "") for it in t_items[:3])
+            txt = t("opponent.threat_prefix", mana=next_m, names=names)
+            if self.threat_lbl.text() != txt:
+                self.threat_lbl.setText(txt)
+                self.threat_lbl.setToolTip("\n".join(f"[{it.get('cost')}M • {it.get('kind')}] {it.get('name')}" for it in t_items))
+            self.threat_lbl.setVisible(True)
+        else:
+            self.threat_lbl.setVisible(False)
             
         # Özel Mekanik Sayaçları (Rafaam, C'Thun, Excavate, Starship, Overdrawn)
         self.counters_bar.update_counters(opp.get("counters", {}), is_friendly=False)
@@ -5163,9 +5225,13 @@ class OpponentDeckOverlay(ResizableOverlay):
         else:
             self.sec_likely.clear_content()
 
+    def apply_theme(self, theme_name: str = "midnight"):
+        apply_overlay_container_theme(self, theme_name)
+
     def apply_config(self, cfg: Dict[str, Any] = None):
         if cfg is None:
             cfg = get_config().get("overlay", {})
+        self.apply_theme(cfg.get("theme", "midnight"))
         op = max(0.2, min(1.0, cfg.get("opacity", 0.85)))
         self.setWindowOpacity(op)
         show_prediction = cfg.get("enable_archetype_prediction", False)
