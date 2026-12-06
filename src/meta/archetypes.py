@@ -7,7 +7,7 @@ from typing import Dict, List, Any, Optional
 from src.utils.i18n import t
 
 HSGURU_API_URL = "https://www.hsguru.com/api/deck-info/{deckcode}"
-DEFAULT_REMOTE_META_URL = "https://raw.githubusercontent.com/berkaymhc/Topstone/main/data/meta_archetypes.json"
+DEFAULT_REMOTE_META_URL = "https://raw.githubusercontent.com/berkaymhc/Topstone-Releases/main/data/meta_archetypes.json"
 
 class ArchetypePredictor:
     """

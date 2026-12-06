@@ -9,7 +9,7 @@ from tkinter import ttk, messagebox
 import zipfile
 
 APP_NAME = "Topstone"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 APP_PUBLISHER = "Topstone"
 
 

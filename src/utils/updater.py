@@ -8,8 +8,8 @@ import urllib.request
 import zipfile
 from typing import Any, Callable, Dict, Optional
 
-APP_VERSION = "1.3.2"
-DEFAULT_GITHUB_REPO = "berkaymhc/Topstone"
+APP_VERSION = "1.3.3"
+DEFAULT_GITHUB_REPO = "berkaymhc/Topstone-Releases"
 
 
 class AutoUpdater:
