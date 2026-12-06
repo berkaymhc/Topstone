@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox
 import zipfile
 
 APP_NAME = "Topstone"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 APP_PUBLISHER = "Topstone"
 
 
@@ -57,6 +57,28 @@ def _create_shortcut(lnk_path: str, target_exe: str, work_dir: str, icon_path: s
     )
 
 
+def _is_auto_start_enabled() -> bool:
+    try:
+        res_dir = _resource_dir()
+        if res_dir not in sys.path:
+            sys.path.insert(0, res_dir)
+        from src.utils.autostart import is_auto_launch_with_hs_enabled
+        return is_auto_launch_with_hs_enabled()
+    except Exception:
+        return False
+
+
+def _apply_auto_start(exe_path: str, enabled: bool) -> None:
+    try:
+        res_dir = _resource_dir()
+        if res_dir not in sys.path:
+            sys.path.insert(0, res_dir)
+        from src.utils.autostart import set_auto_launch_with_hs
+        set_auto_launch_with_hs(enabled, exe_path=exe_path)
+    except Exception:
+        pass
+
+
 def _register_uninstaller(install_dir: str, exe_path: str, icon_path: str) -> None:
     uninstall_cmd = os.path.join(install_dir, "uninstall.cmd")
     desktop_lnk = os.path.join(os.path.expanduser("~"), "Desktop", f"{APP_NAME}.lnk")
@@ -71,6 +93,7 @@ def _register_uninstaller(install_dir: str, exe_path: str, icon_path: str) -> No
             "timeout /t 1 /nobreak >nul\n"
             f'del /Q "{desktop_lnk}" >nul 2>&1\n'
             f'del /Q "{start_lnk}" >nul 2>&1\n'
+            f'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "{APP_NAME}" /f >nul 2>&1\n'
             f'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{APP_NAME}" /f >nul 2>&1\n'
             f'start "" /b cmd /c "timeout /t 2 /nobreak >nul & rmdir /S /Q ""{install_dir}"""\n'
         )
@@ -94,6 +117,7 @@ def perform_install(
     install_dir: str,
     create_desktop: bool = True,
     launch_after: bool = True,
+    auto_start_with_hs=None,
     on_progress=None,
 ) -> str:
     def report(pct: int, msg: str):
@@ -175,6 +199,12 @@ def perform_install(
         desktop_lnk = os.path.join(os.path.expanduser("~"), "Desktop", f"{APP_NAME}.lnk")
         _create_shortcut(desktop_lnk, exe_path, install_dir, icon_path, "Topstone Hearthstone Deck Tracker")
 
+    if auto_start_with_hs is None:
+        if _is_auto_start_enabled():
+            _apply_auto_start(exe_path, True)
+    else:
+        _apply_auto_start(exe_path, bool(auto_start_with_hs))
+
     _register_uninstaller(install_dir, exe_path, icon_path)
     report(100, "Done! Launching Topstone...")
 
@@ -214,6 +244,7 @@ class InstallerGUI:
         self.launch_var = tk.BooleanVar(value=True)
         self.advanced_open = False
         self.is_upgrade = os.path.exists(os.path.join(self.dir_var.get(), "Topstone.exe"))
+        self.autostart_var = tk.BooleanVar(value=_is_auto_start_enabled() if self.is_upgrade else True)
         self.hs_path = _detect_hs_safe()
         self._logo_img = None
 
@@ -281,7 +312,7 @@ class InstallerGUI:
 
         tk.Label(
             title_col,
-            text="Zero-Overwolf Hearthstone Deck Tracker, Live Meta & AI Coach",
+            text="Zero-Overwolf Hearthstone Deck Tracker & Live Meta Companion",
             font=("Segoe UI", 9),
             fg=self.MUTED,
             bg=self.BG_CARD,
@@ -304,6 +335,20 @@ class InstallerGUI:
         ]
         for b in bullets:
             tk.Label(info_in, text=b, font=("Segoe UI", 9), fg="#cbd5e1", bg=self.BG_CARD).pack(anchor="w", pady=(3, 0))
+
+        # Optional Auto-Launch with Hearthstone toggle right on the main card
+        tk.Checkbutton(
+            info_in,
+            text="🚀  Auto-start Topstone when Hearthstone launches (Optional)",
+            variable=self.autostart_var,
+            font=("Segoe UI", 9, "bold"),
+            fg="#7dd3fc",
+            bg=self.BG_CARD,
+            selectcolor=self.BG_INPUT,
+            activebackground=self.BG_CARD,
+            activeforeground="#bae6fd",
+            cursor="hand2",
+        ).pack(anchor="w", pady=(7, 0))
 
         # Collapsible Custom Options Link
         self.btn_adv = tk.Button(
@@ -435,13 +480,20 @@ class InstallerGUI:
         target_dir = self.dir_var.get().strip() or _default_install_dir()
         create_desk = self.desktop_var.get()
         launch_after = self.launch_var.get()
+        auto_start_hs = self.autostart_var.get()
 
         def _on_prog(pct, msg):
             self.root.after(0, lambda p=pct, m=msg: self._set_progress(p, m))
 
         def _worker():
             try:
-                perform_install(target_dir, create_desktop=create_desk, launch_after=launch_after, on_progress=_on_prog)
+                perform_install(
+                    target_dir,
+                    create_desktop=create_desk,
+                    launch_after=launch_after,
+                    auto_start_with_hs=auto_start_hs,
+                    on_progress=_on_prog,
+                )
                 self.root.after(700, self.root.destroy)
             except Exception as ex:
                 self.root.after(0, lambda: (

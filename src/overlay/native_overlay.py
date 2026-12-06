@@ -3643,6 +3643,16 @@ class SettingsDialog(QDialog):
         self.cb_synergy.setChecked(ov_cfg.get("show_synergies", True))
         self.cb_synergy.setStyleSheet(cb_style)
         layout.addWidget(self.cb_synergy)
+
+        try:
+            from src.utils.autostart import is_auto_launch_with_hs_enabled
+            _auto_hs_on = is_auto_launch_with_hs_enabled()
+        except Exception:
+            _auto_hs_on = False
+        self.cb_autostart_hs = QCheckBox("Auto-launch Topstone when Hearthstone starts")
+        self.cb_autostart_hs.setChecked(_auto_hs_on)
+        self.cb_autostart_hs.setStyleSheet(cb_style)
+        layout.addWidget(self.cb_autostart_hs)
         
         init_pct = int(self.orig_opacity * 100)
         self.lbl_op = QLabel(t("settings.opacity_label", pct=init_pct))
@@ -3890,6 +3900,11 @@ class SettingsDialog(QDialog):
         ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
         save_config(self.cfg)
+        try:
+            from src.utils.autostart import set_auto_launch_with_hs
+            set_auto_launch_with_hs(self.cb_autostart_hs.isChecked())
+        except Exception:
+            pass
 
         resolved_loc = set_locale(new_locale, game_path=self.cfg.get("game_path"))
         try:

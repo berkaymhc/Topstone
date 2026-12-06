@@ -161,6 +161,7 @@ def build(build_installer: bool = True):
         "--onefile",
         "--exclude-module=PySide6",
         "--hidden-import=src.utils.paths",
+        "--hidden-import=src.utils.autostart",
         f"--paths={BASE_DIR}",
         f"--add-data={payload_zip};.",
         f"--add-data={os.path.join(BASE_DIR, 'assets')};assets",

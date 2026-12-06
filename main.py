@@ -10,6 +10,12 @@ try:
 except Exception:
     pass
 
+# Lightweight --wait-for-hearthstone mode: waits at ~0% CPU BEFORE loading PySide6/CardDB
+if "--wait-for-hearthstone" in sys.argv[1:]:
+    from src.utils.autostart import wait_until_hearthstone_runs
+    if not wait_until_hearthstone_runs():
+        sys.exit(0)
+
 from src.cards.fetcher import CardDatabase
 from src.cards.deckstrings import parse_deckstring
 from src.parsers.tailer import LogTailer
