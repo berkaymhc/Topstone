@@ -4,7 +4,7 @@
 
 Topstone, Hearthstone için geliştirilmiş; bellek enjeksiyonu yapmayan (**Memory Injection Free / Zero-Overwolf**), Blizzard'ın resmi yerel logları (`Power.log`, `Decks.log`, `LoadingScreen.log`) üzerinden çalışan **Direct-to-Game Transparent HUD**, **Maç Replay İzleyici**, **İstatistik & Meta Portalı**, **Koleksiyon/Dust Danışmanı** ve **OBS Yayıncı Stüdyosu** platformudur.
 
-> **Hızlı Kurulum & Otomatik Güncelleme:** Python veya ek araç kurmadan [GitHub Releases](https://github.com/berkaymhc/Topstone/releases/latest) sayfasından **`Topstone-Setup-v1.3.0.exe`** (Tek Tıkla Kurulum) veya **`Topstone-v1.3.0-win64-portable.zip`** indirip hemen oynayabilirsiniz. Yeni Hearthstone kartları (HearthstoneJSON), yeni meta desteleri (GitHub Raw) ve yeni uygulama sürümleri (`AutoUpdater`) doğrudan uygulama içinden otomatik güncellenir.
+> **Hızlı Kurulum & Otomatik Güncelleme:** Python veya ek araç kurmadan [GitHub Releases](https://github.com/berkaymhc/Topstone/releases/latest) sayfasından **`Topstone-Setup-v1.3.1.exe`** (Tek Tıkla Kurulum) veya **`Topstone-v1.3.1-win64-portable.zip`** indirip hemen oynayabilirsiniz. Yeni Hearthstone kartları (HearthstoneJSON), yeni meta desteleri (GitHub Raw) ve yeni uygulama sürümleri (`AutoUpdater`) doğrudan uygulama içinden otomatik güncellenir.
 
 ---
 
@@ -39,7 +39,7 @@ Topstone çalıştığı anda yerel Web sunucusu (`http://127.0.0.1:5878`) otoma
 ## 🚀 Kurulum
 
 ### Seçenek A — Tek Tıkla Windows Kurulumu (Önerilen)
-1. [Releases](https://github.com/berkaymhc/Topstone/releases/latest) sayfasından **`Topstone-Setup-v1.3.0.exe`** dosyasını indirin ve çalıştırın.
+1. [Releases](https://github.com/berkaymhc/Topstone/releases/latest) sayfasından **`Topstone-Setup-v1.3.1.exe`** dosyasını indirin ve çalıştırın.
 2. Masaüstü/Başlat kısayolu ile **Topstone**'u açın — Hearthstone yolu, `log.config` ve dil otomatik yapılandırılır.
 3. Uygulama arka planda açıkken Windows sağ alt köşedeki **Sistem Tepsisi** simgesinden Ayarlar, Replay, İstatistik/Craft ve OBS Stüdyosu ekranlarına ulaşabilirsiniz.
 

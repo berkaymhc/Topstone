@@ -117,11 +117,9 @@ class OpponentThreatAdvisor:
             base = cid.replace("CORE_", "")
             if base in seen_cids or played_counts.get(base, 0) >= 2:
                 continue
-            if st["cost"] > mana_cap:
-                continue
             cinfo = self.card_db.get_by_id(cid) if self.card_db else None
             name = cinfo.get("name", st["name"]) if cinfo else st["name"]
-            cost = int(cinfo.get("cost", st["cost"]) or st["cost"]) if cinfo else st["cost"]
+            cost = int(cinfo.get("cost", st["cost"]) if (cinfo and cinfo.get("cost") is not None) else st["cost"])
             if cost > mana_cap:
                 continue
             seen_cids.add(base)

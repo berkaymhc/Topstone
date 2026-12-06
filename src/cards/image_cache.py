@@ -71,6 +71,28 @@ class CardImageManager:
             self._render_pixmaps.clear()
         os.makedirs(self._render_dir_for_locale(new_loc), exist_ok=True)
 
+    def invalidate_renders(self, card_ids: List[str], locale: Optional[str] = None) -> int:
+        """Removes cached render PNGs and in-memory pixmaps for buffed/nerfed cards."""
+        if not card_ids:
+            return 0
+        removed = 0
+        loc_dir = self._render_dir_for_locale(locale or self.locale)
+        with self.lock:
+            for cid in card_ids:
+                for cand in self._get_candidate_ids(cid):
+                    self._render_pixmaps.pop(cand, None)
+                    for path in (
+                        os.path.join(loc_dir, f"{cand}.png"),
+                        os.path.join(RENDER_DIR, f"{cand}.png"),
+                    ):
+                        if os.path.exists(path):
+                            try:
+                                os.remove(path)
+                                removed += 1
+                            except Exception:
+                                pass
+        return removed
+
     @classmethod
     def get_instance(cls):
         if cls._instance is None:

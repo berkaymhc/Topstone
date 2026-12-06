@@ -646,6 +646,7 @@ class CardImpactPopup(QWidget):
         # Kart listesi scroll alanı
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("""
             QScrollArea { border: none; background: transparent; }
             QScrollBar:vertical {
@@ -1685,7 +1686,7 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         self.panel_key = "mulligan_overview"
         self.setWindowTitle("Topstone Deck Mulligan Overview")
         s_rect = get_screen_bounds()
-        w = int(max(235, min(280, 250 * (s_rect.width() / 1920.0))))
+        w = int(max(265, min(310, 278 * (s_rect.width() / 1920.0))))
         h = int(min(s_rect.height() * 0.70, 500))
         def_rect = QRect(s_rect.x() + 12, s_rect.y() + int(s_rect.height() * 0.08), w, h)
         if not self.restore_panel_geometry(def_rect):
@@ -1773,6 +1774,7 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         # 3. Scrollable Tablo Satırları
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("""
             QScrollArea { border: none; background: transparent; }
             QScrollBar:vertical {
@@ -1817,7 +1819,7 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
             wx, wy, ww, wh = hs_rect
         else:
             wx, wy, ww, wh = s_rect.x(), s_rect.y(), s_rect.width(), s_rect.height()
-        w = int(max(235, min(280, 250 * (ww / 1920.0))))
+        w = int(max(265, min(310, 278 * (ww / 1920.0))))
         h = int(min(wh * 0.70, 500))
         if not getattr(self, "_user_moved", False):
             self.setGeometry(wx + int(12 * (ww / 1920.0)), wy + int(wh * 0.08), w, h)
@@ -1867,14 +1869,18 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
             cost_lbl.setStyleSheet("background: #0284c7; color: #ffffff; font-size: 8px; font-weight: 800; border-radius: 2px; border: none;")
             rl.addWidget(cost_lbl)
             
-            # 3. Card Name
-            name_lbl = QLabel(row.get("name", "Card"))
+            # 3. Card Name (never stretches past Impact column)
+            full_name = str(row.get("name", "Card") or "Card")
+            name_lbl = QLabel(full_name)
+            name_lbl.setMinimumWidth(0)
+            name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            name_lbl.setToolTip(full_name)
             name_lbl.setStyleSheet("color: #f8fafc; font-size: 8.5px; font-weight: 600; background: transparent; border: none;")
             rl.addWidget(name_lbl, 1)
             
             # 4. Impact
             imp_lbl = QLabel(row.get("impact_str", "0.00"))
-            imp_lbl.setFixedWidth(44)
+            imp_lbl.setFixedWidth(48)
             imp_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             imp_lbl.setStyleSheet(f"color: {row.get('impact_color', '#34d399')}; font-size: 8.5px; font-weight: 700; background: transparent; border: none;")
             rl.addWidget(imp_lbl)
@@ -2070,7 +2076,12 @@ class OpponentCardBadge(QFrame):
             from src.cards.image_cache import CardImageManager
             cim = CardImageManager.get_instance()
             if not cim.has_tile(art_cid):
-                cim.get_tile(art_cid, on_ready=lambda *_args: self.update())
+                def _safe_repaint(*_args):
+                    try:
+                        QTimer.singleShot(0, self.update)
+                    except RuntimeError:
+                        pass
+                cim.get_tile(art_cid, on_ready=_safe_repaint)
 
         if self.is_coin:
             self.setToolTip(t("opponent.coin_full_tooltip"))
@@ -2079,7 +2090,11 @@ class OpponentCardBadge(QFrame):
             self.setToolTip(t("opponent.overdrawn_returned_tooltip", cost=self.cost, name=display_name))
         elif self.card_id:
             display_name = self.name or self.card_id
-            self.setToolTip(t("opponent.card_hover_tooltip", cost=self.cost, name=display_name))
+            base_tip = t("opponent.card_hover_tooltip", cost=self.cost, name=display_name)
+            if self.is_created and self.creator_name:
+                self.setToolTip(f"{base_tip} ({self.creator_name})")
+            else:
+                self.setToolTip(base_tip)
         elif self.is_overdrawn:
             self.setToolTip(t("opponent.overdrawn_returned_short"))
         elif self.is_created:
@@ -3105,6 +3120,7 @@ class AIBrainOverlay(ResizableOverlay):
         # Content Scroll Area
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("""
             QScrollArea {
                 background: transparent;
@@ -4398,6 +4414,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         # 4. Scroll Alanı (Firestone In Deck / In Hand / Other Kategorileri)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("""
             QScrollArea { border: none; background: transparent; }
             QScrollBar:vertical {
@@ -5063,6 +5080,7 @@ class OpponentDeckOverlay(ResizableOverlay):
         # Scroll Alanı
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("""
             QScrollArea { border: none; background: transparent; }
             QScrollBar:vertical {
@@ -5621,7 +5639,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     try:
         from src.utils.updater import APP_VERSION
     except Exception:
-        APP_VERSION = "1.3.0"
+        APP_VERSION = "1.3.1"
 
     ico_path = get_asset_path("topstone.ico")
     if not os.path.exists(ico_path):

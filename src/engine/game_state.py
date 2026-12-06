@@ -601,6 +601,124 @@ class GameState:
                 return c["id"]
         return cid
 
+    _EXPLICIT_CREATED_CARD_MAP: Dict[str, tuple] = {
+        "JAIL_312": ("CORE_EX1_277", False),      # Contraband Wands -> Arcane Missiles
+        "CORE_DRG_107": ("CORE_EX1_277", False),  # Violet Spellwing -> Arcane Missiles
+        "DRG_107": ("CORE_EX1_277", False),
+        "CORE_SW_108": ("SW_108t", False),        # First Flame -> Second Flame
+        "SW_108": ("SW_108t", False),
+        "JAIL_720": ("GAME_005", True),           # Lotus Bookie -> The Coin
+        "CATA_200": ("GAME_005", True),           # Agent of the Old Ones -> The Coin
+        "END_025": ("END_025", False),            # Eternal Firebolt -> Eternal Firebolt
+        "CATA_585": ("CATA_585", False),          # Torch -> Torch
+        "FIR_919": ("FIR_919", False),            # Everburning Phoenix -> Everburning Phoenix
+        "CATA_561": ("CATA_561t", False),         # Ritual of Power -> Breezling
+        "BE_802": ("BE_802t", False),             # Deathblossom -> Carnivorous Plant
+        "CATA_464": ("CATA_464t", False),         # Blackwing Experiment -> Dragon Breath
+        "WW_331": ("WW_331t", False),             # Miracle Salesman -> Snake Oil
+        "VAC_955": ("VAC_955t", False),           # Gorgonzormu -> Delicious Cheese
+        "UNG_809": ("UNG_809t1", False),          # Fire Fly -> Flame Elemental
+        "UNG_018": ("UNG_809t1", False),          # Flame Geyser -> Flame Elemental
+        "EX1_014": ("EX1_014t", False),           # King Mukla -> Bananas
+        "CORE_EX1_014": ("EX1_014t", False),
+    }
+
+    _NON_DETERMINISTIC_TERMS = (
+        "random", "discover", "assemble", "dark gift", "from another class",
+        "from the past", "from your opponent", "from their", "copy of a",
+        "duplicate all", "choose a playable", "choose a minion", "choose a spell",
+        "choose one", "overdrawn cards", "a spell that costs", "a minion that costs",
+        "a secret", "a weapon", "a beast", "a dragon", "a demon", "a mech",
+        "a murloc", "a pirate", "an elemental", "a naga", "an undead", "a totem",
+        "any class", "your class", "outcast card", "frost rune", "legendary",
+    )
+
+    def resolve_deterministic_created_card(self, creator_cid: str = "", creator_name: str = "") -> tuple:
+        """
+        Infers the exact (card_id, is_coin) when a creator card deterministically adds a known
+        card to hand (e.g. Contraband Wands -> Arcane Missiles, First Flame -> Second Flame,
+        Lotus Bookie -> The Coin, Eternal Firebolt -> Eternal Firebolt, Miniaturize -> Mini).
+        Returns ("", False) for random/discover/variable generators.
+        """
+        cache = getattr(self, "_det_created_cache", None)
+        if cache is None:
+            cache = {}
+            self._det_created_cache = cache
+        key = (creator_cid or "", creator_name or "")
+        if key in cache:
+            return cache[key]
+
+        result = ("", False)
+        if self.card_db and (creator_cid or creator_name):
+            cinfo = self.card_db.get_by_id(creator_cid) if creator_cid else None
+            if not cinfo and creator_name:
+                cinfo = self.card_db.get_by_name(creator_name)
+            cid = (cinfo.get("id") if cinfo else "") or creator_cid or ""
+            base = cid[5:] if cid.startswith("CORE_") else cid
+
+            if cid in self._EXPLICIT_CREATED_CARD_MAP:
+                result = self._EXPLICIT_CREATED_CARD_MAP[cid]
+            elif base in self._EXPLICIT_CREATED_CARD_MAP:
+                result = self._EXPLICIT_CREATED_CARD_MAP[base]
+            elif cinfo:
+                raw_text = (cinfo.get("text") or "").replace("\xa0", " ")
+                clean_text = re.sub(r"<[^>]+>", "", raw_text)
+                clean_text = re.sub(r"\s+", " ", clean_text).strip()
+                lower = clean_text.lower()
+                if lower:
+                    # 1. Deterministic Coin creators
+                    if (
+                        "random" not in lower
+                        and "discover" not in lower
+                        and (
+                            re.search(r"\b(?:get|add|gain|give .*?|transform .*? into)\s+(?:a|an|two|three|\d+)?\s*(?:lucky\s+)?coins?\b", lower)
+                            or re.search(r"\bfill\b.*?\bwith\s+(?:lucky\s+)?coins?\b", lower)
+                        )
+                    ):
+                        result = ("GAME_005", True)
+                    elif not any(term in lower for term in self._NON_DETERMINISTIC_TERMS):
+                        # 2. Self-return / self-copy creators
+                        cname = (cinfo.get("name") or "").strip()
+                        last_word = cname.split()[-1].lower() if cname else ""
+                        if (
+                            re.search(r"\breturn this to (?:your |their )?hand\b", lower)
+                            or "add a copy of this to your hand" in lower
+                            or (len(last_word) >= 4 and (f"get another {last_word}" in lower or f"get another {cname.lower()}" in lower))
+                        ):
+                            result = (cid, False)
+                        else:
+                            # 3. Explicitly named card in text
+                            for pat in (
+                                r"(?:add|get|give)\s+(?:your opponent\s+|each player\s+|both players\s+)?(?:an?|two|three|\d+)?\s*'([^']{3,35})'",
+                                r"\bget\s+(?:an?|two|three|\d+)\s+(?:[a-z]+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|\s+to\b|\s+spells?\b|\s+cards?\b)",
+                                r"\badd\s+(?:an?|two|three|\d+)\s+([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})\s+to\s+(?:your|their|each player's|your opponent's)\s+hand\b",
+                                r"\bgive\s+(?:your opponent|each player|both players)\s+(?:an?|two|three|\d+)\s+([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|$)",
+                            ):
+                                m = re.search(pat, clean_text)
+                                if m:
+                                    cand = m.group(1).strip()
+                                    target = self.card_db.get_by_name(cand)
+                                    if not target and cand.endswith("s"):
+                                        target = self.card_db.get_by_name(cand[:-1])
+                                    if target and target.get("id") and target.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                                        result = (target["id"], "COIN" in target["id"].upper())
+                                        break
+                            # 4. Exact child token in CardDatabase (Miniaturize, Gigantify, fixed hand token)
+                            if not result[0]:
+                                adds_to_hand = bool(
+                                    re.search(r"\b(?:miniaturize|gigantify|twinspell)\b", lower)
+                                    or re.search(r"\b(?:get|add .*? to .*? hand|give (?:your opponent|each player|both players))\b", lower)
+                                )
+                                if adds_to_hand:
+                                    exact_map = getattr(self.card_db, "cards_by_id", {}) or {}
+                                    for suf in ("t", "t1", "m", "g"):
+                                        child = exact_map.get(base + suf)
+                                        if child and child.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                                            result = (child["id"], False)
+                                            break
+        cache[key] = result
+        return result
+
     def opponent_card_added_to_hand(self, entity_id: int, turn: int, is_created: bool = False, is_coin: bool = False, card_id: str = "", creator_name: str = "", is_overdrawn: bool = False, creator_cid: str = ""):
         """Rakibin eline kart geldiğinde (çekildiğinde veya oluşturulduğunda) takip eder (Firestone)."""
         with self.lock:
@@ -609,6 +727,12 @@ class GameState:
             is_sog_native = bool(card_id and card_id in sog_cids) and not creator_name and not eff_creator_cid
             if is_sog_native:
                 is_created = False
+            if not card_id and not is_coin and is_created and (eff_creator_cid or creator_name):
+                inferred_cid, inferred_coin = self.resolve_deterministic_created_card(eff_creator_cid, creator_name)
+                if inferred_cid:
+                    card_id = inferred_cid
+                    if inferred_coin:
+                        is_coin = True
             cinfo = self.card_db.get_by_id(card_id) if (card_id and self.card_db) else None
             name = cinfo.get("name", "") if cinfo else ""
             cost = cinfo.get("cost", 0) if cinfo else 0
@@ -690,6 +814,12 @@ class GameState:
                 is_c = (coin_eid is not None and eid == coin_eid) or ("COIN" in (cid or "").upper()) or name == "The Coin"
                 is_sog_native = (bool(cid and cid in sog_cids) or bool(ent_data.get("is_start_of_game"))) and not creator_name and not creator_cid
                 is_created = False if is_sog_native else (ent_data.get("is_created", False) or bool(creator_name) or bool(creator_cid))
+                if not cid and not is_c and is_created and (creator_cid or creator_name):
+                    inferred_cid, inferred_coin = self.resolve_deterministic_created_card(creator_cid, creator_name)
+                    if inferred_cid:
+                        cid = inferred_cid
+                        if inferred_coin:
+                            is_c = True
                 if is_c:
                     cid = cid or "GAME_005"
                     name = "The Coin"

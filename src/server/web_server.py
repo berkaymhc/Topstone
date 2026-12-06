@@ -164,8 +164,9 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         if os.path.exists(tile_path) and os.path.getsize(tile_path) > 0:
                             with open(tile_path, "rb") as tf:
                                 data = tf.read()
+                            mime = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
                             self.send_response(200)
-                            self.send_header("Content-Type", "image/jpeg")
+                            self.send_header("Content-Type", mime)
                             self.send_header("Cache-Control", "public, max-age=86400")
                             self.send_header("Access-Control-Allow-Origin", "*")
                             self.end_headers()
@@ -174,7 +175,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     except Exception:
                         pass
                     self.send_response(302)
-                    self.send_header("Location", f"https://art.hearthstonejson.com/v1/tiles/{cid}.jpg")
+                    self.send_header("Location", f"https://art.hearthstonejson.com/v1/tiles/{cid}.png")
                     self.end_headers()
                     return
                 self.send_response(404)
@@ -238,13 +239,30 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
 
             return super().do_GET()
 
+        def _read_json_body(self, max_bytes: int = 1024 * 1024):
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+            except (TypeError, ValueError):
+                return None, "Invalid Content-Length"
+            if content_len < 0 or content_len > max_bytes:
+                return None, "Payload too large"
+            raw = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                return json.loads(raw.decode("utf-8")), None
+            except Exception as e:
+                return None, str(e)
+
         def do_POST(self):
             path_only = self.path.split("?", 1)[0]
             if path_only == "/api/select_deck":
-                content_len = int(self.headers.get("Content-Length", 0))
-                body = self.rfile.read(content_len)
+                data, err = self._read_json_body()
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
                 try:
-                    data = json.loads(body.decode("utf-8"))
                     deckstring = data.get("deckstring")
                     deck_name = data.get("deck_name", t("app.selected_deck"))
                     success = select_deck_func(deck_name, deckstring)
@@ -290,10 +308,14 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 return
 
             elif path_only == "/api/telemetry/toggle":
-                content_len = int(self.headers.get("Content-Length", 0))
-                body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                data, err = self._read_json_body()
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
                 try:
-                    data = json.loads(body.decode("utf-8"))
                     tm = getattr(game_state, "telemetry_mgr", None)
                     enabled = tm.set_enabled(bool(data.get("enabled", False))) if tm else False
                     status_payload = tm.get_status() if tm else {"enabled": enabled}
@@ -344,10 +366,14 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 return
 
             elif path_only == "/api/collection/analyze":
-                content_len = int(self.headers.get("Content-Length", 0))
-                body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                data, err = self._read_json_body()
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
                 try:
-                    data = json.loads(body.decode("utf-8"))
                     cm = getattr(game_state, "collection_mgr", None)
                     if not cm:
                         raise RuntimeError("CollectionManager unavailable")
@@ -368,10 +394,14 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 return
 
             elif path_only == "/api/collection/update":
-                content_len = int(self.headers.get("Content-Length", 0))
-                body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+                data, err = self._read_json_body()
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
                 try:
-                    data = json.loads(body.decode("utf-8"))
                     cm = getattr(game_state, "collection_mgr", None)
                     if cm and data.get("card_id"):
                         cm.set_owned_count(str(data["card_id"]), int(data.get("count", 1)))

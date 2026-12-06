@@ -59,11 +59,16 @@ class ReplayRecorder:
             "deckstring": getattr(state, "deckstring", "") or "",
             "deck_signature": getattr(state, "deck_signature", "") or "",
         }
+        raw_arch = ""
+        if isinstance(pred, dict):
+            cand_arch = pred.get("predicted_name") or pred.get("archetype") or ""
+            if cand_arch and "Tespit Ediliyor" not in cand_arch and "Detecting" not in cand_arch:
+                raw_arch = cand_arch
         self._meta["opponent"] = {
             "name": getattr(state, "opponent_name", "Opponent") or "Opponent",
             "hero_class": o_hero.get("class", "UNKNOWN"),
             "hero_card_id": o_hero.get("card_id", ""),
-            "archetype": pred.get("archetype", "") if isinstance(pred, dict) else "",
+            "archetype": raw_arch,
         }
 
     def record_event(

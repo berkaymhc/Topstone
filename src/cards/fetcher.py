@@ -114,12 +114,54 @@ class CardDatabase:
                     content = response.read().decode("utf-8")
                 parsed = json.loads(content)
                 if isinstance(parsed, list) and len(parsed) > 1000:
+                    old_sigs = {
+                        cid: (
+                            c.get("cost"),
+                            c.get("attack"),
+                            c.get("health"),
+                            c.get("durability"),
+                            c.get("armor"),
+                            c.get("text"),
+                        )
+                        for cid, c in self.cards_by_id.items()
+                    }
                     os.makedirs(os.path.dirname(self.cache_file) or ".", exist_ok=True)
                     tmp_path = self.cache_file + ".tmp"
                     with open(tmp_path, "w", encoding="utf-8") as f:
                         f.write(content)
                     os.replace(tmp_path, self.cache_file)
                     self._index(parsed)
+                    changed_ids = [
+                        cid
+                        for cid, prev_sig in old_sigs.items()
+                        if cid in self.cards_by_id
+                        and (
+                            self.cards_by_id[cid].get("cost"),
+                            self.cards_by_id[cid].get("attack"),
+                            self.cards_by_id[cid].get("health"),
+                            self.cards_by_id[cid].get("durability"),
+                            self.cards_by_id[cid].get("armor"),
+                            self.cards_by_id[cid].get("text"),
+                        ) != prev_sig
+                    ]
+                    if changed_ids:
+                        try:
+                            from src.cards.image_cache import CardImageManager
+                            cim = CardImageManager._instance
+                            if cim is not None:
+                                cim.invalidate_renders(changed_ids, locale=self.locale)
+                            else:
+                                from src.cards.image_cache import RENDER_DIR
+                                loc_dir = os.path.join(RENDER_DIR, self.locale)
+                                for cid in changed_ids:
+                                    for p in (os.path.join(loc_dir, f"{cid}.png"), os.path.join(RENDER_DIR, f"{cid}.png")):
+                                        if os.path.exists(p):
+                                            try:
+                                                os.remove(p)
+                                            except Exception:
+                                                pass
+                        except Exception:
+                            pass
                     if on_updated:
                         on_updated(len(self.cards_by_dbfid))
             except Exception:

@@ -29,11 +29,11 @@ class LogTailer:
         Yalnızca oyun hala devam ediyorsa ofset döner; oyun bitmişse (STATE=COMPLETE) 0 döner.
         """
         if not filepath or not os.path.exists(filepath):
-            return 0
+            return -1
         try:
             size = os.path.getsize(filepath)
             if size == 0:
-                return 0
+                return -1
             chunk_size = 131072
             target = b"GameState.DebugPrintPower() - CREATE_GAME"
             fallback_target = b"CREATE_GAME"
@@ -49,26 +49,26 @@ class LogTailer:
                     idx = data.rfind(target)
                     if idx != -1:
                         line_start = data.rfind(b"\n", 0, idx)
-                        found_offset = pos + line_start + 1 if line_start != -1 else pos + idx
+                        found_offset = (pos + line_start + 1) if line_start != -1 else pos
                         break
                     if found_offset == -1:
                         f_idx = data.rfind(fallback_target)
                         if f_idx != -1:
                             l_start = data.rfind(b"\n", 0, f_idx)
-                            found_offset = pos + (l_start + 1 if l_start != -1 else f_idx)
+                            found_offset = (pos + l_start + 1) if l_start != -1 else pos
                     remainder = data[:len(target)]
 
                 # KRİTİK DENETİM: Bu maç hala devam ediyor mu yoksa bitti mi?
-                if found_offset > 0:
+                if found_offset >= 0:
                     f.seek(found_offset)
                     rest_data = f.read()
                     if b"tag=STATE value=COMPLETE" in rest_data or b"value=FINAL_GAMEOVER" in rest_data:
-                        # Oyun zaten bitmiş; geçmiş oyunu yeniden oynatma, 0 dönerek dosya sonunu bekle
-                        return 0
+                        # Oyun zaten bitmiş; geçmiş oyunu yeniden oynatma, -1 dönerek dosya sonunu bekle
+                        return -1
                     return found_offset
         except Exception:
             pass
-        return 0
+        return -1
 
     def tail(self, log_name: str, poll_interval: float = 0.05, from_end: bool = True) -> Generator[str, None, None]:
         """Belirtilen log dosyasını satır satır dinler."""
@@ -115,7 +115,7 @@ class LogTailer:
                         if from_end and current_session == self.get_latest_session_dir():
                             if "Power.log" in target_file:
                                 game_offset = self.find_last_create_game_offset(target_file)
-                                if game_offset > 0:
+                                if game_offset >= 0:
                                     file_obj.seek(game_offset, os.SEEK_SET)
                                     print(f"[LogTailer] Aktif/son oyun başlangıcına sarıldı (Mid-game recovery): ofset={game_offset}")
                                 else:

@@ -674,6 +674,9 @@ class PowerParser:
                     is_friendly = (plr_val == self.state.friendly_id) if self.state.friendly_id > 0 else (plr_val != self.state.opponent_id)
                     self.state.record_cthun_ability(cid_val, is_friendly=is_friendly)
 
+        if "PowerTaskList.DebugDump" in line or "EndCurrentTaskList" in line:
+            self.block_source_stack["PTL"].clear()
+
         if "DebugPrint" not in line:
             return
 
@@ -918,25 +921,33 @@ class PowerParser:
             m_plr = re.search(r'\bplayer=(\d+)\b', line)
             if m_eid:
                 eid_val = int(m_eid.group(1))
-                # Hero entity'leri ASLA mulligan el kartı sayılamaz!
+                # Starting Hero entities (HERO_01..HERO_11 / HERO_SKINS) are never mulligan hand cards,
+                # whereas playable Hero Cards (e.g. Deathwing, Worldbreaker CATA_190h, Reno WW_0700) ARE!
                 if eid_val in self.hero_entity_to_player:
                     return
                 cid_val = m_cid.group(1) if m_cid else ""
-                if cid_val.startswith("HERO_"):
-                    return
                 ent_existing = self.entities.get(eid_val, {})
-                if ent_existing.get("card_type") == "HERO":
+                eff_mull_cid = cid_val or ent_existing.get("card_id", "")
+                if eff_mull_cid.startswith("HERO_"):
                     return
+                if ent_existing.get("card_type") == "HERO":
+                    cinfo_chk = self.card_db.get_by_id(eff_mull_cid) if (eff_mull_cid and self.card_db) else None
+                    is_starting_hero = (
+                        not eff_mull_cid
+                        or (cinfo_chk and (cinfo_chk.get("set") in ("HERO_SKINS", "BASIC", "VANILLA", "LEGACY", "CORE") or cinfo_chk.get("rarity") == "FREE" or not cinfo_chk.get("collectible", False)))
+                    )
+                    if is_starting_hero:
+                        return
                 self.mulligan_eids.add(eid_val)
-                cid_val = m_cid.group(1) if m_cid else ""
                 zone_val = m_zone.group(1) if m_zone else "HAND"
                 pos_val = int(m_pos.group(1)) if m_pos else 5
                 plr_val = int(m_plr.group(1)) if m_plr else (self.state.friendly_id or 1)
+                m_slot = re.search(r'Entities\[(\d+)\]=', line)
                 
-                is_coin = "The Coin" in line or "COIN" in line or cid_val in ("GAME_005", "TIME_EVENT_COIN", "TTN_COIN2", "CORE_CS2_036")
+                is_coin = "The Coin" in line or "COIN" in line or eff_mull_cid in ("GAME_005", "TIME_EVENT_COIN", "TTN_COIN2", "CORE_CS2_036")
                 if is_coin:
                     self.state.has_coin = True
-                    coin_cid = cid_val or "GAME_005"
+                    coin_cid = eff_mull_cid or "GAME_005"
                     ent = self._get_entity(eid_val)
                     ent["card_id"] = coin_cid
                     ent["name"] = "The Coin"
@@ -950,18 +961,18 @@ class PowerParser:
                 else:
                     if not hasattr(self, "mulligan_ordered_eids"):
                         self.mulligan_ordered_eids = []
-                    idx = len(self.mulligan_ordered_eids)
-                    self.mulligan_ordered_eids.append(eid_val)
-                    if not cid_val:
-                        ent = self.entities.get(eid_val, {})
-                        cid_val = ent.get("card_id", "")
+                    slot_idx = int(m_slot.group(1)) if m_slot else len(self.mulligan_ordered_eids)
+                    while len(self.mulligan_ordered_eids) <= slot_idx:
+                        self.mulligan_ordered_eids.append(0)
+                    self.mulligan_ordered_eids[slot_idx] = eid_val
+                    cid_val = eff_mull_cid
                     if cid_val:
-                        self.state.set_mulligan_card_at(idx, cid_val)
+                        self.state.set_mulligan_card_at(slot_idx, cid_val)
                         ent = self._get_entity(eid_val)
                         ent["card_id"] = cid_val
                         ent["controller"] = self.state.friendly_id or plr_val
                         ent["zone"] = "HAND"
-                        ent["zone_position"] = pos_val or (idx + 1)
+                        ent["zone_position"] = pos_val or (slot_idx + 1)
                         self.state.friendly_card_added_to_hand(eid_val, cid_val, is_created=False)
             return
 
@@ -1172,6 +1183,20 @@ class PowerParser:
                         pass
                 elif stag in ("CREATOR", "DISPLAYED_CREATOR", "CREATOR_DBID"):
                     self._apply_creator_tag(ent, stag, sval)
+                elif stag == "COPIED_FROM_ENTITY_ID":
+                    try:
+                        src_ent = self.entities.get(int(sval), {})
+                        src_cid = src_ent.get("card_id", "")
+                        if src_cid and not ent.get("card_id"):
+                            src_info = self.card_db.get_by_id(src_cid) if self.card_db else None
+                            if self._is_real_playable_card(src_cid, src_info):
+                                ent["card_id"] = src_cid
+                                if src_info:
+                                    ent["name"] = ent.get("name") or src_info.get("name", "")
+                                    ent["cost"] = src_info.get("cost", ent.get("cost", 0))
+                                    ent["card_type"] = ent.get("card_type") or src_info.get("type", "")
+                    except ValueError:
+                        pass
                 elif stag == "IS_NIGHTMARE_BONUS":
                     if sval == "1":
                         ent["is_nightmare_bonus"] = True
@@ -1274,8 +1299,8 @@ class PowerParser:
                     ent["controller"] = plr
                 else:
                     plr = ent.get("controller", 0)
-                if "Creating ID=" in line and not ent.get("creator_cid") and not ent.get("creator_name"):
-                    _blk_stack = self.block_source_stack.get("GS" if "GameState.DebugPrint" in line else "PTL", [])
+                if "Creating ID=" in line and "GameState.DebugPrint" in line and not ent.get("creator_cid") and not ent.get("creator_name"):
+                    _blk_stack = self.block_source_stack.get("GS", [])
                     for blk in reversed(_blk_stack):
                         if blk.get("type") in ("TRIGGER", "POWER", "PLAY") and (blk.get("cid") or blk.get("name")):
                             ent["creator_cid"] = blk.get("cid", "")
@@ -1335,8 +1360,8 @@ class PowerParser:
                     ent["controller"] = plr
                 else:
                     plr = ent.get("controller", 0)
-                if "Creating ID=" in line and not ent.get("creator_cid") and not ent.get("creator_name"):
-                    _blk_stack = self.block_source_stack.get("GS" if "GameState.DebugPrint" in line else "PTL", [])
+                if "Creating ID=" in line and "GameState.DebugPrint" in line and not ent.get("creator_cid") and not ent.get("creator_name"):
+                    _blk_stack = self.block_source_stack.get("GS", [])
                     for blk in reversed(_blk_stack):
                         if blk.get("type") in ("TRIGGER", "POWER", "PLAY") and (blk.get("cid") or blk.get("name")):
                             ent["creator_cid"] = blk.get("cid", "")
@@ -1767,6 +1792,23 @@ class PowerParser:
 
             elif tag in ("CREATOR", "DISPLAYED_CREATOR", "CREATOR_DBID") and ent:
                 self._apply_creator_tag(ent, tag, val)
+
+            elif tag == "COPIED_FROM_ENTITY_ID" and ent:
+                try:
+                    src_ent = self.entities.get(int(val), {})
+                    src_cid = src_ent.get("card_id", "")
+                    if src_cid and not ent.get("card_id"):
+                        src_info = self.card_db.get_by_id(src_cid) if self.card_db else None
+                        if self._is_real_playable_card(src_cid, src_info):
+                            ent["card_id"] = src_cid
+                            if src_info:
+                                ent["name"] = ent.get("name") or src_info.get("name", "")
+                                ent["cost"] = src_info.get("cost", ent.get("cost", 0))
+                                ent["card_type"] = ent.get("card_type") or src_info.get("type", "")
+                            if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
+                                self._sync_opponent_hand_now()
+                except ValueError:
+                    pass
 
             elif tag == "IS_NIGHTMARE_BONUS" and ent:
                 if val == "1":
