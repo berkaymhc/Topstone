@@ -137,7 +137,7 @@ def build(build_installer: bool = True):
                 except OSError:
                     pass
         shutil.copytree(staged_app_dir, dist_app_dir, dirs_exist_ok=True)
-    except PermissionError:
+    except (PermissionError, shutil.Error, OSError):
         print("[Build] Note: dist/Topstone is currently running; packaging portable ZIP & Setup from fresh staging build.")
     portable_zip = os.path.join(BASE_DIR, "dist", f"Topstone-v{APP_VERSION}-win64-portable.zip")
     print(f"[Build] Packaging portable ZIP: {portable_zip}")
