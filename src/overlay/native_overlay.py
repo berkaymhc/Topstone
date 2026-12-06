@@ -5983,7 +5983,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     act_update = QAction("", menu)
     act_update.setVisible(False)
-    act_standby = QAction(_tray_esc("💤  Standby (Auto-open on Hearthstone)"), menu)
     act_exit = QAction(_tray_esc(f"⏻  {t('tray.exit')}"), menu)
 
     menu.addAction(act_header)
@@ -5995,7 +5994,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     menu.addMenu(streamer_menu)
     menu.addAction(act_update)
     menu.addSeparator()
-    menu.addAction(act_standby)
     menu.addAction(act_exit)
 
     updater = get_shared_updater()
@@ -6079,22 +6077,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
                     QTimer.singleShot(0, lambda: tray.showMessage("Topstone", t("settings.up_to_date", version=APP_VERSION)))
             threading.Thread(target=_chk, daemon=True).start()
 
-    def _enter_standby():
-        try:
-            from src.utils.autostart import spawn_hearthstone_waiter
-            spawn_hearthstone_waiter()
-        except Exception:
-            pass
-        tray.hide()
-        app.quit()
-
     def _exit_app():
-        try:
-            from src.utils.autostart import is_auto_launch_with_hs_enabled, spawn_hearthstone_waiter
-            if is_auto_launch_with_hs_enabled():
-                spawn_hearthstone_waiter(wait_next=True)
-        except Exception:
-            pass
         tray.hide()
         app.quit()
 
@@ -6105,7 +6088,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_obs_studio.triggered.connect(_open_obs_studio)
     act_obs.triggered.connect(_copy_obs)
     act_update.triggered.connect(_handle_tray_update)
-    act_standby.triggered.connect(_enter_standby)
     act_exit.triggered.connect(_exit_app)
 
     def _on_bg_update_found(info):
