@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox
 import zipfile
 
 APP_NAME = "Topstone"
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 APP_PUBLISHER = "Topstone"
 
 
@@ -200,16 +200,27 @@ def perform_install(
         _create_shortcut(desktop_lnk, exe_path, install_dir, icon_path, "Topstone Hearthstone Deck Tracker")
 
     if auto_start_with_hs is None:
-        if _is_auto_start_enabled():
+        auto_start_active = _is_auto_start_enabled()
+        if auto_start_active:
             _apply_auto_start(exe_path, True)
     else:
-        _apply_auto_start(exe_path, bool(auto_start_with_hs))
+        auto_start_active = bool(auto_start_with_hs)
+        _apply_auto_start(exe_path, auto_start_active)
 
     _register_uninstaller(install_dir, exe_path, icon_path)
     report(100, "Done! Launching Topstone...")
 
-    if launch_after and os.path.exists(exe_path):
-        subprocess.Popen([exe_path], cwd=install_dir, close_fds=True)
+    if os.path.exists(exe_path):
+        if launch_after:
+            subprocess.Popen([exe_path], cwd=install_dir, close_fds=True)
+        elif auto_start_active:
+            # Start lightweight background Hearthstone watcher immediately (no reboot needed!)
+            subprocess.Popen(
+                [exe_path, "--wait-for-hearthstone"],
+                cwd=install_dir,
+                creationflags=0x08000000 | 0x00000008,
+                close_fds=True,
+            )
 
     return exe_path
 
@@ -244,7 +255,7 @@ class InstallerGUI:
         self.launch_var = tk.BooleanVar(value=True)
         self.advanced_open = False
         self.is_upgrade = os.path.exists(os.path.join(self.dir_var.get(), "Topstone.exe"))
-        self.autostart_var = tk.BooleanVar(value=_is_auto_start_enabled() if self.is_upgrade else True)
+        self.autostart_var = tk.BooleanVar(value=True)
         self.hs_path = _detect_hs_safe()
         self._logo_img = None
 

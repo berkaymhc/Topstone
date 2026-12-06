@@ -136,6 +136,7 @@ def get_hearthstone_pid() -> Optional[int]:
 
 _last_hs_pid = None
 _last_hs_hwnd = None
+_tray_menu_open = False
 
 def is_hearthstone_active(only_when_focused: bool = True) -> bool:
     """
@@ -181,9 +182,16 @@ def is_hearthstone_active(only_when_focused: bool = True) -> bool:
         fg_pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(fg_hwnd, ctypes.byref(fg_pid))
         
-        # Eğer odaklanan pencere Hearthstone veya Deck Tracker'ın kendisi ise göster
+        # Eğer odaklanan pencere Hearthstone veya Deck Tracker'ın kendisi ise göster;
+        # ANCAK kullanıcı Alt+Tab'dayken sadece Sistem Tepsisi sağ-tık menüsünü açtıysa overlay'i uyandırma!
         current_pid = os.getpid()
-        if fg_pid.value != hs_pid and fg_pid.value != current_pid:
+        if fg_pid.value == current_pid:
+            if _tray_menu_open:
+                return False
+            app_inst = QApplication.instance()
+            if app_inst is not None and isinstance(app_inst.activePopupWidget(), QMenu):
+                return False
+        elif fg_pid.value != hs_pid:
             return False
         
     return True
@@ -5952,6 +5960,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     act_update = QAction("", menu)
     act_update.setVisible(False)
+    act_standby = QAction(_tray_esc("💤  Standby (Auto-open on Hearthstone)"), menu)
     act_exit = QAction(_tray_esc(f"⏻  {t('tray.exit')}"), menu)
 
     menu.addAction(act_header)
@@ -5963,6 +5972,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     menu.addMenu(streamer_menu)
     menu.addAction(act_update)
     menu.addSeparator()
+    menu.addAction(act_standby)
     menu.addAction(act_exit)
 
     updater = get_shared_updater()
@@ -6046,6 +6056,15 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
                     QTimer.singleShot(0, lambda: tray.showMessage("Topstone", t("settings.up_to_date", version=APP_VERSION)))
             threading.Thread(target=_chk, daemon=True).start()
 
+    def _enter_standby():
+        try:
+            from src.utils.autostart import spawn_hearthstone_waiter
+            spawn_hearthstone_waiter()
+        except Exception:
+            pass
+        tray.hide()
+        app.quit()
+
     def _exit_app():
         tray.hide()
         app.quit()
@@ -6057,6 +6076,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_obs_studio.triggered.connect(_open_obs_studio)
     act_obs.triggered.connect(_copy_obs)
     act_update.triggered.connect(_handle_tray_update)
+    act_standby.triggered.connect(_enter_standby)
     act_exit.triggered.connect(_exit_app)
 
     def _on_bg_update_found(info):
@@ -6070,10 +6090,17 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
             tray.showMessage("Topstone", t("settings.update_ready", version=ver)),
         ))
 
-    def _ensure_menu_on_top():
+    def _on_tray_menu_show():
+        global _tray_menu_open
+        _tray_menu_open = True
         menu.raise_()
 
-    menu.aboutToShow.connect(_ensure_menu_on_top)
+    def _on_tray_menu_hide():
+        global _tray_menu_open
+        _tray_menu_open = False
+
+    menu.aboutToShow.connect(_on_tray_menu_show)
+    menu.aboutToHide.connect(_on_tray_menu_hide)
 
     updater.check_in_background(on_update_found=_on_bg_update_found)
     periodic_upd_timer = QTimer(player_overlay)

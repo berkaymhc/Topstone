@@ -1,5 +1,7 @@
 import ctypes
+from ctypes import wintypes
 import os
+import subprocess
 import sys
 import time
 from typing import Optional
@@ -9,6 +11,24 @@ RUN_VALUE_NAME = "Topstone"
 WAITER_MUTEX_NAME = "Global\\Topstone_HSWaiter_Mutex"
 MAIN_MUTEX_NAME = "Global\\TopstoneDeckTracker_SingleInstance_Mutex"
 ERROR_ALREADY_EXISTS = 183
+TH32CS_SNAPPROCESS = 0x00000002
+
+_main_mutex_handle = None
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.POINTER(ctypes.c_ulong)),
+        ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD),
+        ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+        ("szExeFile", wintypes.WCHAR * 260),
+    ]
 
 
 def _resolve_target_command(exe_path: Optional[str] = None) -> str:
@@ -22,6 +42,29 @@ def _resolve_target_command(exe_path: Optional[str] = None) -> str:
     root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     main_py = os.path.join(root_dir, "main.py")
     return f'"{runner}" "{main_py}" --wait-for-hearthstone'
+
+
+def spawn_hearthstone_waiter(exe_path: Optional[str] = None) -> bool:
+    """Spawns a detached lightweight --wait-for-hearthstone background watcher for the current session."""
+    try:
+        if exe_path:
+            cmd = [os.path.abspath(exe_path), "--wait-for-hearthstone"]
+            cwd = os.path.dirname(os.path.abspath(exe_path))
+        elif getattr(sys, "frozen", False):
+            cmd = [os.path.abspath(sys.executable), "--wait-for-hearthstone"]
+            cwd = os.path.dirname(os.path.abspath(sys.executable))
+        else:
+            py_exe = sys.executable
+            pyw_exe = os.path.join(os.path.dirname(py_exe), "pythonw.exe")
+            runner = pyw_exe if os.path.exists(pyw_exe) else py_exe
+            root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+            cmd = [runner, os.path.join(root_dir, "main.py"), "--wait-for-hearthstone"]
+            cwd = root_dir
+        creationflags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+        subprocess.Popen(cmd, cwd=cwd, creationflags=creationflags, close_fds=True)
+        return True
+    except Exception:
+        return False
 
 
 def is_auto_launch_with_hs_enabled() -> bool:
@@ -57,8 +100,51 @@ def set_auto_launch_with_hs(enabled: bool, exe_path: Optional[str] = None) -> bo
         return False
 
 
+def acquire_main_instance_mutex() -> bool:
+    """Ensures only one main Topstone instance runs at a time."""
+    global _main_mutex_handle
+    if os.name != "nt":
+        return True
+    try:
+        kernel32 = ctypes.windll.kernel32
+        h = kernel32.CreateMutexW(None, False, MAIN_MUTEX_NAME)
+        if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+            if h:
+                kernel32.CloseHandle(h)
+            return False
+        _main_mutex_handle = h
+        return True
+    except Exception:
+        return True
+
+
+def _is_hearthstone_process_running() -> bool:
+    """Fast pure-Win32 process check for Hearthstone.exe (zero subprocesses, 0% CPU)."""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap == wintypes.HANDLE(-1).value or not snap:
+            return False
+        try:
+            pe = _PROCESSENTRY32W()
+            pe.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+            if kernel32.Process32FirstW(snap, ctypes.byref(pe)):
+                while True:
+                    if str(pe.szExeFile).lower() == "hearthstone.exe":
+                        return True
+                    if not kernel32.Process32NextW(snap, ctypes.byref(pe)):
+                        break
+        finally:
+            kernel32.CloseHandle(snap)
+    except Exception:
+        pass
+    return False
+
+
 def _is_hearthstone_running() -> bool:
     if os.name != "nt":
+        return True
+    if _is_hearthstone_process_running():
         return True
     try:
         hwnd = ctypes.windll.user32.FindWindowW(None, "Hearthstone")
@@ -82,10 +168,10 @@ def _is_main_topstone_running() -> bool:
     return False
 
 
-def wait_until_hearthstone_runs(poll_interval: float = 3.0) -> bool:
+def wait_until_hearthstone_runs(poll_interval: float = 2.0) -> bool:
     """
     Ultra-lightweight background waiter (runs BEFORE importing PySide6/CardDB).
-    Waits at ~0% CPU until the Hearthstone window appears, then returns True so main.py boots.
+    Waits at ~0% CPU until Hearthstone.exe appears, then returns True so main.py boots.
     Returns False if another waiter or main Topstone instance is already active.
     """
     if os.name != "nt":
@@ -99,6 +185,9 @@ def wait_until_hearthstone_runs(poll_interval: float = 3.0) -> bool:
             if waiter_handle:
                 kernel32.CloseHandle(waiter_handle)
             return False
+
+        # Brief grace period in case we were just spawned right before a main instance closed
+        time.sleep(0.6)
 
         while True:
             if _is_main_topstone_running():

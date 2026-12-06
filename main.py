@@ -16,6 +16,11 @@ if "--wait-for-hearthstone" in sys.argv[1:]:
     if not wait_until_hearthstone_runs():
         sys.exit(0)
 
+# Single-instance guard so multiple Topstone windows never pile up
+from src.utils.autostart import acquire_main_instance_mutex
+if not acquire_main_instance_mutex():
+    sys.exit(0)
+
 from src.cards.fetcher import CardDatabase
 from src.cards.deckstrings import parse_deckstring
 from src.parsers.tailer import LogTailer
