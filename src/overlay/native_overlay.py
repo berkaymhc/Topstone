@@ -326,11 +326,24 @@ class CardPreviewPopup(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setStyleSheet("background: transparent; border: none;")
-        self.setFixedSize(225, 315)
+        self._base_w = 225
+        self._base_h = 315
+        self.setFixedSize(self._base_w, self._base_h)
         
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setSpacing(2)
+
+        self.header_lbl = QLabel(self)
+        self.header_lbl.setAlignment(Qt.AlignCenter)
+        self.header_lbl.setWordWrap(True)
+        self.header_lbl.setStyleSheet(
+            "background: rgba(15, 23, 42, 240); color: #fde68a; "
+            "border: 1.5px solid #f59e0b; border-radius: 7px; "
+            "padding: 4px 6px; font-family: 'Segoe UI'; font-size: 10px; font-weight: 700;"
+        )
+        self.header_lbl.hide()
+        layout.addWidget(self.header_lbl)
         
         self.img_lbl = QLabel(self)
         self.img_lbl.setAlignment(Qt.AlignCenter)
@@ -480,7 +493,17 @@ class CardPreviewPopup(QWidget):
             return
         self._render_pixmap(path)
 
-    def show_preview(self, card_id: str, item_global_pos: QPoint, item_w: int, item_h: int, side: str = "left", allow_hero_power: bool = False):
+    def show_preview(
+        self,
+        card_id: str,
+        item_global_pos: QPoint,
+        item_w: int,
+        item_h: int,
+        side: str = "left",
+        allow_hero_power: bool = False,
+        header_badge: str = "",
+        header_accent: str = "#f59e0b",
+    ):
         if not card_id:
             return
 
@@ -491,6 +514,20 @@ class CardPreviewPopup(QWidget):
             return
             
         self.current_card_id = card_id
+        if header_badge:
+            self.header_lbl.setStyleSheet(
+                f"background: rgba(15, 23, 42, 244); color: #f8fafc; "
+                f"border: 1.5px solid {header_accent}; border-radius: 7px; "
+                f"padding: 4px 6px; font-family: 'Segoe UI'; font-size: 10px; font-weight: 700;"
+            )
+            self.header_lbl.setText(header_badge)
+            self.header_lbl.show()
+            extra_h = max(36, self.header_lbl.sizeHint().height() + 4)
+            self.setFixedSize(self._base_w, self._base_h + extra_h)
+        else:
+            self.header_lbl.clear()
+            self.header_lbl.hide()
+            self.setFixedSize(self._base_w, self._base_h)
         
         screen = QApplication.primaryScreen()
         screen_geo = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
@@ -528,7 +565,7 @@ class CardPreviewPopup(QWidget):
     def _display_pixmap(self, pix: QPixmap):
         if pix and not pix.isNull():
             scaled = pix.scaled(
-                self.width(), self.height(), 
+                self._base_w, self._base_h,
                 Qt.KeepAspectRatio, Qt.SmoothTransformation
             )
             self.img_lbl.setStyleSheet("background: transparent; border: none;")
@@ -554,6 +591,9 @@ class CardPreviewPopup(QWidget):
 
     def hide_preview(self):
         self.current_card_id = None
+        self.header_lbl.clear()
+        self.header_lbl.hide()
+        self.setFixedSize(self._base_w, self._base_h)
         self.img_lbl.setPixmap(QPixmap())
         self.img_lbl.setText("")
         self.hide()
@@ -2162,12 +2202,38 @@ class OpponentCardBadge(QFrame):
             self.setToolTip(t("opponent.drawn_turn", turn=card_data.get("turn", 0)))
 
     def enterEvent(self, event):
+        is_creator_fallback = (not self.card_id) and bool(self.is_created and self.creator_cid)
         preview_cid = self.card_id or (self.creator_cid if self.is_created else "")
         popup = get_shared_preview_popup()
         g_pos = self.mapToGlobal(QPoint(0, 0))
         shown_card_preview = False
         if preview_cid and not self.is_coin:
-            popup.show_preview(preview_cid, g_pos, self.width(), self.height(), side="left", allow_hero_power=True)
+            header_badge = ""
+            header_accent = "#f59e0b"
+            if is_creator_fallback:
+                turn = self.card_data.get("turn", 0)
+                turn_tag = "Mulligan" if turn == 0 else f"T{turn}"
+                cr_name = self.creator_name or self.creator_cid
+                dg_name = self.card_data.get("dark_gift_name", "")
+                extra = f" • {dg_name}" if dg_name else ""
+                header_badge = f"✦ UNKNOWN CARD IN HAND ({turn_tag})\nCreated by: {cr_name}{extra}"
+                header_accent = "#f59e0b"
+            elif self.is_overdrawn:
+                header_badge = "🟣 OVERDRAWN / REVEALED CARD"
+                header_accent = "#a855f7"
+            elif self.card_id and self.is_created and self.creator_name:
+                header_badge = f"✦ CREATED BY: {self.creator_name}"
+                header_accent = "#38bdf8"
+            popup.show_preview(
+                preview_cid,
+                g_pos,
+                self.width(),
+                self.height(),
+                side="left",
+                allow_hero_power=True,
+                header_badge=header_badge,
+                header_accent=header_accent,
+            )
             shown_card_preview = popup.isVisible()
 
         if not shown_card_preview:
