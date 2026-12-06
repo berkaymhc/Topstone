@@ -3658,71 +3658,6 @@ class SettingsDialog(QDialog):
         """)
         self.slider_op.valueChanged.connect(self._on_opacity_slider_changed)
         layout.addWidget(self.slider_op)
-
-        # OBS Streamer Browser Source URL Box
-        try:
-            from src.server import web_server as _ws
-            obs_port = getattr(_ws, "ACTIVE_WEB_PORT", 5878)
-        except Exception:
-            obs_port = 5878
-        self._obs_url = f"http://127.0.0.1:{obs_port}/obs"
-
-        obs_box = QFrame()
-        obs_box.setStyleSheet("""
-            QFrame {
-                background: rgba(15, 23, 42, 0.72);
-                border: 1px solid rgba(16, 185, 129, 0.28);
-                border-radius: 5px;
-            }
-        """)
-        obs_v = QVBoxLayout(obs_box)
-        obs_v.setContentsMargins(6, 4, 6, 4)
-        obs_v.setSpacing(3)
-        obs_lbl = QLabel(t("settings.obs_label"))
-        obs_lbl.setStyleSheet("color: #34d399; font-size: 8.5px; font-weight: 800; border: none; background: transparent;")
-        obs_v.addWidget(obs_lbl)
-
-        obs_row = QHBoxLayout()
-        obs_row.setSpacing(4)
-        obs_url_lbl = QLabel(self._obs_url)
-        obs_url_lbl.setStyleSheet("color: #cbd5e1; font-size: 8.5px; font-weight: 600; border: none; background: transparent;")
-        obs_row.addWidget(obs_url_lbl, 1)
-
-        self.obs_copy_btn = QPushButton(t("settings.obs_copy"))
-        self.obs_copy_btn.setFixedHeight(20)
-        self.obs_copy_btn.setStyleSheet("""
-            QPushButton {
-                background: rgba(16, 185, 129, 0.22);
-                color: #6ee7b7;
-                font-size: 8.5px;
-                font-weight: 700;
-                border: 1px solid rgba(52, 211, 153, 0.45);
-                border-radius: 3px;
-                padding: 0 7px;
-            }
-            QPushButton:hover { background: rgba(16, 185, 129, 0.35); }
-        """)
-        self.obs_copy_btn.clicked.connect(self._copy_obs_url)
-        obs_row.addWidget(self.obs_copy_btn)
-
-        self.obs_studio_btn = QPushButton(t("settings.obs_studio_open"))
-        self.obs_studio_btn.setFixedHeight(20)
-        self.obs_studio_btn.setStyleSheet("""
-            QPushButton {
-                background: rgba(56, 189, 248, 0.20);
-                color: #7dd3fc;
-                font-size: 8.5px;
-                font-weight: 700;
-                border: 1px solid rgba(56, 189, 248, 0.45);
-                border-radius: 3px;
-                padding: 0 7px;
-            }
-            QPushButton:hover { background: rgba(56, 189, 248, 0.35); }
-        """)
-        self.obs_studio_btn.clicked.connect(self._open_obs_studio)
-        obs_row.addWidget(self.obs_studio_btn)
-        obs_v.addLayout(obs_row)
-        layout.addWidget(obs_box)
         
         # Live Monitoring & Diagnostics Box (Topstone Watchdog)
         diag_box = QFrame()
@@ -5945,30 +5880,64 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     tray = QSystemTrayIcon(app_icon, app)
     menu = QMenu()
-    menu.setStyleSheet("""
+    menu.setWindowFlags(menu.windowFlags() | Qt.WindowStaysOnTopHint)
+    menu.setAttribute(Qt.WA_TranslucentBackground, False)
+    tray_menu_qss = """
         QMenu {
-            background-color: #0f172a;
+            background-color: #0b1120;
             color: #f8fafc;
-            border: 1px solid #334155;
-            padding: 4px;
+            border: 1px solid #38bdf8;
+            border-radius: 8px;
+            padding: 6px;
+            font-family: 'Segoe UI';
             font-size: 11px;
+            font-weight: 600;
         }
-        QMenu::item { padding: 5px 14px; border-radius: 3px; }
-        QMenu::item:selected { background-color: #0284c7; color: #ffffff; }
-        QMenu::item:disabled { color: #38bdf8; font-weight: 800; }
-        QMenu::separator { height: 1px; background: #1e293b; margin: 4px 6px; }
-    """)
+        QMenu::item {
+            padding: 7px 18px 7px 12px;
+            border-radius: 5px;
+            margin: 1px 0px;
+        }
+        QMenu::item:selected {
+            background-color: #0284c7;
+            color: #ffffff;
+        }
+        QMenu::item:disabled {
+            color: #38bdf8;
+            font-weight: 800;
+            padding-top: 4px;
+            padding-bottom: 5px;
+        }
+        QMenu::separator {
+            height: 1px;
+            background: #1e293b;
+            margin: 5px 8px;
+        }
+    """
+    menu.setStyleSheet(tray_menu_qss)
 
-    act_header = QAction(t("tray.header", version=APP_VERSION), menu)
+    def _tray_esc(txt: str) -> str:
+        return str(txt or "").replace("&", "&&")
+
+    act_header = QAction(_tray_esc(f"💎  {t('tray.header', version=APP_VERSION)}"), menu)
     act_header.setEnabled(False)
-    act_toggle = QAction(t("tray.show_hide"), menu)
-    act_settings = QAction(t("tray.settings"), menu)
-    act_stats = QAction(t("tray.stats"), menu)
-    act_replays = QAction(t("tray.replays"), menu)
-    act_obs_studio = QAction(t("tray.obs_studio"), menu)
-    act_obs = QAction(t("tray.copy_obs"), menu)
-    act_update = QAction(t("tray.check_updates"), menu)
-    act_exit = QAction(t("tray.exit"), menu)
+    act_toggle = QAction(_tray_esc(f"👁  {t('tray.show_hide')}"), menu)
+    act_settings = QAction(_tray_esc(f"⚙  {t('tray.settings')}"), menu)
+    act_stats = QAction(_tray_esc(f"📊  {t('tray.stats')}"), menu)
+    act_replays = QAction(_tray_esc(f"🎬  {t('tray.replays')}"), menu)
+
+    streamer_menu = QMenu("🎥  Streamer Mode", menu)
+    streamer_menu.setWindowFlags(streamer_menu.windowFlags() | Qt.WindowStaysOnTopHint)
+    streamer_menu.setAttribute(Qt.WA_TranslucentBackground, False)
+    streamer_menu.setStyleSheet(tray_menu_qss)
+    act_obs_studio = QAction(_tray_esc("🎥  Open OBS Studio..."), streamer_menu)
+    act_obs = QAction(_tray_esc(f"📋  {t('tray.copy_obs')}"), streamer_menu)
+    streamer_menu.addAction(act_obs_studio)
+    streamer_menu.addAction(act_obs)
+
+    act_update = QAction("", menu)
+    act_update.setVisible(False)
+    act_exit = QAction(_tray_esc(f"⏻  {t('tray.exit')}"), menu)
 
     menu.addAction(act_header)
     menu.addSeparator()
@@ -5976,8 +5945,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     menu.addAction(act_settings)
     menu.addAction(act_stats)
     menu.addAction(act_replays)
-    menu.addAction(act_obs_studio)
-    menu.addAction(act_obs)
+    menu.addMenu(streamer_menu)
     menu.addAction(act_update)
     menu.addSeparator()
     menu.addAction(act_exit)
@@ -5986,18 +5954,20 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     def _refresh_tray_texts():
         tray.setToolTip(t("tray.tooltip", version=APP_VERSION))
-        act_header.setText(t("tray.header", version=APP_VERSION))
-        act_toggle.setText(t("tray.show_hide"))
-        act_settings.setText(t("tray.settings"))
-        act_stats.setText(t("tray.stats"))
-        act_replays.setText(t("tray.replays"))
-        act_obs_studio.setText(t("tray.obs_studio"))
-        act_obs.setText(t("tray.copy_obs"))
+        act_header.setText(_tray_esc(f"💎  {t('tray.header', version=APP_VERSION)}"))
+        act_toggle.setText(_tray_esc(f"👁  {t('tray.show_hide')}"))
+        act_settings.setText(_tray_esc(f"⚙  {t('tray.settings')}"))
+        act_stats.setText(_tray_esc(f"📊  {t('tray.stats')}"))
+        act_replays.setText(_tray_esc(f"🎬  {t('tray.replays')}"))
+        streamer_menu.setTitle("🎥  Streamer Mode")
+        act_obs_studio.setText(_tray_esc("🎥  Open OBS Studio..."))
+        act_obs.setText(_tray_esc(f"📋  {t('tray.copy_obs')}"))
         if updater.update_available and updater.latest_version:
-            act_update.setText(t("tray.install_update", version=updater.latest_version))
+            act_update.setText(_tray_esc(f"⬆  {t('tray.install_update', version=updater.latest_version)}"))
+            act_update.setVisible(True)
         else:
-            act_update.setText(t("tray.check_updates"))
-        act_exit.setText(t("tray.exit"))
+            act_update.setVisible(False)
+        act_exit.setText(_tray_esc(f"⏻  {t('tray.exit')}"))
 
     def _toggle_overlay():
         if player_overlay.is_minimized:
@@ -6079,10 +6049,16 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         if not ver:
             return
         QTimer.singleShot(0, lambda: (
-            act_update.setText(t("tray.install_update", version=ver)),
+            act_update.setText(_tray_esc(f"⬆  {t('tray.install_update', version=ver)}")),
+            act_update.setVisible(True),
             player_overlay.set_update_available(ver),
             tray.showMessage("Topstone", t("settings.update_ready", version=ver)),
         ))
+
+    def _ensure_menu_on_top():
+        menu.raise_()
+
+    menu.aboutToShow.connect(_ensure_menu_on_top)
 
     updater.check_in_background(on_update_found=_on_bg_update_found)
     periodic_upd_timer = QTimer(player_overlay)

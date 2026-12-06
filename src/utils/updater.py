@@ -97,7 +97,12 @@ class AutoUpdater:
                         on_progress(min(100, int(downloaded * 100 / total)))
 
         if fname.lower().endswith(".exe"):
-            subprocess.Popen([dest, "/S"], close_fds=True)
+            cmd = [dest, "/S"]
+            if getattr(sys, "frozen", False):
+                current_dir = os.path.dirname(os.path.abspath(sys.executable))
+                if current_dir and os.path.isdir(current_dir):
+                    cmd.extend(["--dir", current_dir])
+            subprocess.Popen(cmd, close_fds=True)
             return True
 
         if fname.lower().endswith(".zip") and getattr(sys, "frozen", False):

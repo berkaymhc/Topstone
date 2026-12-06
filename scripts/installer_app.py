@@ -457,8 +457,19 @@ class InstallerGUI:
 
 
 if __name__ == "__main__":
-    silent = any(arg.lower() in ("/s", "--silent", "-s") for arg in sys.argv[1:])
+    args = sys.argv[1:]
+    silent = any(arg.lower() in ("/s", "--silent", "-s") for arg in args)
+    custom_dir = ""
+    for i, a in enumerate(args):
+        if a.lower() in ("--dir", "-d") and i + 1 < len(args):
+            custom_dir = args[i + 1].strip()
+        elif a.lower().startswith("--dir="):
+            custom_dir = a.split("=", 1)[1].strip()
+    target_dir = custom_dir or _default_install_dir()
     if silent:
-        perform_install(_default_install_dir(), create_desktop=True, launch_after=True)
+        perform_install(target_dir, create_desktop=True, launch_after=True)
     else:
-        InstallerGUI().run()
+        gui = InstallerGUI()
+        if custom_dir:
+            gui.dir_var.set(custom_dir)
+        gui.run()
