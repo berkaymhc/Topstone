@@ -544,6 +544,62 @@ class PowerParser:
         if ent.get("controller") == self.state.opponent_id and ent.get("zone") == "HAND":
             self._sync_opponent_hand_now()
 
+    def _apply_copied_from_entity(self, ent: Dict[str, Any], src_eid_str: str) -> None:
+        """
+        Propagates known card identity bidirectionally across COPIED_FROM_ENTITY_ID.
+        - Forward (src -> ent): when copying a visible entity (e.g. Zola, Sonya, Synchronize).
+        - Reverse (ent -> src): when a revealed display copy exposes a hidden original entity
+          (e.g. Godfrey the Betrayer's overdrawn card reveal: ID=108 Drain Soul -> COPIED_FROM=107).
+        """
+        try:
+            src_eid = int(src_eid_str)
+        except (TypeError, ValueError):
+            return
+        if src_eid <= 0:
+            return
+        src_ent = self._get_entity(src_eid)
+        src_cid = src_ent.get("card_id", "")
+        ent_cid = ent.get("card_id", "")
+
+        # 1. Forward propagation: source is known, copy is hidden
+        if src_cid and not ent_cid:
+            src_info = self.card_db.get_by_id(src_cid) if self.card_db else None
+            if self._is_real_playable_card(src_cid, src_info):
+                ent["card_id"] = src_cid
+                if src_info:
+                    ent["name"] = ent.get("name") or src_info.get("name", "")
+                    ent["cost"] = src_info.get("cost", ent.get("cost", 0))
+                    ent["card_type"] = ent.get("card_type") or src_info.get("type", "")
+                if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
+                    self._sync_opponent_hand_now()
+
+        # 2. Reverse propagation: revealed copy exposes hidden source (e.g. Godfrey overdraw)
+        elif ent_cid and not src_cid:
+            ent_info = self.card_db.get_by_id(ent_cid) if self.card_db else None
+            if self._is_real_playable_card(ent_cid, ent_info):
+                src_ent["card_id"] = ent_cid
+                if ent_info:
+                    src_ent["name"] = src_ent.get("name") or ent_info.get("name", "")
+                    src_ent["card_type"] = src_ent.get("card_type") or ent_info.get("type", "")
+                    base_cost = ent.get("cost", ent_info.get("cost", 0))
+                else:
+                    base_cost = ent.get("cost", 0)
+
+                cr_cids = {ent.get("creator_cid", ""), src_ent.get("creator_cid", "")}
+                cr_names = (ent.get("creator_name", "") + " " + src_ent.get("creator_name", "")).lower()
+                is_godfrey = (
+                    any(c in ("JAIL_509", "JAIL_509e") for c in cr_cids)
+                    or "godfrey" in cr_names
+                )
+                if is_godfrey:
+                    src_ent["is_overdrawn"] = True
+                    src_ent["cost"] = max(0, int(base_cost or 0) - 1)
+                else:
+                    src_ent["cost"] = int(base_cost or 0)
+
+                if src_ent.get("zone") == "HAND" and src_ent.get("controller") == self.state.opponent_id:
+                    self._sync_opponent_hand_now()
+
     def _sync_opponent_hand_now(self):
         valid = {
             eid for eid, e in self.entities.items()
@@ -1184,19 +1240,7 @@ class PowerParser:
                 elif stag in ("CREATOR", "DISPLAYED_CREATOR", "CREATOR_DBID"):
                     self._apply_creator_tag(ent, stag, sval)
                 elif stag == "COPIED_FROM_ENTITY_ID":
-                    try:
-                        src_ent = self.entities.get(int(sval), {})
-                        src_cid = src_ent.get("card_id", "")
-                        if src_cid and not ent.get("card_id"):
-                            src_info = self.card_db.get_by_id(src_cid) if self.card_db else None
-                            if self._is_real_playable_card(src_cid, src_info):
-                                ent["card_id"] = src_cid
-                                if src_info:
-                                    ent["name"] = ent.get("name") or src_info.get("name", "")
-                                    ent["cost"] = src_info.get("cost", ent.get("cost", 0))
-                                    ent["card_type"] = ent.get("card_type") or src_info.get("type", "")
-                    except ValueError:
-                        pass
+                    self._apply_copied_from_entity(ent, sval)
                 elif stag == "IS_NIGHTMARE_BONUS":
                     if sval == "1":
                         ent["is_nightmare_bonus"] = True
@@ -1794,21 +1838,7 @@ class PowerParser:
                 self._apply_creator_tag(ent, tag, val)
 
             elif tag == "COPIED_FROM_ENTITY_ID" and ent:
-                try:
-                    src_ent = self.entities.get(int(val), {})
-                    src_cid = src_ent.get("card_id", "")
-                    if src_cid and not ent.get("card_id"):
-                        src_info = self.card_db.get_by_id(src_cid) if self.card_db else None
-                        if self._is_real_playable_card(src_cid, src_info):
-                            ent["card_id"] = src_cid
-                            if src_info:
-                                ent["name"] = ent.get("name") or src_info.get("name", "")
-                                ent["cost"] = src_info.get("cost", ent.get("cost", 0))
-                                ent["card_type"] = ent.get("card_type") or src_info.get("type", "")
-                            if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
-                                self._sync_opponent_hand_now()
-                except ValueError:
-                    pass
+                self._apply_copied_from_entity(ent, val)
 
             elif tag == "IS_NIGHTMARE_BONUS" and ent:
                 if val == "1":
@@ -2166,8 +2196,8 @@ class PowerParser:
                             self.opponent_coin_eid = eid
 
                         # Godfrey the Betrayer (Overdrawn kartın ele geri dönüşü)
-                        is_overdrawn_card = False
-                        if self.state.opponent_overdrawn_queue and (self.state.opponent_has_godfrey or "Godfrey" in creator_name or "JAIL_509" in creator_name or is_created):
+                        is_overdrawn_card = bool(ent.get("is_overdrawn", False))
+                        if not (cid or ent.get("card_id")) and self.state.opponent_overdrawn_queue and (self.state.opponent_has_godfrey or "Godfrey" in creator_name or "JAIL_509" in creator_name or is_created):
                             od_cid = self.state.opponent_overdrawn_queue.pop(0)
                             cid = od_cid
                             ent["card_id"] = od_cid

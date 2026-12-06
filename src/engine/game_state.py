@@ -820,17 +820,18 @@ class GameState:
                         cid = inferred_cid
                         if inferred_coin:
                             is_c = True
+                is_overdrawn = ent_data.get("is_overdrawn", False)
                 if is_c:
                     cid = cid or "GAME_005"
                     name = "The Coin"
                     cost = 0
                 else:
                     cinfo = self.card_db.get_by_id(cid) if (cid and self.card_db) else None
-                    cost = cinfo.get("cost", 0) if cinfo else ent_data.get("cost", 0)
+                    base_cost = cinfo.get("cost", 0) if cinfo else ent_data.get("cost", 0)
+                    cost = ent_data.get("cost", max(0, int(base_cost or 0) - 1)) if is_overdrawn else base_cost
                     if cinfo and not name:
                         name = cinfo.get("name", "")
 
-                is_overdrawn = ent_data.get("is_overdrawn", False)
                 label = "Coin" if is_c else ("OD" if is_overdrawn else ("M" if turn == 0 else f"T{turn}"))
                 if is_created and not is_c and not is_overdrawn and not label.endswith("*"):
                     label += "*"
@@ -1850,9 +1851,9 @@ class GameState:
                         "tag": "Elde (The Coin)"
                     })
                 elif cid:
-                    cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                    cinfo = self.card_db.get_by_id(cid) if (cid and self.card_db) else None
                     name = cinfo.get("name", c_name) if cinfo else (c_name or cid)
-                    cost = cinfo.get("cost", c_cost) if cinfo else c_cost
+                    cost = c_cost if hc.get("is_overdrawn") else (cinfo.get("cost", c_cost) if cinfo else c_cost)
                     rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     disp_name = f"{name} [{gift_name}]" if gift_name else name
                     if cid.startswith("DMF_254t"):
