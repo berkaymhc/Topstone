@@ -757,7 +757,54 @@
       el._t = setTimeout(() => { el.style.display = "none"; }, 2100);
     }
 
-    async function copyTextToClipboard(text, btn) {
+    const CLASS_DISPLAY = {
+      DEATHKNIGHT: "Death Knight",
+      DEMONHUNTER: "Demon Hunter",
+      DRUID: "Druid",
+      HUNTER: "Hunter",
+      MAGE: "Mage",
+      PALADIN: "Paladin",
+      PRIEST: "Priest",
+      ROGUE: "Rogue",
+      SHAMAN: "Shaman",
+      WARLOCK: "Warlock",
+      WARRIOR: "Warrior",
+    };
+
+    function cleanDeckTitleForHS(rawName) {
+      let s = String(rawName || "Topstone Deck").trim();
+      s = s.split("•")[0].trim();
+      s = s.replace(/\s*\([A-Z]+\)\s*$/, "").trim();
+      return s || "Topstone Deck";
+    }
+
+    function formatHearthstoneDeckClipboard(deckName, heroClass, fmt, deckstring, cards) {
+      const ds = String(deckstring || "").trim();
+      if (!ds) return "";
+      const title = cleanDeckTitleForHS(deckName);
+      const clsLbl = CLASS_DISPLAY[String(heroClass || "").toUpperCase()] || "";
+      const fmtRaw = String(fmt || "STANDARD").toUpperCase();
+      const fmtLbl = fmtRaw === "WILD" ? "Wild" : (fmtRaw === "TWIST" ? "Twist" : "Standard");
+      const lines = [`### ${title}`];
+      if (clsLbl) lines.push(`# Class: ${clsLbl}`);
+      lines.push(`# Format: ${fmtLbl}`);
+      lines.push("#");
+      if (Array.isArray(cards) && cards.length) {
+        cards.forEach(c => {
+          const cnt = c.count || c.required || 1;
+          const cost = c.cost ?? 0;
+          const name = c.name || c.card_id || "";
+          if (name) lines.push(`# ${cnt}x (${cost}) ${name}`);
+        });
+        lines.push("#");
+      }
+      lines.push(ds);
+      lines.push("#");
+      lines.push("# To use this deck, copy it to your clipboard and create a new deck in Hearthstone");
+      return lines.join("\n");
+    }
+
+    async function copyTextToClipboard(text, btn, toastMsg) {
       if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
@@ -769,7 +816,7 @@
         document.execCommand("copy");
         ta.remove();
       }
-      showToast("📋 Deck code copied to clipboard!");
+      showToast(toastMsg || "📋 Deck copied to clipboard!");
       if (btn) {
         const orig = btn.textContent;
         btn.textContent = "✓ Copied!";
@@ -1067,7 +1114,10 @@
         copyBtn.className = "btn btn-green btn-sm";
         copyBtn.textContent = "📋 Copy Code";
         copyBtn.disabled = !d.deckstring;
-        copyBtn.addEventListener("click", () => copyTextToClipboard(d.deckstring, copyBtn));
+        copyBtn.addEventListener("click", () => {
+          const clip = formatHearthstoneDeckClipboard(d.name, d.hero_class, d.format, d.deckstring, d.cards);
+          copyTextToClipboard(clip, copyBtn, `📋 Copied "${cleanDeckTitleForHS(d.name)}" for Hearthstone!`);
+        });
         actions.appendChild(copyBtn);
 
         const craftBtn = document.createElement("button");
@@ -1168,7 +1218,10 @@
               <button class="btn btn-gold btn-sm rec-inspect">💎 Inspect Craft</button>
             </div>
           `;
-          el.querySelector(".rec-copy").addEventListener("click", ev => copyTextToClipboard(d.deckstring, ev.currentTarget));
+          el.querySelector(".rec-copy").addEventListener("click", ev => {
+            const clip = formatHearthstoneDeckClipboard(d.name, d.hero_class, d.format, d.deckstring, d.cards);
+            copyTextToClipboard(clip, ev.currentTarget, `📋 Copied "${cleanDeckTitleForHS(d.name)}" for Hearthstone!`);
+          });
           el.querySelector(".rec-inspect").addEventListener("click", () => {
             if (d.deckstring) {
               document.getElementById("craftDeckstringInput").value = d.deckstring;
@@ -1214,7 +1267,11 @@
       const copyBtn = document.getElementById("btnCraftCopyCode");
       if (data.deckstring) {
         copyBtn.style.display = "inline-flex";
-        copyBtn.onclick = () => copyTextToClipboard(data.deckstring, copyBtn);
+        copyBtn.onclick = () => {
+          const allCards = [...(data.missing || []), ...(data.owned || [])].sort((a, b) => (a.cost - b.cost) || a.name.localeCompare(b.name));
+          const clip = formatHearthstoneDeckClipboard(data.deck_name, data.hero_class || "", data.format || "STANDARD", data.deckstring, allCards);
+          copyTextToClipboard(clip, copyBtn, `📋 Copied "${cleanDeckTitleForHS(data.deck_name)}" for Hearthstone!`);
+        };
       } else {
         copyBtn.style.display = "none";
       }
@@ -1443,8 +1500,13 @@
     });
 
     document.getElementById("btnAnalyzeDeckstring").addEventListener("click", () => {
-      const ds = (document.getElementById("craftDeckstringInput").value || "").trim();
-      if (ds) analyzePayload({ deckstring: ds, deck_name: "Custom Deckstring" });
+      const raw = (document.getElementById("craftDeckstringInput").value || "").trim();
+      if (!raw) return;
+      const mTitle = raw.match(/^###\s*(.+)$/m);
+      const mCode = raw.match(/AAE[A-Za-z0-9+/=]{20,}/);
+      const ds = mCode ? mCode[0] : raw;
+      const dname = mTitle ? mTitle[1].trim() : "Custom Deckstring";
+      analyzePayload({ deckstring: ds, deck_name: dname });
     });
 
     document.getElementById("craftMetaPicker").addEventListener("change", e => {
