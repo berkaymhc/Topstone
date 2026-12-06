@@ -105,6 +105,145 @@ class CollectionManager:
             self._save()
         return self.get_summary()
 
+    def sync_from_all_logs(self, logs_dir: str, extra_decks: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """
+        Deep-scans ALL historical Hearthstone_*/Decks.log sessions (plus active decks)
+        to learn every card the player has ever put in any deck — 100% zero memory reading.
+        """
+        import glob
+        import re
+
+        all_decks: List[Dict[str, Any]] = list(extra_decks or [])
+        if logs_dir and os.path.exists(logs_dir):
+            session_dirs = sorted(
+                [d for d in glob.glob(os.path.join(logs_dir, "Hearthstone_*")) if os.path.isdir(d)],
+                key=lambda p: os.path.getmtime(p),
+                reverse=True,
+            )[:40]
+            seen_ds = set()
+            for sdir in session_dirs:
+                dlog = os.path.join(sdir, "Decks.log")
+                if not os.path.exists(dlog) or os.path.getsize(dlog) == 0:
+                    continue
+                try:
+                    with open(dlog, "r", encoding="utf-8", errors="ignore") as f:
+                        for line in f:
+                            m = re.search(r"(AAE[A-Za-z0-9+/=]{20,})", line)
+                            if m:
+                                ds = m.group(1)
+                                if ds not in seen_ds:
+                                    seen_ds.add(ds)
+                                    all_decks.append({"deckstring": ds})
+                except Exception:
+                    pass
+        return self.sync_from_decks(all_decks)
+
+    def mark_cards_owned(self, cards_map: Dict[Any, int]) -> Dict[str, Any]:
+        """Marks all cards in a deck/map as owned (up to required copies, max 2 / 1 for Legendary)."""
+        import time
+
+        with self.lock:
+            owned = self._store.setdefault("owned", {})
+            for raw_k, cnt in (cards_map or {}).items():
+                cid = self._norm_key(raw_k)
+                if not cid:
+                    continue
+                cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                rarity = str(cinfo.get("rarity", "COMMON") if cinfo else "COMMON").upper()
+                max_c = 1 if rarity == "LEGENDARY" else 2
+                need = max(int(owned.get(cid, 0) or 0), min(max_c, int(cnt or 1)))
+                owned[cid] = need
+            self._store["last_sync"] = int(time.time())
+            self._save()
+        return self.get_summary()
+
+    def mark_standard_rarities_owned(self, rarities: tuple = ("COMMON", "RARE")) -> Dict[str, Any]:
+        """Quick-marks 2x of all Standard collectible Commons & Rares as owned."""
+        import time
+
+        if not self.card_db:
+            return self.get_summary()
+        want = {str(r).upper() for r in rarities}
+        with self.lock:
+            owned = self._store.setdefault("owned", {})
+            for cid, c in (getattr(self.card_db, "cards_by_id", {}) or {}).items():
+                if not c or not c.get("collectible"):
+                    continue
+                if hasattr(self.card_db, "is_standard_card") and not self.card_db.is_standard_card(cid):
+                    continue
+                rar = str(c.get("rarity", "") or "").upper()
+                if rar not in want:
+                    continue
+                if self._is_uncraftable(c):
+                    continue
+                max_c = 1 if rar == "LEGENDARY" else 2
+                owned[cid] = max(int(owned.get(cid, 0) or 0), max_c)
+            self._store["last_sync"] = int(time.time())
+            self._save()
+        return self.get_summary()
+
+    def import_collection_json(self, payload: Any) -> Dict[str, Any]:
+        """
+        Imports collection data from Topstone JSON, HSReplay/Firestone collection JSON
+        ({'collection': {dbfId: [normal, golden]}} or {'owned': {cid: cnt}} or [{card_id, count}]).
+        """
+        import time
+
+        extracted: Dict[str, int] = {}
+        raw_map = None
+        if isinstance(payload, dict):
+            if isinstance(payload.get("collection"), dict):
+                raw_map = payload["collection"]
+            elif isinstance(payload.get("owned"), dict):
+                raw_map = payload["owned"]
+            elif isinstance(payload.get("cards"), dict):
+                raw_map = payload["cards"]
+            else:
+                raw_map = payload
+        elif isinstance(payload, list):
+            for row in payload:
+                if isinstance(row, dict):
+                    k = row.get("card_id") or row.get("cardId") or row.get("id") or row.get("dbfId")
+                    cnt = row.get("count") or row.get("owned") or (int(row.get("normal", 0) or 0) + int(row.get("golden", 0) or 0))
+                    if k and cnt:
+                        cid = self._norm_key(k)
+                        if cid:
+                            extracted[cid] = max(extracted.get(cid, 0), min(2, int(cnt)))
+
+        if isinstance(raw_map, dict):
+            for k, v in raw_map.items():
+                cid = self._norm_key(k)
+                if not cid:
+                    continue
+                cnt = 0
+                if isinstance(v, list):
+                    cnt = sum(int(x or 0) for x in v if str(x).isdigit())
+                elif isinstance(v, dict):
+                    cnt = int(v.get("count", 0) or 0) or (int(v.get("normal", 0) or 0) + int(v.get("golden", 0) or 0))
+                elif isinstance(v, (int, float)):
+                    cnt = int(v)
+                if cnt > 0:
+                    extracted[cid] = max(extracted.get(cid, 0), min(2, cnt))
+
+        with self.lock:
+            owned = self._store.setdefault("owned", {})
+            for cid, cnt in extracted.items():
+                cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                max_c = 1 if (cinfo and str(cinfo.get("rarity", "")).upper() == "LEGENDARY") else 2
+                owned[cid] = max(int(owned.get(cid, 0) or 0), min(max_c, cnt))
+            self._store["last_sync"] = int(time.time())
+            self._save()
+        res = self.get_summary()
+        res["imported_cards"] = len(extracted)
+        return res
+
+    def export_collection_json(self) -> Dict[str, Any]:
+        with self.lock:
+            return {
+                "owned": dict(self._store.get("owned", {})),
+                "last_sync": int(self._store.get("last_sync", 0)),
+            }
+
     def get_summary(self) -> Dict[str, Any]:
         with self.lock:
             owned = self._store.get("owned", {})

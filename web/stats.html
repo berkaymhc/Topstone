@@ -612,10 +612,19 @@
       <div class="section-card">
         <div class="section-title">
           <span data-i18n="stats.tab_craft">💎 Collection & Craft Advisor</span>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="collectionOwnedSummary" class="pill pill-fmt" style="font-size:11px;">Owned: 0 cards</span>
-            <button id="btnSyncCollection" class="btn btn-primary" data-i18n="craft.sync_decks">🔍 Sync from My Decks</button>
+            <button id="btnSyncCollection" class="btn btn-primary btn-sm" data-i18n="craft.sync_decks">🔍 Deep Scan All Logs</button>
+            <button id="btnOwnStandardCR" class="btn btn-green btn-sm">⚡ Own Standard Commons/Rares</button>
+            <label class="btn btn-sm" style="cursor:pointer;">
+              <span>📥 Import JSON</span>
+              <input id="inputImportCollection" type="file" accept=".json,application/json" hidden />
+            </label>
+            <a href="/api/collection/export" download="topstone_collection.json" class="btn btn-sm">📤 Export</a>
           </div>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">
+          💡 Because Topstone is <b>Zero Memory Reading</b> (Blizzard ToS safe) and Battle.net has no collection API, it learns cards from all your Hearthstone deck logs. Click <b>⚡ Own Standard Commons/Rares</b>, import an HSReplay/Firestone JSON, or click <b>✓ Mark Deck Owned</b> on decks you already have.
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <input id="craftDeckstringInput" class="ctrl-input" type="text" placeholder="Paste any Hearthstone Deck Code (AAECA... / AAEBA...)..." style="flex:1;min-width:260px;" />
@@ -633,6 +642,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="craftDustBadge" class="pill pill-gold" style="font-size:13px;padding:4px 10px;">0 Dust</span>
+            <button id="btnCraftMarkAllOwned" class="btn btn-primary btn-sm">✓ I Own This Deck</button>
             <button id="btnCraftCopyCode" class="btn btn-green btn-sm" style="display:none;">📋 Copy Deck Code</button>
           </div>
         </div>
@@ -1264,6 +1274,27 @@
       dustBadge.textContent = dustVal === 0 ? "✅ 0 Dust (Ready!)" : `💎 ${dustVal.toLocaleString()} Dust`;
       dustBadge.className = "pill " + (dustVal === 0 ? "pill-won" : "pill-gold");
 
+      const markAllBtn = document.getElementById("btnCraftMarkAllOwned");
+      if (markAllBtn) {
+        markAllBtn.style.display = dustVal > 0 ? "inline-flex" : "none";
+        markAllBtn.onclick = async () => {
+          const body = data.deckstring
+            ? { deckstring: data.deckstring }
+            : { cards: Object.fromEntries([...(data.missing || []), ...(data.owned || [])].map(c => [c.card_id, c.required])) };
+          await fetch("/api/collection/mark_deck_owned", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          await loadCollectionSummary();
+          if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+          loadCraftRecommendations();
+          loadCollectionSearch();
+          if (liveMetaData) loadLiveMeta(false);
+          showToast("✓ All cards in this deck marked as owned!");
+        };
+      }
+
       const copyBtn = document.getElementById("btnCraftCopyCode");
       if (data.deckstring) {
         copyBtn.style.display = "inline-flex";
@@ -1493,10 +1524,53 @@
         await loadCraftRecommendations();
         await loadCollectionSearch();
         if (liveMetaData) await loadLiveMeta(false);
-        showToast("🔍 Collection synced from your Hearthstone decks!");
+        showToast("🔍 Deep-scanned all Hearthstone deck logs!");
       } finally {
         btn.disabled = false;
       }
+    });
+
+    document.getElementById("btnOwnStandardCR").addEventListener("click", async () => {
+      const btn = document.getElementById("btnOwnStandardCR");
+      btn.disabled = true;
+      try {
+        await fetch("/api/collection/mark_standard_cr", { method: "POST", body: "{}" });
+        await loadCollectionSummary();
+        if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+        await loadCraftRecommendations();
+        await loadCollectionSearch();
+        if (liveMetaData) await loadLiveMeta(false);
+        showToast("⚡ Marked all Standard Commons & Rares as owned!");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("inputImportCollection").addEventListener("change", async e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const txt = await file.text();
+        const res = await fetch("/api/collection/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: txt,
+        });
+        const data = await res.json();
+        if (res.ok) {
+          await loadCollectionSummary();
+          if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+          await loadCraftRecommendations();
+          await loadCollectionSearch();
+          if (liveMetaData) await loadLiveMeta(false);
+          showToast(`📥 Imported ${data.imported_cards || 0} cards into your collection!`);
+        } else {
+          showToast("⚠️ Invalid collection JSON file.");
+        }
+      } catch (_) {
+        showToast("⚠️ Failed to read JSON file.");
+      }
+      e.target.value = "";
     });
 
     document.getElementById("btnAnalyzeDeckstring").addEventListener("click", () => {

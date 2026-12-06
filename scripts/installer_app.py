@@ -1,11 +1,10 @@
 import json
 import os
-import shutil
 import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import filedialog, messagebox
 import zipfile
 
 APP_NAME = "Topstone"
@@ -22,6 +21,20 @@ def _resource_dir() -> str:
 def _default_install_dir() -> str:
     local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     return os.path.join(local_app, "Programs", APP_NAME)
+
+
+def _detect_hs_safe() -> str:
+    try:
+        res_dir = _resource_dir()
+        if res_dir not in sys.path:
+            sys.path.insert(0, res_dir)
+        from src.utils.paths import detect_hearthstone_game_path
+        p = detect_hearthstone_game_path()
+        if p and os.path.exists(p):
+            return p
+    except Exception:
+        pass
+    return ""
 
 
 def _create_shortcut(lnk_path: str, target_exe: str, work_dir: str, icon_path: str, description: str) -> None:
@@ -49,7 +62,7 @@ def _register_uninstaller(install_dir: str, exe_path: str, icon_path: str) -> No
     desktop_lnk = os.path.join(os.path.expanduser("~"), "Desktop", f"{APP_NAME}.lnk")
     start_lnk = os.path.join(
         os.environ.get("APPDATA") or os.path.expanduser("~"),
-        "Microsoft", "Windows", "Start Menu", "Programs", f"{APP_NAME}.lnk"
+        "Microsoft", "Windows", "Start Menu", "Programs", f"{APP_NAME}.lnk",
     )
     with open(uninstall_cmd, "w", encoding="utf-8") as f:
         f.write(
@@ -87,7 +100,7 @@ def perform_install(
         if on_progress:
             on_progress(pct, msg)
 
-    report(5, "Preparing installation...")
+    report(5, "Closing any running Topstone instance...")
     subprocess.run(
         ["taskkill", "/F", "/IM", "Topstone.exe"],
         creationflags=0x08000000,
@@ -112,8 +125,9 @@ def perform_install(
                 pct = 15 + int((idx + 1) * 60 / total)
                 report(pct, f"Extracting files... ({idx + 1}/{total})")
 
-    report(80, "Detecting Hearthstone & configuring log.config...")
-    sys.path.insert(0, res_dir)
+    report(80, "Configuring Hearthstone logs...")
+    if res_dir not in sys.path:
+        sys.path.insert(0, res_dir)
     from src.utils.paths import (
         detect_hearthstone_game_path,
         detect_hearthstone_logs_path,
@@ -145,7 +159,7 @@ def perform_install(
         with open(user_cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2, ensure_ascii=False)
 
-    report(90, "Creating shortcuts & uninstaller...")
+    report(92, "Creating shortcuts & uninstaller...")
     exe_path = os.path.join(install_dir, "Topstone.exe")
     icon_path = os.path.join(install_dir, "_internal", "assets", "topstone.ico")
     if not os.path.exists(icon_path):
@@ -153,7 +167,7 @@ def perform_install(
 
     start_lnk = os.path.join(
         os.environ.get("APPDATA") or os.path.expanduser("~"),
-        "Microsoft", "Windows", "Start Menu", "Programs", f"{APP_NAME}.lnk"
+        "Microsoft", "Windows", "Start Menu", "Programs", f"{APP_NAME}.lnk",
     )
     _create_shortcut(start_lnk, exe_path, install_dir, icon_path, "Topstone Hearthstone Deck Tracker")
 
@@ -162,7 +176,7 @@ def perform_install(
         _create_shortcut(desktop_lnk, exe_path, install_dir, icon_path, "Topstone Hearthstone Deck Tracker")
 
     _register_uninstaller(install_dir, exe_path, icon_path)
-    report(100, "Installation complete!")
+    report(100, "Done! Launching Topstone...")
 
     if launch_after and os.path.exists(exe_path):
         subprocess.Popen([exe_path], cwd=install_dir, close_fds=True)
@@ -171,12 +185,22 @@ def perform_install(
 
 
 class InstallerGUI:
+    BG_DARK = "#080d18"
+    BG_CARD = "#111a2e"
+    BG_INPUT = "#18243d"
+    BORDER = "#243554"
+    ACCENT = "#0284c7"
+    ACCENT_HOV = "#0369a1"
+    GREEN = "#059669"
+    GREEN_HOV = "#10b981"
+    TEXT = "#f8fafc"
+    MUTED = "#94a3b8"
+
     def __init__(self):
         self.root = tk.Tk()
-        self.root.title(f"{APP_NAME} Installer v{APP_VERSION}")
-        self.root.geometry("460x310")
+        self.root.title(f"{APP_NAME} Setup v{APP_VERSION}")
         self.root.resizable(False, False)
-        self.root.configure(bg="#0a0f1a")
+        self.root.configure(bg=self.BG_DARK)
 
         ico = os.path.join(_resource_dir(), "assets", "topstone.ico")
         if os.path.exists(ico):
@@ -185,85 +209,245 @@ class InstallerGUI:
             except Exception:
                 pass
 
-        style = ttk.Style(self.root)
-        style.theme_use("clam")
-        style.configure("TProgressbar", thickness=14, troughcolor="#1e293b", background="#0284c7", bordercolor="#334155")
-
-        header = tk.Label(
-            self.root,
-            text=f"◆ TOPSTONE SETUP  v{APP_VERSION}",
-            font=("Segoe UI", 14, "bold"),
-            fg="#38bdf8",
-            bg="#0a0f1a",
-        )
-        header.pack(pady=(18, 4))
-
-        sub = tk.Label(
-            self.root,
-            text="Next-Gen Hearthstone Deck Tracker • Zero Bloat, Zero Overwolf",
-            font=("Segoe UI", 9),
-            fg="#94a3b8",
-            bg="#0a0f1a",
-        )
-        sub.pack(pady=(0, 14))
-
-        dir_frame = tk.Frame(self.root, bg="#0a0f1a")
-        dir_frame.pack(fill="x", padx=28, pady=(0, 8))
-        tk.Label(dir_frame, text="Install Folder:", font=("Segoe UI", 9, "bold"), fg="#cbd5e1", bg="#0a0f1a").pack(anchor="w")
         self.dir_var = tk.StringVar(value=_default_install_dir())
-        dir_entry = tk.Entry(dir_frame, textvariable=self.dir_var, font=("Segoe UI", 9), bg="#1e293b", fg="#f8fafc", insertbackground="#f8fafc", relief="flat")
-        dir_entry.pack(fill="x", ipady=5, pady=(4, 0))
-
         self.desktop_var = tk.BooleanVar(value=True)
-        cb_desk = tk.Checkbutton(
-            self.root,
-            text="Create Desktop shortcut & auto-configure Hearthstone logs",
-            variable=self.desktop_var,
+        self.launch_var = tk.BooleanVar(value=True)
+        self.advanced_open = False
+        self.is_upgrade = os.path.exists(os.path.join(self.dir_var.get(), "Topstone.exe"))
+        self.hs_path = _detect_hs_safe()
+        self._logo_img = None
+
+        self._build_ui()
+        self._center_window(500, 412)
+
+    def _center_window(self, w: int, h: int):
+        self.root.update_idletasks()
+        h = max(h, self.root.winfo_reqheight() + 8)
+        sw = self.root.winfo_screenwidth()
+        sh = self.root.winfo_screenheight()
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
+        self.root.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _load_logo(self):
+        png = os.path.join(_resource_dir(), "assets", "topstone_logo.png")
+        if not os.path.exists(png):
+            return None
+        try:
+            img = tk.PhotoImage(file=png)
+            w = max(1, img.width())
+            factor = max(1, round(w / 54))
+            if factor > 1:
+                img = img.subsample(factor, factor)
+            return img
+        except Exception:
+            return None
+
+    def _build_ui(self):
+        # Top Brand Banner
+        hero = tk.Frame(self.root, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1)
+        hero.pack(fill="x", padx=20, pady=(18, 12))
+
+        hero_in = tk.Frame(hero, bg=self.BG_CARD)
+        hero_in.pack(fill="x", padx=16, pady=14)
+
+        self._logo_img = self._load_logo()
+        if self._logo_img is not None:
+            tk.Label(hero_in, image=self._logo_img, bg=self.BG_CARD).pack(side="left", padx=(0, 14))
+
+        title_col = tk.Frame(hero_in, bg=self.BG_CARD)
+        title_col.pack(side="left", fill="x", expand=True)
+
+        row_t = tk.Frame(title_col, bg=self.BG_CARD)
+        row_t.pack(anchor="w")
+        tk.Label(
+            row_t,
+            text="TOPSTONE",
+            font=("Segoe UI", 16, "bold"),
+            fg=self.TEXT,
+            bg=self.BG_CARD,
+        ).pack(side="left")
+
+        ver_bg = "#064e3b" if self.is_upgrade else "#0c4a6e"
+        ver_fg = "#6ee7b7" if self.is_upgrade else "#7dd3fc"
+        ver_txt = f"  v{APP_VERSION} • UPDATE  " if self.is_upgrade else f"  v{APP_VERSION}  "
+        tk.Label(
+            row_t,
+            text=ver_txt,
+            font=("Segoe UI", 8, "bold"),
+            fg=ver_fg,
+            bg=ver_bg,
+        ).pack(side="left", padx=(8, 0), pady=(2, 0))
+
+        tk.Label(
+            title_col,
+            text="Zero-Overwolf Hearthstone Deck Tracker, Live Meta & AI Coach",
             font=("Segoe UI", 9),
-            fg="#e2e8f0",
-            bg="#0a0f1a",
-            selectcolor="#1e293b",
-            activebackground="#0a0f1a",
-            activeforeground="#e2e8f0",
+            fg=self.MUTED,
+            bg=self.BG_CARD,
+        ).pack(anchor="w", pady=(3, 0))
+
+        # Auto-Detected Environment & 1-Click Summary Card
+        info_card = tk.Frame(self.root, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1)
+        info_card.pack(fill="x", padx=20, pady=(0, 10))
+        info_in = tk.Frame(info_card, bg=self.BG_CARD)
+        info_in.pack(fill="x", padx=14, pady=10)
+
+        hs_text = f"✓  Hearthstone detected: {self.hs_path}" if self.hs_path else "ℹ  Hearthstone path will auto-configure on first launch"
+        hs_color = "#4ade80" if self.hs_path else "#fbbf24"
+        tk.Label(info_in, text=hs_text, font=("Segoe UI", 9, "bold"), fg=hs_color, bg=self.BG_CARD).pack(anchor="w")
+
+        bullets = [
+            "✓  1-Click Install — no administrator rights required",
+            "✓  Auto-configures Power.log, Decks.log & Desktop shortcut",
+            "✓  Preserves your settings & match stats on updates" if self.is_upgrade else "✓  Auto-updates cards, live meta & app in the background",
+        ]
+        for b in bullets:
+            tk.Label(info_in, text=b, font=("Segoe UI", 9), fg="#cbd5e1", bg=self.BG_CARD).pack(anchor="w", pady=(3, 0))
+
+        # Collapsible Custom Options Link
+        self.btn_adv = tk.Button(
+            self.root,
+            text="⚙  Custom Install Options ▸",
+            font=("Segoe UI", 9, "bold"),
+            fg="#7dd3fc",
+            bg=self.BG_DARK,
+            activebackground=self.BG_DARK,
+            activeforeground="#bae6fd",
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            command=self._toggle_advanced,
         )
-        cb_desk.pack(anchor="w", padx=26, pady=(4, 10))
+        self.btn_adv.pack(anchor="w", padx=20, pady=(0, 4))
 
-        self.status_var = tk.StringVar(value="Ready to install in 1 click (no admin required).")
-        tk.Label(self.root, textvariable=self.status_var, font=("Segoe UI", 9), fg="#93c5fd", bg="#0a0f1a").pack(anchor="w", padx=28)
+        # Hidden Advanced Options Panel
+        self.adv_frame = tk.Frame(self.root, bg=self.BG_CARD, highlightbackground=self.BORDER, highlightthickness=1)
+        adv_in = tk.Frame(self.adv_frame, bg=self.BG_CARD)
+        adv_in.pack(fill="x", padx=12, pady=8)
 
-        self.pbar = ttk.Progressbar(self.root, orient="horizontal", mode="determinate", maximum=100)
-        self.pbar.pack(fill="x", padx=28, pady=(6, 16))
+        tk.Label(adv_in, text="Install Folder:", font=("Segoe UI", 9, "bold"), fg="#cbd5e1", bg=self.BG_CARD).pack(anchor="w")
+        path_row = tk.Frame(adv_in, bg=self.BG_CARD)
+        path_row.pack(fill="x", pady=(3, 6))
 
+        self.dir_entry = tk.Entry(
+            path_row,
+            textvariable=self.dir_var,
+            font=("Segoe UI", 9),
+            bg=self.BG_INPUT,
+            fg=self.TEXT,
+            insertbackground=self.TEXT,
+            relief="flat",
+        )
+        self.dir_entry.pack(side="left", fill="x", expand=True, ipady=4, padx=(0, 6))
+
+        tk.Button(
+            path_row,
+            text="Browse...",
+            font=("Segoe UI", 9, "bold"),
+            fg=self.TEXT,
+            bg="#1e293b",
+            activebackground="#334155",
+            activeforeground=self.TEXT,
+            relief="flat",
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=self._browse_folder,
+        ).pack(side="right")
+
+        opts_row = tk.Frame(adv_in, bg=self.BG_CARD)
+        opts_row.pack(fill="x")
+        for txt, var in (
+            ("Create Desktop shortcut", self.desktop_var),
+            ("Launch Topstone after install", self.launch_var),
+        ):
+            tk.Checkbutton(
+                opts_row,
+                text=txt,
+                variable=var,
+                font=("Segoe UI", 9),
+                fg="#e2e8f0",
+                bg=self.BG_CARD,
+                selectcolor=self.BG_INPUT,
+                activebackground=self.BG_CARD,
+                activeforeground="#e2e8f0",
+            ).pack(side="left", padx=(0, 14))
+
+        # Progress Status + Custom Smooth Progress Bar
+        prog_hdr = tk.Frame(self.root, bg=self.BG_DARK)
+        prog_hdr.pack(fill="x", padx=20, pady=(4, 4))
+        self.status_var = tk.StringVar(
+            value="Ready to update cleanly in 1 click." if self.is_upgrade else "Ready to install in 1 click."
+        )
+        self.pct_var = tk.StringVar(value="")
+        tk.Label(prog_hdr, textvariable=self.status_var, font=("Segoe UI", 9, "bold"), fg="#93c5fd", bg=self.BG_DARK).pack(side="left")
+        tk.Label(prog_hdr, textvariable=self.pct_var, font=("Segoe UI", 9, "bold"), fg="#4ade80", bg=self.BG_DARK).pack(side="right")
+
+        self.pbar_canvas = tk.Canvas(self.root, height=10, bg="#18243d", highlightthickness=0)
+        self.pbar_canvas.pack(fill="x", padx=20, pady=(0, 14))
+        self._pbar_fill = self.pbar_canvas.create_rectangle(0, 0, 0, 10, fill="#10b981" if self.is_upgrade else "#38bdf8", width=0)
+
+        # Primary 1-Click CTA Button
+        cta_bg = self.GREEN if self.is_upgrade else self.ACCENT
+        cta_hov = self.GREEN_HOV if self.is_upgrade else self.ACCENT_HOV
+        cta_txt = f"⬆  Update & Launch Topstone (v{APP_VERSION})" if self.is_upgrade else "⬇  Install & Launch Topstone"
         self.btn_install = tk.Button(
             self.root,
-            text="Install & Launch Topstone",
+            text=cta_txt,
             font=("Segoe UI", 11, "bold"),
-            bg="#0284c7",
+            bg=cta_bg,
             fg="#ffffff",
-            activebackground="#0369a1",
+            activebackground=cta_hov,
             activeforeground="#ffffff",
             relief="flat",
             cursor="hand2",
             command=self._start_install,
         )
-        self.btn_install.pack(fill="x", padx=28, ipady=7)
+        self.btn_install.pack(fill="x", padx=20, pady=(0, 16), ipady=9)
+
+    def _toggle_advanced(self):
+        self.advanced_open = not self.advanced_open
+        if self.advanced_open:
+            self.btn_adv.config(text="⚙  Custom Install Options ▾")
+            self.adv_frame.pack(fill="x", padx=20, pady=(0, 8), after=self.btn_adv)
+            self._center_window(500, 524)
+        else:
+            self.btn_adv.config(text="⚙  Custom Install Options ▸")
+            self.adv_frame.pack_forget()
+            self._center_window(500, 412)
+
+    def _browse_folder(self):
+        chosen = filedialog.askdirectory(initialdir=self.dir_var.get() or _default_install_dir(), title="Select Topstone Install Folder")
+        if chosen:
+            self.dir_var.set(chosen)
+
+    def _set_progress(self, pct: int, msg: str):
+        pct_clamped = max(0, min(100, int(pct)))
+        w = max(1, self.pbar_canvas.winfo_width())
+        self.pbar_canvas.coords(self._pbar_fill, 0, 0, int(w * pct_clamped / 100.0), 10)
+        self.status_var.set(msg)
+        self.pct_var.set(f"{pct_clamped}%")
 
     def _start_install(self):
-        self.btn_install.config(state="disabled", text="Installing...")
+        self.btn_install.config(state="disabled", text="Installing Topstone...")
+        self.btn_adv.config(state="disabled")
         target_dir = self.dir_var.get().strip() or _default_install_dir()
         create_desk = self.desktop_var.get()
+        launch_after = self.launch_var.get()
 
         def _on_prog(pct, msg):
-            self.root.after(0, lambda: (self.pbar.configure(value=pct), self.status_var.set(msg)))
+            self.root.after(0, lambda p=pct, m=msg: self._set_progress(p, m))
 
         def _worker():
             try:
-                perform_install(target_dir, create_desktop=create_desk, launch_after=True, on_progress=_on_prog)
-                self.root.after(600, self.root.destroy)
+                perform_install(target_dir, create_desktop=create_desk, launch_after=launch_after, on_progress=_on_prog)
+                self.root.after(700, self.root.destroy)
             except Exception as ex:
                 self.root.after(0, lambda: (
                     messagebox.showerror("Installation Error", str(ex)),
-                    self.btn_install.config(state="normal", text="Install & Launch Topstone"),
+                    self.btn_install.config(state="normal", text="Retry Installation"),
+                    self.btn_adv.config(state="normal"),
                 ))
 
         threading.Thread(target=_worker, daemon=True).start()

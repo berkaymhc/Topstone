@@ -75,13 +75,23 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/collection/export":
+                cm = getattr(game_state, "collection_mgr", None)
+                payload = cm.export_collection_json() if cm else {"owned": {}, "last_sync": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
+                return
+
             elif path_only == "/api/collection":
                 cm = getattr(game_state, "collection_mgr", None)
                 if cm and cm.get_summary().get("unique_cards", 0) == 0:
                     try:
+                        from src.utils.paths import detect_hearthstone_logs_path
                         decks = get_recent_decks_func() or []
-                        if decks:
-                            cm.sync_from_decks(decks)
+                        cm.sync_from_all_logs(detect_hearthstone_logs_path(), extra_decks=decks)
                     except Exception:
                         pass
                 payload = cm.get_summary() if cm else {"unique_cards": 0, "total_copies": 0, "last_sync": 0}
@@ -459,7 +469,63 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             elif path_only == "/api/collection/scan":
                 cm = getattr(game_state, "collection_mgr", None)
                 decks = get_recent_decks_func() or []
-                summary = cm.sync_from_decks(decks) if cm else {"unique_cards": 0, "total_copies": 0}
+                try:
+                    from src.utils.paths import detect_hearthstone_logs_path
+                    summary = cm.sync_from_all_logs(detect_hearthstone_logs_path(), extra_decks=decks) if cm else {"unique_cards": 0, "total_copies": 0}
+                except Exception:
+                    summary = cm.sync_from_decks(decks) if cm else {"unique_cards": 0, "total_copies": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/mark_standard_cr":
+                cm = getattr(game_state, "collection_mgr", None)
+                summary = cm.mark_standard_rarities_owned(("COMMON", "RARE")) if cm else {"unique_cards": 0, "total_copies": 0}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/mark_deck_owned":
+                data, err = self._read_json_body()
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
+                cm = getattr(game_state, "collection_mgr", None)
+                cards_map = data.get("cards") or {}
+                if not cards_map and data.get("deckstring"):
+                    from src.cards.deckstrings import parse_deckstring
+                    parsed = parse_deckstring(str(data["deckstring"]))
+                    cards_map = dict(parsed.get("cards") or {})
+                    for sb in (parsed.get("sideboards") or {}).values():
+                        for k, v in (sb or {}).items():
+                            cards_map[k] = cards_map.get(k, 0) + v
+                summary = cm.mark_cards_owned(cards_map) if cm else {}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/import":
+                data, err = self._read_json_body(max_bytes=4 * 1024 * 1024)
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
+                cm = getattr(game_state, "collection_mgr", None)
+                summary = cm.import_collection_json(data) if cm else {}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
