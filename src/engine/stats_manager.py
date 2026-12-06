@@ -468,6 +468,7 @@ class StatsManager:
         first_games = 0
         coin_wins = 0
         coin_games = 0
+        replay_order_map: Dict[str, str] = {}
 
         for idx, r in enumerate(replays_list):
             tr = int(r.get("turns", 0) or 0)
@@ -477,7 +478,7 @@ class StatsManager:
                 replay_turn_cnt += 1
             if du > 0:
                 dur_sum += du
-            if idx < 40 and replay_recorder:
+            if idx < 80 and replay_recorder:
                 try:
                     full_r = replay_recorder.load_replay(r["id"])
                     frames = (full_r or {}).get("frames", [])
@@ -488,6 +489,7 @@ class StatsManager:
                             "COIN" in str(c.get("card_id", "")).upper() or c.get("name") == "The Coin"
                             for c in f_hand
                         )
+                        replay_order_map[r["id"]] = "COIN" if has_coin else "FIRST"
                         is_win = str(r.get("result", "")).upper() == "WON"
                         if has_coin:
                             coin_games += 1
@@ -537,6 +539,7 @@ class StatsManager:
                 "game_format": (matched_r or {}).get("game_format", "STANDARD"),
                 "turns": (matched_r or {}).get("turns", 0),
                 "duration_sec": (matched_r or {}).get("duration_sec", 0),
+                "play_order": replay_order_map.get(matched_r["id"], "") if matched_r else "",
                 "replay_id": matched_r["id"] if matched_r else "",
             })
 
@@ -559,6 +562,7 @@ class StatsManager:
                 "game_format": r.get("game_format", "STANDARD"),
                 "turns": int(r.get("turns", 0) or 0),
                 "duration_sec": int(r.get("duration_sec", 0) or 0),
+                "play_order": replay_order_map.get(r["id"], ""),
                 "replay_id": r["id"],
             })
 
@@ -641,6 +645,39 @@ class StatsManager:
             cell["winrate"] = round((cell["wins"] / cg) * 100.0, 1) if cg > 0 else 0.0
 
         decks_list.sort(key=lambda d: (d["games"], d["winrate"]), reverse=True)
+        # Enrich decks_list with last_played, avg_turns, and 1st/Coin splits from history
+        deck_meta_agg: Dict[str, Dict[str, Any]] = {}
+        for h in enriched_history:
+            for dk in (h.get("deck_signature"), h.get("deck_name")):
+                if not dk:
+                    continue
+                m = deck_meta_agg.setdefault(dk, {"last_played": 0, "turns_sum": 0, "turns_cnt": 0, "first_w": 0, "first_g": 0, "coin_w": 0, "coin_g": 0})
+                ts_v = int(h.get("timestamp", 0) or 0)
+                if ts_v > m["last_played"]:
+                    m["last_played"] = ts_v
+                tr_v = int(h.get("turns", 0) or 0)
+                if tr_v > 0:
+                    m["turns_sum"] += tr_v
+                    m["turns_cnt"] += 1
+                po = h.get("play_order", "")
+                if po == "FIRST":
+                    m["first_g"] += 1
+                    if h.get("result") == "WON":
+                        m["first_w"] += 1
+                elif po == "COIN":
+                    m["coin_g"] += 1
+                    if h.get("result") == "WON":
+                        m["coin_w"] += 1
+
+        for d in decks_list:
+            m = deck_meta_agg.get(d["signature"]) or deck_meta_agg.get(d["deck_name"]) or {}
+            d["last_played"] = m.get("last_played", 0)
+            d["avg_turns"] = round(m["turns_sum"] / m["turns_cnt"], 1) if m.get("turns_cnt") else 0.0
+            d["first_games"] = m.get("first_g", 0)
+            d["first_winrate"] = round((m["first_w"] / m["first_g"]) * 100.0, 1) if m.get("first_g") else 0.0
+            d["coin_games"] = m.get("coin_g", 0)
+            d["coin_winrate"] = round((m["coin_w"] / m["coin_g"]) * 100.0, 1) if m.get("coin_g") else 0.0
+
         total_games = total_wins + total_losses
         overall_wr = round((total_wins / total_games) * 100.0, 1) if total_games > 0 else 0.0
         filtered_hist = [
@@ -648,6 +685,15 @@ class StatsManager:
             if not filter_norm or filter_norm in (h.get("deck_signature"), h.get("deck_name"))
         ]
         cur_streak, streak_type, best_streak = self._compute_streaks(filtered_hist)
+        recent_form = ["W" if h.get("result") == "WON" else "L" for h in filtered_hist[:12]]
+        played_mu = [(cls, c) for cls, c in matrix.items() if c.get("games", 0) > 0]
+        best_mu = None
+        worst_mu = None
+        if played_mu:
+            best_c, best_d = max(played_mu, key=lambda x: (x[1]["winrate"], x[1]["games"]))
+            worst_c, worst_d = min(played_mu, key=lambda x: (x[1]["winrate"], -x[1]["games"]))
+            best_mu = {"class": best_c, "winrate": best_d["winrate"], "games": best_d["games"]}
+            worst_mu = {"class": worst_c, "winrate": worst_d["winrate"], "games": worst_d["games"]}
 
         return {
             "summary": {
@@ -665,10 +711,13 @@ class StatsManager:
                 "coin_games": coin_games,
                 "coin_winrate": round((coin_wins / coin_games) * 100.0, 1) if coin_games > 0 else 0.0,
                 "replay_count": len(replays_list),
+                "recent_form": recent_form,
+                "best_matchup": best_mu,
+                "worst_matchup": worst_mu,
             },
             "decks": decks_list,
             "matchup_matrix": matrix,
-            "recent_matches": filtered_hist[:100],
+            "recent_matches": filtered_hist[:250],
         }
 
     def reset_all(self):

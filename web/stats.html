@@ -87,6 +87,15 @@
     .ts-switch input:checked + .ts-slider::before { transform: translateX(20px); background: #ffffff; }
     .ts-state-pill { font-size: 11px; font-weight: 800; letter-spacing: 0.4px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(51, 65, 85, 0.55); color: #94a3b8; min-width: 40px; text-align: center; }
     .ts-state-pill.on { background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.55); color: #4ade80; }
+    .form-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+    .form-pill { width: 20px; height: 20px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 800; }
+    .form-pill.w { background: rgba(34, 197, 94, 0.22); border: 1px solid rgba(34, 197, 94, 0.55); color: #4ade80; }
+    .form-pill.l { background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.5); color: #f87171; }
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+    .summary-strip { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 12px; font-weight: 600; color: var(--text-muted); padding: 8px 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(148, 163, 184, 0.14); margin-bottom: 10px; }
+    .summary-strip strong { color: var(--text); }
+    .matrix-cell { cursor: pointer; transition: border-color 0.15s ease, transform 0.12s ease; }
+    .matrix-cell:hover { border-color: rgba(56, 189, 248, 0.5); transform: translateY(-1px); }
     .btn-gold {
       background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.22));
       border-color: var(--border-gold);
@@ -407,7 +416,33 @@
 
     <!-- TAB 1: OVERVIEW & MATCHUPS -->
     <section id="tabOverview" style="display:flex;flex-direction:column;gap:14px;">
-      <div class="kpi-grid">
+      <div class="filter-bar">
+        <span style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;">Filters:</span>
+        <select id="ovPeriodFilter" class="ctrl-select">
+          <option value="ALL">📅 All Time</option>
+          <option value="TODAY">📅 Today</option>
+          <option value="7D">📅 Last 7 Days</option>
+          <option value="30D">📅 Last 30 Days</option>
+        </select>
+        <select id="ovFormatFilter" class="ctrl-select">
+          <option value="ALL">🏆 All Formats</option>
+          <option value="STANDARD">Standard</option>
+          <option value="WILD">Wild</option>
+          <option value="ARENA">Arena / Other</option>
+        </select>
+        <select id="ovOrderFilter" class="ctrl-select">
+          <option value="ALL">🪙 All Play Orders</option>
+          <option value="FIRST">⚡ Going First</option>
+          <option value="COIN">🪙 With The Coin</option>
+        </select>
+        <select id="ovMatrixSort" class="ctrl-select" style="margin-left:auto;">
+          <option value="GAMES">Sort Matrix: Most Played</option>
+          <option value="WR">Sort Matrix: Highest WR</option>
+          <option value="ALPHA">Sort Matrix: Class A–Z</option>
+        </select>
+      </div>
+
+      <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr));">
         <div class="kpi-card">
           <div class="kpi-label" data-i18n="stats.total_games">Total Matches</div>
           <div id="kpiGames" class="kpi-val">0</div>
@@ -428,11 +463,22 @@
           <div id="kpiTurns" class="kpi-val">-</div>
           <div id="kpiDuration" class="kpi-sub">-</div>
         </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Best / Worst Matchup</div>
+          <div id="kpiBestMu" class="kpi-val" style="font-size:16px;">—</div>
+          <div id="kpiWorstMu" class="kpi-sub">—</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Recent Form (Last 10)</div>
+          <div id="kpiRecentForm" class="form-pills"></div>
+          <div id="kpiRecentFormSub" class="kpi-sub">—</div>
+        </div>
       </div>
 
       <div class="section-card">
         <div class="section-title">
           <span data-i18n="stats.matchup_matrix">Class Matchup Matrix</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:500;">Click any class to filter Match History</span>
         </div>
         <div id="matchupMatrix" class="matrix-grid"></div>
       </div>
@@ -440,6 +486,7 @@
       <div class="section-card">
         <div class="section-title">
           <span data-i18n="stats.my_decks">My Decks Performance</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:500;">Click any deck row to inspect its matchups</span>
         </div>
         <div style="overflow-x:auto;">
           <table class="data-table">
@@ -449,6 +496,9 @@
                 <th data-i18n="stats.games">Games</th>
                 <th data-i18n="stats.record">W - L</th>
                 <th data-i18n="stats.winrate">Winrate</th>
+                <th>1st / Coin</th>
+                <th>Avg Turns</th>
+                <th>Last Played</th>
                 <th data-i18n="stats.replays">Replays</th>
               </tr>
             </thead>
@@ -478,17 +528,43 @@
     <!-- TAB 2: MATCH HISTORY -->
     <section id="tabHistory" style="display:none;flex-direction:column;gap:14px;">
       <div class="section-card">
-        <div class="section-title">
+        <div class="section-title" style="flex-wrap:wrap;gap:8px;">
           <span data-i18n="stats.tab_history">Match History</span>
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input id="histSearchInput" class="ctrl-input" type="text" placeholder="Search deck, opponent, archetype..." style="min-width:200px;" />
+            <select id="histDeckFilter" class="ctrl-select"></select>
             <select id="histClassFilter" class="ctrl-select"></select>
             <select id="histResultFilter" class="ctrl-select">
-              <option value="ALL">ALL</option>
-              <option value="WON">WON</option>
-              <option value="LOST">LOST</option>
+              <option value="ALL">All Results</option>
+              <option value="WON">Wins Only</option>
+              <option value="LOST">Losses Only</option>
             </select>
+            <select id="histOrderFilter" class="ctrl-select">
+              <option value="ALL">All Orders</option>
+              <option value="FIRST">⚡ Going First</option>
+              <option value="COIN">🪙 The Coin</option>
+            </select>
+            <select id="histFormatFilter" class="ctrl-select">
+              <option value="ALL">All Formats</option>
+              <option value="STANDARD">Standard</option>
+              <option value="WILD">Wild</option>
+            </select>
+            <select id="histPeriodFilter" class="ctrl-select">
+              <option value="ALL">All Time</option>
+              <option value="TODAY">Today</option>
+              <option value="7D">Last 7 Days</option>
+              <option value="30D">Last 30 Days</option>
+            </select>
+            <select id="histSortFilter" class="ctrl-select">
+              <option value="NEWEST">Sort: Newest</option>
+              <option value="OLDEST">Sort: Oldest</option>
+              <option value="LONGEST">Sort: Longest</option>
+              <option value="SHORTEST">Sort: Shortest</option>
+            </select>
+            <button id="btnResetHistFilters" class="btn btn-sm">↺ Reset</button>
           </div>
         </div>
+        <div id="historySummaryStrip" class="summary-strip">Showing 0 matches</div>
         <div style="overflow-x:auto;">
           <table class="data-table">
             <thead>
@@ -496,7 +572,9 @@
                 <th data-i18n="stats.result">Result</th>
                 <th data-i18n="stats.deck">Deck</th>
                 <th data-i18n="stats.opponent">Opponent</th>
-                <th data-i18n="stats.mode">Mode</th>
+                <th>Order</th>
+                <th data-i18n="stats.mode">Format</th>
+                <th>Turns / Time</th>
                 <th data-i18n="stats.date">Date</th>
                 <th data-i18n="stats.replays">Replays</th>
               </tr>
@@ -938,8 +1016,117 @@
         decks.map(d => `<option value="${esc(d.signature)}" ${d.signature === cur ? "selected" : ""}>${esc(d.deck_name)} (${d.wins}-${d.losses})</option>`).join("");
     }
 
+    function matchPeriodOk(ts, period) {
+      if (!period || period === "ALL") return true;
+      if (!ts) return false;
+      const nowSec = Date.now() / 1000;
+      if (period === "TODAY") {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        return ts >= d.getTime() / 1000;
+      }
+      if (period === "7D") return ts >= nowSec - 7 * 86400;
+      if (period === "30D") return ts >= nowSec - 30 * 86400;
+      return true;
+    }
+
+    function matchFormatOk(h, fmt) {
+      if (!fmt || fmt === "ALL") return true;
+      const hf = String(h.game_format || h.game_mode || "STANDARD").toUpperCase();
+      if (fmt === "ARENA") return hf !== "STANDARD" && hf !== "WILD";
+      return hf === fmt;
+    }
+
+    function openHistoryForClass(cls) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === "history"));
+      ["tabOverview", "tabHistory", "tabMeta", "tabCraft"].forEach(id => {
+        document.getElementById(id).style.display = id === "tabHistory" ? "flex" : "none";
+      });
+      renderHistory();
+      const clsSel = document.getElementById("histClassFilter");
+      if (Array.from(clsSel.options).some(o => o.value === cls)) {
+        clsSel.value = cls;
+      }
+      renderHistory();
+    }
+
     function renderOverview() {
-      const s = (statsData && statsData.summary) || {};
+      const sBase = (statsData && statsData.summary) || {};
+      const allHist = (statsData && statsData.recent_matches) || [];
+      const ovPeriod = document.getElementById("ovPeriodFilter").value || "ALL";
+      const ovFmt = document.getElementById("ovFormatFilter").value || "ALL";
+      const ovOrder = document.getElementById("ovOrderFilter").value || "ALL";
+      const ovSort = document.getElementById("ovMatrixSort").value || "GAMES";
+      const useFilteredHist = ovPeriod !== "ALL" || ovFmt !== "ALL" || ovOrder !== "ALL";
+
+      let s = sBase;
+      let matrix = (statsData && statsData.matchup_matrix) || {};
+
+      if (useFilteredHist) {
+        const fh = allHist.filter(h =>
+          matchPeriodOk(h.timestamp, ovPeriod) &&
+          matchFormatOk(h, ovFmt) &&
+          (ovOrder === "ALL" || h.play_order === ovOrder)
+        );
+        let wins = 0, losses = 0, turnsSum = 0, turnsCnt = 0, durSum = 0, durCnt = 0;
+        let firstW = 0, firstG = 0, coinW = 0, coinG = 0, rplCnt = 0;
+        const mTmp = {};
+        Object.keys(CLASS_DISPLAY).forEach(c => { mTmp[c] = { wins: 0, losses: 0, games: 0, winrate: 0 }; });
+        fh.forEach(h => {
+          const isW = h.result === "WON";
+          if (isW) wins++; else losses++;
+          if (h.turns > 0) { turnsSum += h.turns; turnsCnt++; }
+          if (h.duration_sec > 0) { durSum += h.duration_sec; durCnt++; }
+          if (h.replay_id) rplCnt++;
+          if (h.play_order === "FIRST") { firstG++; if (isW) firstW++; }
+          else if (h.play_order === "COIN") { coinG++; if (isW) coinW++; }
+          const oc = String(h.opponent_class || "").toUpperCase();
+          if (mTmp[oc]) {
+            mTmp[oc].games++;
+            if (isW) mTmp[oc].wins++; else mTmp[oc].losses++;
+          }
+        });
+        Object.values(mTmp).forEach(c => { c.winrate = c.games ? Math.round((c.wins / c.games) * 1000) / 10 : 0; });
+        let curStreak = 0, streakType = "", bestStreak = 0, runW = 0;
+        fh.forEach((h, i) => {
+          if (i === 0) { streakType = h.result; curStreak = 1; }
+          else if (h.result === streakType && curStreak === i) { curStreak++; }
+        });
+        [...fh].reverse().forEach(h => {
+          if (h.result === "WON") { runW++; if (runW > bestStreak) bestStreak = runW; }
+          else runW = 0;
+        });
+        const playedMu = Object.entries(mTmp).filter(([, c]) => c.games > 0);
+        let bestMu = null, worstMu = null;
+        if (playedMu.length) {
+          playedMu.sort((a, b) => (b[1].winrate - a[1].winrate) || (b[1].games - a[1].games));
+          bestMu = { class: playedMu[0][0], winrate: playedMu[0][1].winrate, games: playedMu[0][1].games };
+          const wPair = playedMu[playedMu.length - 1];
+          worstMu = { class: wPair[0], winrate: wPair[1].winrate, games: wPair[1].games };
+        }
+        const tot = wins + losses;
+        s = {
+          total_games: tot,
+          wins,
+          losses,
+          winrate: tot ? Math.round((wins / tot) * 1000) / 10 : 0,
+          current_streak: curStreak,
+          streak_type: streakType,
+          best_win_streak: bestStreak,
+          avg_turns: turnsCnt ? Math.round((turnsSum / turnsCnt) * 10) / 10 : 0,
+          avg_duration_sec: durCnt ? Math.round(durSum / durCnt) : 0,
+          first_games: firstG,
+          first_winrate: firstG ? Math.round((firstW / firstG) * 1000) / 10 : 0,
+          coin_games: coinG,
+          coin_winrate: coinG ? Math.round((coinW / coinG) * 1000) / 10 : 0,
+          replay_count: rplCnt,
+          recent_form: fh.slice(0, 10).map(h => h.result === "WON" ? "W" : "L"),
+          best_matchup: bestMu,
+          worst_matchup: worstMu,
+        };
+        matrix = mTmp;
+      }
+
       document.getElementById("kpiGames").textContent = String(s.total_games ?? 0);
       document.getElementById("kpiWL").textContent = `${s.wins ?? 0}W - ${s.losses ?? 0}L`;
       const wrEl = document.getElementById("kpiWr");
@@ -949,20 +1136,47 @@
         `${t("stats.first_vs_coin", "1st vs Coin")}: ${s.first_winrate ?? 0}% (${s.first_games ?? 0}) / ${s.coin_winrate ?? 0}% (${s.coin_games ?? 0})`;
 
       const streakTxt = s.current_streak > 0 ? `${s.current_streak}${s.streak_type === "WON" ? "W" : "L"}` : "-";
-      document.getElementById("kpiStreak").textContent = streakTxt;
+      const streakEl = document.getElementById("kpiStreak");
+      streakEl.textContent = streakTxt;
+      streakEl.className = "kpi-val " + (s.current_streak > 0 ? (s.streak_type === "WON" ? "wr-good" : "wr-bad") : "");
       document.getElementById("kpiBestStreak").textContent = t("stats.best_streak", "Best: {n}W", { n: s.best_win_streak ?? 0 });
 
       document.getElementById("kpiTurns").textContent = s.avg_turns ? `${s.avg_turns} T` : "-";
       document.getElementById("kpiDuration").textContent = s.avg_duration_sec ? `${formatDuration(s.avg_duration_sec)} • ${s.replay_count ?? 0} replays` : `${s.replay_count ?? 0} replays`;
 
-      const matrix = (statsData && statsData.matchup_matrix) || {};
+      const bestMu = s.best_matchup;
+      const worstMu = s.worst_matchup;
+      document.getElementById("kpiBestMu").innerHTML = bestMu
+        ? `<span class="wr-good">vs ${esc(CLASS_DISPLAY[bestMu.class] || bestMu.class)} (${bestMu.winrate}%)</span>`
+        : "—";
+      document.getElementById("kpiWorstMu").textContent = worstMu
+        ? `Worst: vs ${CLASS_DISPLAY[worstMu.class] || worstMu.class} (${worstMu.winrate}% • ${worstMu.games}g)`
+        : "Play more matches to unlock";
+
+      const form = (s.recent_form || []).slice(0, 10);
+      const formEl = document.getElementById("kpiRecentForm");
+      if (form.length) {
+        formEl.innerHTML = form.map(r => `<span class="form-pill ${r === "W" ? "w" : "l"}">${r}</span>`).join("");
+        const fw = form.filter(r => r === "W").length;
+        document.getElementById("kpiRecentFormSub").textContent = `${fw}W - ${form.length - fw}L (${Math.round((fw / form.length) * 100)}%)`;
+      } else {
+        formEl.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">No recent games</span>`;
+        document.getElementById("kpiRecentFormSub").textContent = "—";
+      }
+
+      const matrixEntries = Object.entries(matrix);
+      if (ovSort === "GAMES") matrixEntries.sort((a, b) => (b[1].games - a[1].games) || (b[1].winrate - a[1].winrate));
+      else if (ovSort === "WR") matrixEntries.sort((a, b) => ((b[1].games > 0 ? 1 : 0) - (a[1].games > 0 ? 1 : 0)) || (b[1].winrate - a[1].winrate) || (b[1].games - a[1].games));
+      else matrixEntries.sort((a, b) => a[0].localeCompare(b[0]));
+
       const mEl = document.getElementById("matchupMatrix");
-      mEl.innerHTML = Object.entries(matrix).map(([cls, c]) => {
+      mEl.innerHTML = matrixEntries.map(([cls, c]) => {
         const wr = c.games > 0 ? c.winrate : 0;
+        const lbl = CLASS_DISPLAY[cls] || cls;
         return `
-          <div class="matrix-cell">
+          <div class="matrix-cell" onclick="openHistoryForClass('${esc(cls)}')" title="Click to view matches vs ${esc(lbl)}">
             <div class="matrix-head">
-              <span>${esc(cls)}</span>
+              <span>${esc(lbl)}</span>
               <span class="${wrClass(wr, c.games)}">${c.games > 0 ? wr + "%" : "—"}</span>
             </div>
             <div class="wr-bar-bg">
@@ -976,18 +1190,33 @@
       const decks = (statsData && statsData.decks) || [];
       const tbody = document.getElementById("decksTableBody");
       if (!decks.length) {
-        tbody.innerHTML = `<tr><td colspan="5" style="color:var(--text-muted);text-align:center;">${esc(t("stats.no_matches", "No matches recorded yet."))}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color:var(--text-muted);text-align:center;">${esc(t("stats.no_matches", "No matches recorded yet."))}</td></tr>`;
         return;
       }
-      tbody.innerHTML = decks.map(d => `
-        <tr style="cursor:pointer;" onclick="activeDeckFilter='${esc(d.signature)}'; loadStats();">
-          <td style="font-weight:700;">${esc(d.deck_name)}</td>
-          <td>${d.games}</td>
-          <td>${d.wins}W - ${d.losses}L</td>
-          <td class="${wrClass(d.winrate, d.games)}" style="font-weight:800;">${d.winrate}%</td>
-          <td>${d.replay_count}</td>
-        </tr>
-      `).join("");
+      tbody.innerHTML = decks.map(d => {
+        const fcTxt = (d.first_games || d.coin_games)
+          ? `${d.first_games ? d.first_winrate + "%" : "—"} / ${d.coin_games ? d.coin_winrate + "%" : "—"}`
+          : "—";
+        const turnsTxt = d.avg_turns ? `${d.avg_turns} T` : "—";
+        const lastTxt = d.last_played ? formatDate(d.last_played) : "—";
+        return `
+          <tr style="cursor:pointer;" onclick="activeDeckFilter='${esc(d.signature)}'; loadStats();">
+            <td style="font-weight:700;">${esc(d.deck_name)}</td>
+            <td>${d.games}</td>
+            <td>${d.wins}W - ${d.losses}L</td>
+            <td>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="${wrClass(d.winrate, d.games)}" style="font-weight:800;min-width:44px;">${d.winrate}%</span>
+                <div class="wr-bar-bg" style="width:60px;"><div class="wr-bar-fill" style="width:${d.winrate}%;background:${wrColor(d.winrate, d.games)};"></div></div>
+              </div>
+            </td>
+            <td style="font-size:11px;color:var(--text-muted);">${esc(fcTxt)}</td>
+            <td style="font-size:12px;">${esc(turnsTxt)}</td>
+            <td style="font-size:11px;color:var(--text-muted);">${esc(lastTxt)}</td>
+            <td>${d.replay_count}</td>
+          </tr>
+        `;
+      }).join("");
     }
 
     function renderHistory() {
@@ -996,20 +1225,72 @@
       const curCls = clsSel.value || "ALL";
       const allCls = Array.from(new Set(hList.map(h => h.opponent_class).filter(Boolean))).sort();
       clsSel.innerHTML = `<option value="ALL">${esc(t("stats.all_classes", "All Classes"))}</option>` +
-        allCls.map(c => `<option value="${esc(c)}" ${c === curCls ? "selected" : ""}>${esc(c)}</option>`).join("");
+        allCls.map(c => `<option value="${esc(c)}" ${c === curCls ? "selected" : ""}>${esc(CLASS_DISPLAY[c] || c)}</option>`).join("");
 
-      const resF = document.getElementById("histResultFilter").value;
-      const clsF = clsSel.value;
-      const filtered = hList.filter(h => (resF === "ALL" || h.result === resF) && (clsF === "ALL" || h.opponent_class === clsF));
+      const deckSel = document.getElementById("histDeckFilter");
+      const curDeck = deckSel.value || "ALL";
+      const allDecks = Array.from(new Set(hList.map(h => h.deck_name).filter(Boolean))).sort();
+      deckSel.innerHTML = `<option value="ALL">All Decks</option>` +
+        allDecks.map(d => `<option value="${esc(d)}" ${d === curDeck ? "selected" : ""}>${esc(d)}</option>`).join("");
+
+      const resF = document.getElementById("histResultFilter").value || "ALL";
+      const clsF = clsSel.value || "ALL";
+      const deckF = deckSel.value || "ALL";
+      const orderF = document.getElementById("histOrderFilter").value || "ALL";
+      const fmtF = document.getElementById("histFormatFilter").value || "ALL";
+      const periodF = document.getElementById("histPeriodFilter").value || "ALL";
+      const sortF = document.getElementById("histSortFilter").value || "NEWEST";
+      const q = (document.getElementById("histSearchInput").value || "").trim().toLowerCase();
+
+      const filtered = hList.filter(h => {
+        if (resF !== "ALL" && h.result !== resF) return false;
+        if (clsF !== "ALL" && h.opponent_class !== clsF) return false;
+        if (deckF !== "ALL" && h.deck_name !== deckF) return false;
+        if (orderF !== "ALL" && h.play_order !== orderF) return false;
+        if (!matchFormatOk(h, fmtF)) return false;
+        if (!matchPeriodOk(h.timestamp, periodF)) return false;
+        if (q) {
+          const hay = `${h.deck_name || ""} ${h.opponent_name || ""} ${h.opponent_class || ""} ${h.opponent_archetype || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (sortF === "OLDEST") filtered.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+      else if (sortF === "LONGEST") filtered.sort((a, b) => ((b.turns || 0) - (a.turns || 0)) || ((b.duration_sec || 0) - (a.duration_sec || 0)));
+      else if (sortF === "SHORTEST") filtered.sort((a, b) => ((a.turns || 999) - (b.turns || 999)) || ((a.duration_sec || 99999) - (b.duration_sec || 99999)));
+      else filtered.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+      const fWins = filtered.filter(h => h.result === "WON").length;
+      const fLoss = filtered.length - fWins;
+      const fWr = filtered.length ? Math.round((fWins / filtered.length) * 1000) / 10 : 0;
+      const tItems = filtered.filter(h => h.turns > 0);
+      const dItems = filtered.filter(h => h.duration_sec > 0);
+      const avgT = tItems.length ? (tItems.reduce((a, b) => a + b.turns, 0) / tItems.length).toFixed(1) : "—";
+      const avgD = dItems.length ? formatDuration(Math.round(dItems.reduce((a, b) => a + b.duration_sec, 0) / dItems.length)) : "—";
+      document.getElementById("historySummaryStrip").innerHTML =
+        `<span>Showing <strong>${filtered.length}</strong> of ${hList.length} matches</span>` +
+        `<span>Record: <strong class="${wrClass(fWr, filtered.length)}">${fWins}W - ${fLoss}L (${fWr}%)</strong></span>` +
+        `<span>Avg Turns: <strong>${avgT}</strong></span>` +
+        `<span>Avg Time: <strong>${avgD}</strong></span>`;
 
       const tbody = document.getElementById("historyTableBody");
       if (!filtered.length) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color:var(--text-muted);text-align:center;">${esc(t("stats.no_matches", "No matches recorded yet."))}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color:var(--text-muted);text-align:center;">${esc(t("stats.no_matches", "No matches match your filters."))}</td></tr>`;
         return;
       }
       tbody.innerHTML = filtered.map(h => {
         const isWin = h.result === "WON";
-        const oppLabel = [h.opponent_class, h.opponent_name, h.opponent_archetype].filter(Boolean).join(" • ");
+        const oppClsLbl = CLASS_DISPLAY[h.opponent_class] || h.opponent_class || "";
+        const oppLabel = [oppClsLbl, h.opponent_name, h.opponent_archetype].filter(Boolean).join(" • ");
+        const ordHtml = h.play_order === "COIN"
+          ? `<span class="pill" style="background:rgba(245,158,11,0.18);color:#fbbf24;">🪙 Coin</span>`
+          : (h.play_order === "FIRST"
+            ? `<span class="pill" style="background:rgba(56,189,248,0.16);color:#7dd3fc;">⚡ 1st</span>`
+            : `<span style="color:var(--text-muted);">—</span>`);
+        const turnsTime = (h.turns || h.duration_sec)
+          ? `${h.turns ? h.turns + " T" : "—"}${h.duration_sec ? " • " + formatDuration(h.duration_sec) : ""}`
+          : "—";
         const rplBtn = h.replay_id
           ? `<a href="/replays?id=${encodeURIComponent(h.replay_id)}" class="btn btn-sm">${esc(t("stats.watch_replay", "🎬 Watch"))}</a>`
           : `<span style="color:var(--text-muted);">—</span>`;
@@ -1018,8 +1299,10 @@
             <td><span class="pill ${isWin ? "pill-won" : "pill-lost"}">${esc(h.result)}</span></td>
             <td style="font-weight:700;">${esc(h.deck_name)}</td>
             <td>${esc(oppLabel)}</td>
+            <td>${ordHtml}</td>
             <td><span class="pill pill-fmt">${esc(h.game_format || h.game_mode || "STANDARD")}</span></td>
-            <td style="color:var(--text-muted);">${esc(formatDate(h.timestamp))}</td>
+            <td style="font-size:12px;color:var(--text-muted);">${esc(turnsTime)}</td>
+            <td style="color:var(--text-muted);font-size:12px;">${esc(formatDate(h.timestamp))}</td>
             <td>${rplBtn}</td>
           </tr>
         `;
@@ -1610,6 +1893,22 @@
       collSearchTimer = setTimeout(loadCollectionSearch, 200);
     });
     document.getElementById("chkCollectionOwnedOnly").addEventListener("change", loadCollectionSearch);
+
+    ["ovPeriodFilter", "ovFormatFilter", "ovOrderFilter", "ovMatrixSort"].forEach(id => {
+      document.getElementById(id).addEventListener("change", renderOverview);
+    });
+    ["histDeckFilter", "histClassFilter", "histResultFilter", "histOrderFilter", "histFormatFilter", "histPeriodFilter", "histSortFilter"].forEach(id => {
+      document.getElementById(id).addEventListener("change", renderHistory);
+    });
+    document.getElementById("histSearchInput").addEventListener("input", renderHistory);
+    document.getElementById("btnResetHistFilters").addEventListener("click", () => {
+      document.getElementById("histSearchInput").value = "";
+      ["histDeckFilter", "histClassFilter", "histResultFilter", "histOrderFilter", "histFormatFilter", "histPeriodFilter"].forEach(id => {
+        document.getElementById(id).value = "ALL";
+      });
+      document.getElementById("histSortFilter").value = "NEWEST";
+      renderHistory();
+    });
 
     loadTranslations().finally(() => {
       loadStats();

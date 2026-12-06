@@ -123,21 +123,25 @@ def build(build_installer: bool = True):
     print("[Build] Running PyInstaller for Topstone.exe...")
     subprocess.run(app_cmd, check=True)
 
+    staged_app_dir = os.path.join(staging_dist, "Topstone")
     dist_app_dir = os.path.join(BASE_DIR, "dist", "Topstone")
     os.makedirs(dist_app_dir, exist_ok=True)
-    for item in os.listdir(dist_app_dir):
-        p = os.path.join(dist_app_dir, item)
-        if os.path.isdir(p):
-            shutil.rmtree(p, ignore_errors=True)
-        else:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-    shutil.copytree(os.path.join(staging_dist, "Topstone"), dist_app_dir, dirs_exist_ok=True)
+    try:
+        for item in os.listdir(dist_app_dir):
+            p = os.path.join(dist_app_dir, item)
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        shutil.copytree(staged_app_dir, dist_app_dir, dirs_exist_ok=True)
+    except PermissionError:
+        print("[Build] Note: dist/Topstone is currently running; packaging portable ZIP & Setup from fresh staging build.")
     portable_zip = os.path.join(BASE_DIR, "dist", f"Topstone-v{APP_VERSION}-win64-portable.zip")
     print(f"[Build] Packaging portable ZIP: {portable_zip}")
-    zip_directory(dist_app_dir, portable_zip)
+    zip_directory(staged_app_dir, portable_zip)
 
     if not build_installer:
         print("[Build] Done (--no-installer specified).")

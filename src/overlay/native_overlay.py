@@ -6087,7 +6087,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     updater.check_in_background(on_update_found=_on_bg_update_found)
     periodic_upd_timer = QTimer(player_overlay)
     periodic_upd_timer.timeout.connect(lambda: updater.check_in_background(on_update_found=_on_bg_update_found) if not updater.update_available else None)
-    periodic_upd_timer.start(30 * 60 * 1000)
+    periodic_upd_timer.start(15 * 60 * 1000)
     player_overlay._periodic_upd_timer = periodic_upd_timer
     tray.activated.connect(lambda reason: _open_on_tray(reason))
 
