@@ -3520,55 +3520,43 @@ class SettingsDialog(QDialog):
             }
         """
         
-        self.cb_mainmenu = QCheckBox(t("settings.hide_main_menu"))
+        def _qt_esc(txt: str) -> str:
+            return str(txt or "").replace("&", "&&")
+
+        self.cb_mainmenu = QCheckBox(_qt_esc(t("settings.hide_main_menu")))
         self.cb_mainmenu.setChecked(ov_cfg.get("hide_on_main_menu", True))
         self.cb_mainmenu.setStyleSheet(cb_style)
         layout.addWidget(self.cb_mainmenu)
 
-        self.cb_focus = QCheckBox(t("settings.only_focused"))
+        self.cb_focus = QCheckBox(_qt_esc(t("settings.only_focused")))
         self.cb_focus.setChecked(ov_cfg.get("only_when_hearthstone_focused", True))
         self.cb_focus.setStyleSheet(cb_style)
         layout.addWidget(self.cb_focus)
         
-        self.cb_mull = QCheckBox(t("settings.show_mulligan"))
+        self.cb_mull = QCheckBox(_qt_esc(t("settings.show_mulligan")))
         self.cb_mull.setChecked(ov_cfg.get("show_mulligan_on_screen", True))
         self.cb_mull.setStyleSheet(cb_style)
         layout.addWidget(self.cb_mull)
         
-        self.cb_timer = QCheckBox(t("settings.show_timer"))
+        self.cb_timer = QCheckBox(_qt_esc(t("settings.show_timer")))
         self.cb_timer.setChecked(ov_cfg.get("show_end_turn_timer", True))
         self.cb_timer.setStyleSheet(cb_style)
         layout.addWidget(self.cb_timer)
         
-        self.cb_inhand = QCheckBox(t("settings.show_in_hand"))
+        self.cb_inhand = QCheckBox(_qt_esc(t("settings.show_in_hand")))
         self.cb_inhand.setChecked(ov_cfg.get("show_in_hand", True))
         self.cb_inhand.setStyleSheet(cb_style)
         layout.addWidget(self.cb_inhand)
 
-        self.cb_probs = QCheckBox(t("settings.show_probs"))
+        self.cb_probs = QCheckBox(_qt_esc(t("settings.show_probs")))
         self.cb_probs.setChecked(ov_cfg.get("show_probabilities", True))
         self.cb_probs.setStyleSheet(cb_style)
         layout.addWidget(self.cb_probs)
         
-        self.cb_synergy = QCheckBox(t("settings.show_synergy"))
+        self.cb_synergy = QCheckBox(_qt_esc(t("settings.show_synergy")))
         self.cb_synergy.setChecked(ov_cfg.get("show_synergies", True))
         self.cb_synergy.setStyleSheet(cb_style)
         layout.addWidget(self.cb_synergy)
-
-        self.cb_opp_turns = QCheckBox(t("settings.show_opp_turns"))
-        self.cb_opp_turns.setChecked(ov_cfg.get("show_opponent_hand_turns", False))
-        self.cb_opp_turns.setStyleSheet(cb_style)
-        layout.addWidget(self.cb_opp_turns)
-
-        self.cb_pred = QCheckBox(t("settings.enable_archetype"))
-        self.cb_pred.setChecked(ov_cfg.get("enable_archetype_prediction", False))
-        self.cb_pred.setStyleSheet(cb_style)
-        layout.addWidget(self.cb_pred)
-
-        self.cb_telemetry = QCheckBox(t("settings.enable_telemetry"))
-        self.cb_telemetry.setChecked(self.cfg.get("telemetry", {}).get("enabled", False))
-        self.cb_telemetry.setStyleSheet(cb_style)
-        layout.addWidget(self.cb_telemetry)
         
         init_pct = int(self.orig_opacity * 100)
         self.lbl_op = QLabel(t("settings.opacity_label", pct=init_pct))
@@ -3675,10 +3663,14 @@ class SettingsDialog(QDialog):
                 with open(diag_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     hst = data.get("health_status", "EXCELLENT")
-                    lat = data.get("log_health", {}).get("latency_ms", 12)
+                    raw_lat = data.get("log_health", {}).get("latency_ms", 12)
+                    try:
+                        lat_disp = f"{int(raw_lat)}ms" if int(raw_lat) < 10000 else "Idle"
+                    except Exception:
+                        lat_disp = str(raw_lat)
                     sync = data.get("stats", {}).get("deck_sync_pct", 100.0)
-                    win = data.get("stats", {}).get("hs_window_info", "1920x1080")
-                    diag_text = t("settings.watchdog_status", status=hst, latency=lat, sync=sync, win=win)
+                    win = str(data.get("stats", {}).get("hs_window_info", "1920x1080")).replace("Ekran:", "Screen:")
+                    diag_text = f"Status: {hst} | Latency: {lat_disp} | Sync: {sync}% | {win}"
         except Exception:
             pass
             
@@ -3687,41 +3679,32 @@ class SettingsDialog(QDialog):
         self.lbl_diag_info.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 600; border: none; background: transparent;")
         d_layout.addWidget(self.lbl_diag_info)
 
-        upd_row = QHBoxLayout()
+        self.upd_frame = QFrame()
+        self.upd_frame.setObjectName("UpdateBannerFrame")
+        upd_row = QHBoxLayout(self.upd_frame)
+        upd_row.setContentsMargins(6, 4, 6, 4)
         upd_row.setSpacing(6)
         self._updater = get_shared_updater()
-        upd_txt = (
-            t("settings.update_ready", version=self._updater.latest_version)
-            if self._updater.update_available and self._updater.latest_version
-            else t("settings.up_to_date", version=self._updater.current_version)
-        )
-        self.lbl_update_status = QLabel(upd_txt)
-        self.lbl_update_status.setStyleSheet("color: #6ee7b7; font-size: 8px; font-weight: 700; border: none; background: transparent;")
+        self.lbl_update_status = QLabel("")
         upd_row.addWidget(self.lbl_update_status, 1)
 
-        self.btn_check_update = QPushButton(t("settings.check_updates"))
-        self.btn_check_update.setFixedHeight(20)
-        self.btn_check_update.setStyleSheet("""
-            QPushButton {
-                background: rgba(245, 158, 11, 0.20);
-                color: #fde68a;
-                font-size: 8px;
-                font-weight: 700;
-                border: 1px solid rgba(245, 158, 11, 0.45);
-                border-radius: 3px;
-                padding: 0 7px;
-            }
-            QPushButton:hover { background: rgba(245, 158, 11, 0.35); }
-        """)
+        self.btn_check_update = QPushButton("")
+        self.btn_check_update.setFixedHeight(22)
+        self.btn_check_update.setCursor(Qt.PointingHandCursor)
         self.btn_check_update.clicked.connect(self._on_update_clicked)
         upd_row.addWidget(self.btn_check_update)
-        d_layout.addLayout(upd_row)
+        d_layout.addWidget(self.upd_frame)
+
+        self._refresh_update_ui()
+        if not self._updater.update_available:
+            self._auto_check_updates_silently()
 
         layout.addWidget(diag_box)
         layout.addStretch()
         
-        save_btn = QPushButton(t("settings.save_apply"))
+        save_btn = QPushButton(_qt_esc(t("settings.save_apply")))
         save_btn.setFixedHeight(28)
+        save_btn.setCursor(Qt.PointingHandCursor)
         save_btn.setStyleSheet("""
             QPushButton {
                 background: #0284c7;
@@ -3739,9 +3722,9 @@ class SettingsDialog(QDialog):
         main_layout.addWidget(self.frame)
         scr = QApplication.primaryScreen()
         avail = scr.availableGeometry() if scr else QRect(0, 0, 1920, 1080)
-        dlg_w = max(430, min(avail.width() - 40, body_widget.sizeHint().width() + 56))
-        ideal_h = body_widget.sizeHint().height() + 108
-        dlg_h = min(avail.height() - 40, max(540, ideal_h))
+        dlg_w = max(430, min(465, avail.width() - 40, body_widget.sizeHint().width() + 48))
+        ideal_h = body_widget.sizeHint().height() + 98
+        dlg_h = min(avail.height() - 40, max(455, ideal_h))
         self.setFixedSize(dlg_w, dlg_h)
 
     def _copy_obs_url(self):
@@ -3760,31 +3743,109 @@ class SettingsDialog(QDialog):
             port = 5878
         webbrowser.open(f"http://127.0.0.1:{port}/obs-studio")
 
+    def _safe_ui(self, fn):
+        def _run():
+            try:
+                fn()
+            except RuntimeError:
+                pass
+        QTimer.singleShot(0, _run)
+
+    def _refresh_update_ui(self):
+        upd = self._updater
+        has_upd = bool(upd.update_available and upd.latest_version)
+        if has_upd:
+            self.upd_frame.setStyleSheet("""
+                QFrame#UpdateBannerFrame {
+                    background: rgba(16, 185, 129, 0.14);
+                    border: 1px solid rgba(52, 211, 153, 0.65);
+                    border-radius: 4px;
+                }
+            """)
+            self.lbl_update_status.setText(f"● {t('settings.update_ready', version=upd.latest_version)}")
+            self.lbl_update_status.setStyleSheet("color: #34d399; font-size: 8.5px; font-weight: 800; border: none; background: transparent;")
+            self.btn_check_update.setText(t("tray.install_update", version=upd.latest_version))
+            self.btn_check_update.setStyleSheet("""
+                QPushButton {
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #10b981, stop:1 #059669);
+                    color: #ffffff;
+                    font-size: 8.5px;
+                    font-weight: 800;
+                    border: 1.5px solid #6ee7b7;
+                    border-radius: 4px;
+                    padding: 0 10px;
+                }
+                QPushButton:hover {
+                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #34d399, stop:1 #10b981);
+                }
+                QPushButton:disabled {
+                    background: rgba(16, 185, 129, 0.35);
+                    color: #d1fae5;
+                }
+            """)
+            if self.parent_overlay and hasattr(self.parent_overlay, "set_update_available"):
+                self.parent_overlay.set_update_available(upd.latest_version)
+        else:
+            self.upd_frame.setStyleSheet("""
+                QFrame#UpdateBannerFrame {
+                    background: transparent;
+                    border: none;
+                }
+            """)
+            self.lbl_update_status.setText(f"✓ {t('settings.up_to_date', version=upd.current_version)}")
+            self.lbl_update_status.setStyleSheet("color: #6ee7b7; font-size: 8px; font-weight: 700; border: none; background: transparent;")
+            self.btn_check_update.setText(t("settings.check_updates"))
+            self.btn_check_update.setStyleSheet("""
+                QPushButton {
+                    background: rgba(51, 65, 85, 0.55);
+                    color: #cbd5e1;
+                    font-size: 8px;
+                    font-weight: 700;
+                    border: 1px solid rgba(148, 163, 184, 0.35);
+                    border-radius: 4px;
+                    padding: 0 8px;
+                }
+                QPushButton:hover {
+                    background: rgba(56, 189, 248, 0.22);
+                    color: #e0f2fe;
+                    border-color: rgba(56, 189, 248, 0.55);
+                }
+            """)
+
+    def _auto_check_updates_silently(self):
+        upd = self._updater
+        def _bg():
+            upd._check_sync(on_update_found=lambda info: self._safe_ui(self._refresh_update_ui))
+        threading.Thread(target=_bg, daemon=True).start()
+
     def _on_update_clicked(self):
         upd = self._updater
         if upd.update_available and upd.download_url:
             self.btn_check_update.setEnabled(False)
             self.btn_check_update.setText(t("settings.updating", pct=0))
             def _dl():
-                ok = upd.download_and_apply(
-                    on_progress=lambda pct: QTimer.singleShot(0, lambda p=pct: self.btn_check_update.setText(t("settings.updating", pct=p)))
-                )
+                ok = False
+                try:
+                    ok = upd.download_and_apply(
+                        on_progress=lambda pct: self._safe_ui(lambda p=pct: self.btn_check_update.setText(t("settings.updating", pct=p)))
+                    )
+                except Exception:
+                    ok = False
                 if ok:
                     QTimer.singleShot(300, QApplication.quit)
                 else:
-                    QTimer.singleShot(0, lambda: (self.btn_check_update.setEnabled(True), self.btn_check_update.setText(t("settings.check_updates"))))
+                    self._safe_ui(lambda: (self.btn_check_update.setEnabled(True), self._refresh_update_ui()))
             threading.Thread(target=_dl, daemon=True).start()
             return
 
         self.btn_check_update.setEnabled(False)
+        self.btn_check_update.setText("...")
         def _chk():
-            upd._check_sync(on_update_found=lambda info: QTimer.singleShot(0, lambda: (
-                self.lbl_update_status.setText(t("settings.update_ready", version=info["version"])),
-                self.btn_check_update.setText(t("tray.install_update", version=info["version"])),
-            )))
-            if not upd.update_available:
-                QTimer.singleShot(0, lambda: self.lbl_update_status.setText(t("settings.up_to_date", version=upd.current_version)))
-            QTimer.singleShot(0, lambda: self.btn_check_update.setEnabled(True))
+            try:
+                upd._check_sync()
+            except Exception:
+                pass
+            self._safe_ui(lambda: (self.btn_check_update.setEnabled(True), self._refresh_update_ui()))
         threading.Thread(target=_chk, daemon=True).start()
 
     def _on_opacity_slider_changed(self, val: int):
@@ -3805,12 +3866,8 @@ class SettingsDialog(QDialog):
         ov["show_in_hand"] = self.cb_inhand.isChecked()
         ov["show_probabilities"] = self.cb_probs.isChecked()
         ov["show_synergies"] = self.cb_synergy.isChecked()
-        ov["show_opponent_hand_turns"] = self.cb_opp_turns.isChecked()
-        ov["enable_archetype_prediction"] = self.cb_pred.isChecked()
         ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
-        tel = self.cfg.setdefault("telemetry", {})
-        tel["enabled"] = self.cb_telemetry.isChecked()
         save_config(self.cfg)
 
         resolved_loc = set_locale(new_locale, game_path=self.cfg.get("game_path"))
@@ -4296,6 +4353,28 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.copy_btn.clicked.connect(self._copy_deck_code)
         h_layout.addWidget(self.copy_btn)
 
+        # Canlı Güncelleme Rozeti (Yeni sürüm bulunduğunda otomatik yeşil parlar)
+        self.update_btn = QPushButton("⬆")
+        self.update_btn.setFixedSize(22, 20)
+        self.update_btn.setCursor(Qt.PointingHandCursor)
+        self.update_btn.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #10b981, stop:1 #059669);
+                color: #ffffff;
+                border: 1.5px solid #6ee7b7;
+                border-radius: 3px;
+                font-size: 11px;
+                font-weight: 900;
+                padding: 0px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #34d399, stop:1 #10b981);
+            }
+        """)
+        self.update_btn.clicked.connect(self._open_settings)
+        self.update_btn.hide()
+        h_layout.addWidget(self.update_btn)
+
         # Sade Ayarlar Butonu (⚙)
         self.settings_btn = QPushButton("⚙")
         self.settings_btn.setFixedSize(22, 20)
@@ -4722,6 +4801,11 @@ class PlayerDeckOverlay(ResizableOverlay):
     def _open_settings(self):
         dlg = SettingsDialog(self)
         dlg.exec()
+
+    def set_update_available(self, version: str):
+        if version and hasattr(self, "update_btn"):
+            self.update_btn.setToolTip(f"{t('settings.update_ready', version=version)} — {t('player.settings_tooltip')}")
+            self.update_btn.show()
 
     def _load_saved_decks(self):
         try:
@@ -5903,12 +5987,21 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     act_update.triggered.connect(_handle_tray_update)
     act_exit.triggered.connect(_exit_app)
 
-    updater.check_in_background(
-        on_update_found=lambda info: QTimer.singleShot(0, lambda: (
-            act_update.setText(t("tray.install_update", version=info["version"])),
-            tray.showMessage("Topstone", t("settings.update_ready", version=info["version"])),
+    def _on_bg_update_found(info):
+        ver = info.get("version", "")
+        if not ver:
+            return
+        QTimer.singleShot(0, lambda: (
+            act_update.setText(t("tray.install_update", version=ver)),
+            player_overlay.set_update_available(ver),
+            tray.showMessage("Topstone", t("settings.update_ready", version=ver)),
         ))
-    )
+
+    updater.check_in_background(on_update_found=_on_bg_update_found)
+    periodic_upd_timer = QTimer(player_overlay)
+    periodic_upd_timer.timeout.connect(lambda: updater.check_in_background(on_update_found=_on_bg_update_found) if not updater.update_available else None)
+    periodic_upd_timer.start(30 * 60 * 1000)
+    player_overlay._periodic_upd_timer = periodic_upd_timer
     tray.activated.connect(lambda reason: _open_on_tray(reason))
 
     def _open_on_tray(reason):
