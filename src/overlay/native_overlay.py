@@ -1905,8 +1905,11 @@ class DiscoverScreenOverlay(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.advice_items: List[Dict[str, Any]] = []
-        self.game_w = 1920
-        self.game_h = 1080
+        self.game_x = 0.0
+        self.game_y = 0.0
+        self.game_w = 1920.0
+        self.game_h = 1080.0
+        self.hovered_idx: int = -1
 
     def apply_config(self, cfg: Dict[str, Any] = None):
         if cfg is None:
@@ -1942,8 +1945,40 @@ class DiscoverScreenOverlay(QWidget):
         oy = int(game_y + game_h * 0.150)
         oh = int(max(54, min(80, game_h * 0.080)))
         self.setGeometry(int(game_x), oy, int(game_w), oh)
+        self.game_x = game_x
+        self.game_y = game_y
         self.game_w = game_w
         self.game_h = game_h
+
+    def get_hovered_discover_card(self, global_pos: QPoint) -> Optional[Dict[str, Any]]:
+        """Detects which on-screen Discover choice card the mouse cursor is hovering over without capturing clicks."""
+        if not self.advice_items or not self.isVisible():
+            return None
+        num_cards = len(self.advice_items)
+        if num_cards == 2:
+            centers_ratio = [0.380, 0.620]
+            half_w = self.game_w * 0.095
+        elif num_cards <= 3:
+            centers_ratio = [0.282, 0.500, 0.718][:num_cards]
+            half_w = self.game_w * 0.085
+        else:
+            centers_ratio = [0.230, 0.410, 0.590, 0.770][:num_cards]
+            half_w = self.game_w * 0.072
+
+        top_y = self.game_y + self.game_h * 0.150
+        bot_y = self.game_y + self.game_h * 0.690
+        gx, gy = global_pos.x(), global_pos.y()
+        if not (top_y <= gy <= bot_y):
+            return None
+
+        for idx, adv in enumerate(self.advice_items):
+            if idx >= len(centers_ratio):
+                break
+            cx = self.game_x + self.game_w * centers_ratio[idx]
+            if (cx - half_w) <= gx <= (cx + half_w):
+                rect = QRect(int(cx - half_w), int(self.game_y + self.game_h * 0.240), int(half_w * 2), int(self.game_h * 0.440))
+                return {"idx": idx, "card_id": adv.get("card_id", ""), "advice": adv, "rect": rect}
+        return None
 
     def update_advice(self, advice_list: List[Dict[str, Any]]):
         self.advice_items = advice_list
@@ -1996,8 +2031,9 @@ class DiscoverScreenOverlay(QWidget):
                     tags_text = " • ".join(tags[:2])
                     
                     # Arka plan kutusu (Koyu cam efektli)
-                    painter.setPen(QPen(QColor(border_hex), 1.4))
-                    painter.setBrush(QColor(10, 15, 26, 235))
+                    is_hov = (idx == getattr(self, "hovered_idx", -1))
+                    painter.setPen(QPen(QColor("#fbbf24" if is_hov else border_hex), 2.2 if is_hov else 1.4))
+                    painter.setBrush(QColor(15, 23, 42, 245) if is_hov else QColor(10, 15, 26, 235))
                     painter.drawRoundedRect(rect, 6, 6)
                     
                     # Üst satır: Tavsiye Etiketi ve Yüzde / Etki
@@ -4811,6 +4847,53 @@ class PlayerDeckOverlay(ResizableOverlay):
             item.set_dimmed(False)
         get_shared_impact_popup().hide_impact()
 
+    def highlight_discover_hover(self, source_cid: str, anchor_rect: Optional[QRect] = None):
+        """Highlights matching deck targets & opens deck-target pool popup when hovering an on-screen Discover card."""
+        if not source_cid:
+            self.clear_discover_hover()
+            return
+        self._discover_hover_cid = source_cid
+        cfg = get_config().get("overlay", {})
+        deck_items = [it for it in self.card_items if getattr(it, "_section_kind", "") == "in_deck" and it.card_id and not it.is_drawn]
+        candidate_cids = [it.card_id for it in deck_items]
+        synergy_cids = self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False) if cfg.get("show_synergies", True) else set()
+        has_synergy = bool(synergy_cids)
+        for item in self.card_items:
+            if getattr(item, "_section_kind", "") == "in_deck" and not item.is_drawn and item.card_id in synergy_cids:
+                item.set_synergy(True)
+                item.set_dimmed(False)
+            else:
+                item.set_synergy(False)
+                item.set_dimmed(has_synergy and getattr(item, "_section_kind", "") == "in_deck")
+
+        state_dict = self.game_state.to_dict()
+        in_deck_cards = state_dict.get("player", {}).get("in_deck", [])
+        impact_payload = self.synergy_detector.build_discover_deck_impact(source_cid, in_deck_cards)
+        if not impact_payload:
+            impact_payload = self.impact_detector.detect_impact(source_cid, state_dict, is_friendly=True)
+        if impact_payload:
+            if anchor_rect is not None:
+                get_shared_impact_popup().show_impact(
+                    impact_payload,
+                    anchor_rect.center(),
+                    anchor_rect.left(),
+                    anchor_rect.width(),
+                    anchor_rect.top(),
+                )
+            else:
+                get_shared_impact_popup().show_impact(impact_payload, QCursor.pos(), -2, 0, QCursor.pos().y())
+        else:
+            get_shared_impact_popup().hide_impact()
+
+    def clear_discover_hover(self):
+        if not getattr(self, "_discover_hover_cid", ""):
+            return
+        self._discover_hover_cid = ""
+        for item in self.card_items:
+            item.set_synergy(False)
+            item.set_dimmed(False)
+        get_shared_impact_popup().hide_impact()
+
     def update_ui(self):
         state = self.game_state.to_dict()
         p = state.get("player", {})
@@ -4919,6 +5002,7 @@ class PlayerDeckOverlay(ResizableOverlay):
                 side="left",
                 parent_overlay=self
             )
+            w._section_kind = "in_deck"
             self.sec_in_deck.add_widget(w)
             self.card_items.append(w)
             
@@ -4942,6 +5026,7 @@ class PlayerDeckOverlay(ResizableOverlay):
                     side="left",
                     parent_overlay=self
                 )
+                w._section_kind = "in_hand"
                 self.sec_in_hand.add_widget(w)
                 self.card_items.append(w)
             
@@ -4962,6 +5047,7 @@ class PlayerDeckOverlay(ResizableOverlay):
                 side="left",
                 parent_overlay=self
             )
+            w._section_kind = "other"
             self.sec_other.add_widget(w)
             self.card_items.append(w)
 
@@ -5309,6 +5395,7 @@ class OpponentDeckOverlay(ResizableOverlay):
             tag_text = c.get("tag", "")
             if tag_text:
                 w.setToolTip(f"{c['name']} • {tag_text}")
+            w._section_kind = "other"
             self.sec_other.add_widget(w)
             self.card_items.append(w)
 
@@ -5563,10 +5650,20 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                         discover_overlay.show()
                     discover_overlay.raise_()
                     discover_overlay.update_advice(disc_advice)
+                    if not discover_hover_timer.isActive():
+                        discover_hover_timer.start(80)
                 else:
+                    if discover_hover_timer.isActive():
+                        discover_hover_timer.stop()
+                    discover_overlay.hovered_idx = -1
+                    player_overlay.clear_discover_hover()
                     if discover_overlay.isVisible():
                         discover_overlay.hide()
             else:
+                if discover_hover_timer.isActive():
+                    discover_hover_timer.stop()
+                discover_overlay.hovered_idx = -1
+                player_overlay.clear_discover_hover()
                 if discover_overlay.isVisible():
                     discover_overlay.hide()
                     
@@ -5607,6 +5704,30 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                 opponent_hand_overlay.hide()
             if player_hand_order_overlay and player_hand_order_overlay.isVisible():
                 player_hand_order_overlay.hide()
+
+    def on_discover_hover_tick():
+        if not discover_overlay.isVisible():
+            if discover_overlay.hovered_idx != -1:
+                discover_overlay.hovered_idx = -1
+                player_overlay.clear_discover_hover()
+            return
+        hov = discover_overlay.get_hovered_discover_card(QCursor.pos())
+        if hov and hov.get("card_id"):
+            new_idx = hov["idx"]
+            new_cid = hov["card_id"]
+            if new_idx != discover_overlay.hovered_idx or getattr(player_overlay, "_discover_hover_cid", "") != new_cid:
+                discover_overlay.hovered_idx = new_idx
+                discover_overlay.update()
+                player_overlay.highlight_discover_hover(new_cid, hov.get("rect"))
+        else:
+            if discover_overlay.hovered_idx != -1 or getattr(player_overlay, "_discover_hover_cid", ""):
+                discover_overlay.hovered_idx = -1
+                discover_overlay.update()
+                player_overlay.clear_discover_hover()
+
+    discover_hover_timer = QTimer(player_overlay)
+    discover_hover_timer.timeout.connect(on_discover_hover_tick)
+    player_overlay.discover_hover_timer = discover_hover_timer
 
     on_tick()
 

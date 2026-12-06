@@ -5,11 +5,13 @@ TRIBES = {
     "beast": "BEAST",
     "demon": "DEMON",
     "dragon": "DRAGON",
+    "draenei": "DRAENEI",
     "elemental": "ELEMENTAL",
     "mech": "MECH",
     "murloc": "MURLOC",
     "naga": "NAGA",
     "pirate": "PIRATE",
+    "quilboar": "QUILBOAR",
     "totem": "TOTEM",
     "undead": "UNDEAD"
 }
@@ -53,7 +55,19 @@ class CardSynergyDetector:
             return cid[5:]
         return cid
 
-    def find_synergies(self, source_cid: str, candidate_cids: List[str]) -> Set[str]:
+    @staticmethod
+    def _get_card_races(cinfo: Dict[str, Any]) -> Set[str]:
+        races: Set[str] = set()
+        r = (cinfo.get("race") or "").upper()
+        if r and r != "NONE":
+            races.add(r)
+        for rr in (cinfo.get("races") or []):
+            rru = str(rr or "").upper()
+            if rru and rru != "NONE":
+                races.add(rru)
+        return races
+
+    def find_synergies(self, source_cid: str, candidate_cids: List[str], include_self_copy: bool = True) -> Set[str]:
         """
         source_cid kartının candidate_cids listesindeki hangi kartlarla
         sinerjisi olduğunu tespit edip eşleşen kart ID'leri kümesini döner.
@@ -61,7 +75,7 @@ class CardSynergyDetector:
         if not source_cid or not candidate_cids:
             return set()
 
-        cache_key = (source_cid, tuple(candidate_cids))
+        cache_key = (source_cid, tuple(candidate_cids), bool(include_self_copy))
         if cache_key in self._cache:
             return self._cache[cache_key]
 
@@ -171,9 +185,37 @@ class CardSynergyDetector:
             if kw in stext or kw in smechanics:
                 active_keywords.add(kw)
 
-        # C'Thun / Galakrond / Özel İsimler
+        # C'Thun / Galakrond / Özel İsimler / Ek Tutor Türleri
         check_cthun = "c'thun" in stext
         check_galakrond = "galakrond" in stext or "invoke" in stext
+        tutor_legendary = any(p in stext for p in ("draw a legendary", "discover a legendary from your deck", "legendary minion from your deck"))
+        tutor_location = "draw a location" in stext or (is_discover_deck and "location" in stext)
+        tutor_hero = "draw a hero" in stext or "hero card from your deck" in stext
+        tutor_highest_cost = "highest-cost" in stext or "highest cost" in stext
+        tutor_lowest_cost = "lowest-cost" in stext or "lowest cost" in stext
+        check_menagerie = any(p in stext for p in ("each minion type", "different minion type", "minion type you've", "minion type you haven't"))
+
+        # Precompute highest/lowest cost among candidates if needed
+        cand_max_cost = None
+        cand_min_cost = None
+        if tutor_highest_cost or tutor_lowest_cost:
+            costs = []
+            want_minion = "minion" in stext
+            want_spell = "spell" in stext
+            for tc in candidate_cids:
+                ti = self.card_db.get_by_id(tc) if tc else None
+                if not ti:
+                    continue
+                tt = (ti.get("type") or "").upper()
+                if want_minion and not want_spell and tt != "MINION":
+                    continue
+                if want_spell and not want_minion and tt != "SPELL":
+                    continue
+                if ti.get("cost") is not None:
+                    costs.append(int(ti["cost"]))
+            if costs:
+                cand_max_cost = max(costs)
+                cand_min_cost = min(costs)
 
         matched = set()
 
@@ -184,15 +226,17 @@ class CardSynergyDetector:
             # 1. Aynı kart kopyası kontrolü (Örn: destedeki 2. kopya veya eldeki kopyası)
             norm_t = self._normalize_cid(t_cid)
             if norm_t == norm_source:
-                matched.add(t_cid)
+                if include_self_copy:
+                    matched.add(t_cid)
                 continue
 
             tinfo = self.card_db.get_by_id(t_cid) or {}
             ttext = self._clean_text(tinfo.get("text", ""))
             tmechanics = [m.lower() for m in tinfo.get("mechanics", [])]
-            trace = (tinfo.get("race") or "").upper()
+            traces = self._get_card_races(tinfo)
             tschool = (tinfo.get("spellSchool") or "").upper()
             ttype = (tinfo.get("type") or "").upper()
+            trarity = (tinfo.get("rarity") or "").upper()
 
             # 2. Attack Tutor Eşleşmesi (Holy Eggbearer -> Nerubian Egg ve tüm 0-Atk minyonlar)
             if target_attack is not None:
@@ -240,8 +284,12 @@ class CardSynergyDetector:
                 matched.add(t_cid)
                 continue
 
-            # 3. Kabile Eşleşmesi (Beast, Elemental, Pirate vb.)
-            if target_tribes and trace in target_tribes:
+            # 3. Kabile Eşleşmesi (Beast, Dragon, Murloc, Elemental, Pirate + Multi-Tribe + Amalgam ALL)
+            if target_tribes and (traces & target_tribes or "ALL" in traces):
+                matched.add(t_cid)
+                continue
+
+            if check_menagerie and ttype == "MINION" and traces:
                 matched.add(t_cid)
                 continue
 
@@ -250,7 +298,24 @@ class CardSynergyDetector:
                 matched.add(t_cid)
                 continue
 
-            # 5. Kart Tipi Tutor Eşleşmesi
+            # 5. Kart Tipi / Nadirlik / Maliyet Tutor Eşleşmesi
+            if tutor_highest_cost and cand_max_cost is not None and tinfo.get("cost") == cand_max_cost:
+                if ("minion" not in stext or "spell" in stext or ttype == "MINION") and ("spell" not in stext or "minion" in stext or ttype == "SPELL"):
+                    matched.add(t_cid)
+                    continue
+            if tutor_lowest_cost and cand_min_cost is not None and tinfo.get("cost") == cand_min_cost:
+                if ("minion" not in stext or "spell" in stext or ttype == "MINION") and ("spell" not in stext or "minion" in stext or ttype == "SPELL"):
+                    matched.add(t_cid)
+                    continue
+            if tutor_legendary and trarity == "LEGENDARY":
+                matched.add(t_cid)
+                continue
+            if tutor_location and ttype == "LOCATION":
+                matched.add(t_cid)
+                continue
+            if tutor_hero and ttype == "HERO":
+                matched.add(t_cid)
+                continue
             if tutor_any_card_from_deck:
                 matched.add(t_cid)
                 continue
@@ -301,3 +366,68 @@ class CardSynergyDetector:
             self._cache.clear()
         self._cache[cache_key] = matched
         return matched
+
+    def is_explicit_deck_tutor(self, source_cid: str) -> bool:
+        """Returns True if source_cid explicitly draws, tutors, or buffs specific cards from the deck."""
+        if not source_cid or not self.card_db:
+            return False
+        sinfo = self.card_db.get_by_id(source_cid) or {}
+        stext = self._clean_text(sinfo.get("text", ""))
+        if not stext:
+            return False
+        if "from your deck" in stext or "in your deck" in stext or "dredge" in stext:
+            return True
+        if re.search(r'\bdraw (?:a|an|your|two|three|\d+)\b', stext):
+            # Generic "draw a card" / "draw 2 cards" is not a selective tutor
+            if re.search(r'\bdraw (?:a|an|\d+|two|three) cards?\b', stext) and not any(
+                w in stext for w in (list(TRIBES.keys()) + list(SPELL_SCHOOLS.keys()) + [
+                    "minion", "spell", "weapon", "secret", "location", "hero", "legendary",
+                    "deathrattle", "taunt", "rush", "battlecry", "divine shield", "reborn",
+                    "lifesteal", "combo", "outcast", "-cost", "-attack", "highest", "lowest"
+                ])
+            ):
+                return False
+            return True
+        return False
+
+    def build_discover_deck_impact(self, source_cid: str, deck_cards: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """
+        Builds a CardImpactPopup payload showing which remaining cards in the player's deck
+        are affected / drawn / synergized by hovering a Discover choice card.
+        """
+        if not source_cid or not self.card_db:
+            return None
+        remaining = [
+            c for c in (deck_cards or [])
+            if c.get("card_id") and not c.get("is_drawn", False) and int(c.get("count", 0) or 0) > 0
+        ]
+        cand_cids = [c["card_id"] for c in remaining]
+        matched_cids = self.find_synergies(source_cid, cand_cids, include_self_copy=False)
+        is_tutor = self.is_explicit_deck_tutor(source_cid)
+        if not matched_cids and not is_tutor:
+            return None
+
+        sinfo = self.card_db.get_by_id(source_cid) or {}
+        sname = sinfo.get("name", source_cid)
+        matched_rows = [c for c in remaining if c["card_id"] in matched_cids]
+        total_cnt = sum(int(c.get("count", 1) or 1) for c in matched_rows)
+        cards_out = []
+        for c in matched_rows:
+            cnt = int(c.get("count", 1) or 1)
+            prob = round((cnt / total_cnt) * 100.0, 1) if total_cnt > 0 else 0.0
+            cards_out.append({
+                "card_id": c["card_id"],
+                "name": c.get("name", c["card_id"]),
+                "cost": int(c.get("cost", 0) or 0),
+                "count": cnt,
+                "prob": prob,
+            })
+        cards_out.sort(key=lambda x: (x["cost"], x["name"]))
+        return {
+            "type": "DISCOVER_DECK_TARGETS",
+            "title": f"🎯 {sname}",
+            "subtitle": "Deck Targets / Draw Pool" if is_tutor else "Deck Synergies",
+            "total_count": total_cnt,
+            "cards": cards_out,
+            "empty_msg": "No matching cards left in your deck.",
+        }
