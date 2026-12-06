@@ -381,6 +381,102 @@
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
       display: none;
     }
+    .fb-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 950;
+      padding: 16px;
+    }
+    .fb-backdrop.open { display: flex; }
+    .fb-modal {
+      width: 100%;
+      max-width: 580px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: #0f172a;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .fb-head { display: flex; justify-content: space-between; align-items: center; }
+    .fb-cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .fb-cat-btn {
+      padding: 8px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.75);
+      color: var(--text-muted);
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s ease;
+    }
+    .fb-cat-btn.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: rgba(56, 189, 248, 0.65);
+      color: #f8fafc;
+    }
+    .fb-dropzone {
+      border: 1.5px dashed rgba(148, 163, 184, 0.38);
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+      background: rgba(15, 23, 42, 0.6);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .fb-dropzone.dragover {
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.1);
+    }
+    .fb-preview-wrap {
+      display: none;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .fb-preview-wrap img {
+      width: 72px;
+      height: 52px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+    }
+    .fb-result {
+      display: none;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      line-height: 1.45;
+    }
+    .fb-result.ok {
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.5);
+      color: #d1fae5;
+    }
+    .fb-result.gh {
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+    .fb-result.err {
+      background: rgba(239, 68, 68, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.5);
+      color: #fee2e2;
+    }
   </style>
 </head>
 <body>
@@ -391,6 +487,10 @@
       <span class="brand-badge" data-i18n="stats.title">Analytics & Live Meta Dashboard</span>
     </div>
     <div class="top-actions">
+      <button id="btnOpenFeedback" class="btn" style="border-color:rgba(248,113,113,0.45);background:rgba(239,68,68,0.14);color:#fecaca;">
+        <span>🐛</span>
+        <span>Report / Feedback</span>
+      </button>
       <button id="btnExportStats" class="btn btn-gold">
         <span>📤</span>
         <span data-i18n="stats.export_json">Export Stats JSON</span>
@@ -802,6 +902,65 @@
 
   <img id="hoverPreview" alt="" />
   <div id="toastBanner"></div>
+
+  <!-- REPORT / FEEDBACK MODAL -->
+  <div id="feedbackBackdrop" class="fb-backdrop" role="dialog" aria-modal="true" aria-labelledby="fbModalTitle">
+    <div class="fb-modal">
+      <div class="fb-head">
+        <div>
+          <div id="fbModalTitle" style="font-size:16px;font-weight:800;">🐛 Report Bug / Feature Request</div>
+          <div id="fbDeliveryHint" style="font-size:11px;color:var(--text-muted);margin-top:2px;">Send bugs, missing cards, or feature ideas directly with screenshots.</div>
+        </div>
+        <button id="btnCloseFeedback" class="btn btn-sm" style="padding:4px 9px;">✕</button>
+      </div>
+
+      <div class="fb-cats" id="fbCategoryBar">
+        <button type="button" class="fb-cat-btn active" data-cat="bug">🐛 Bug / Hata</button>
+        <button type="button" class="fb-cat-btn" data-cat="feature">✨ Feature / İstek</button>
+        <button type="button" class="fb-cat-btn" data-cat="missing">🃏 Missing / Eksik</button>
+        <button type="button" class="fb-cat-btn" data-cat="other">💬 Feedback</button>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <input id="fbTitleInput" class="ctrl-input" type="text" maxlength="160" placeholder="Short title (e.g. Overdrawn card showed wrong name)" />
+        <textarea id="fbDescInput" class="ctrl-input" rows="4" maxlength="4000" style="resize:vertical;font-family:inherit;line-height:1.4;" placeholder="Describe what happened, steps to reproduce, or the feature you would like..."></textarea>
+        <input id="fbContactInput" class="ctrl-input" type="text" maxlength="120" placeholder="Optional: Discord username or email (if you want a reply)" />
+      </div>
+
+      <div>
+        <div id="fbDropzone" class="fb-dropzone">
+          <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">🖼️ Attach Screenshot (Click, Drag & Drop, or press Ctrl+V)</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">PNG, JPG, WEBP — max 5 MB</div>
+          <input id="fbFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+        </div>
+        <div id="fbPreviewWrap" class="fb-preview-wrap" style="margin-top:8px;">
+          <img id="fbPreviewImg" alt="Screenshot preview" />
+          <div style="flex:1;min-width:0;">
+            <div id="fbPreviewName" style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+            <div id="fbPreviewSize" style="font-size:11px;color:var(--text-muted);"></div>
+          </div>
+          <button type="button" id="btnRemoveFbImg" class="btn btn-sm">✕ Remove</button>
+        </div>
+      </div>
+
+      <label style="display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:var(--text-muted);cursor:pointer;">
+        <input type="checkbox" id="chkFbDiagnostics" checked style="margin-top:2px;" />
+        <span>
+          Include anonymous system info (<span id="fbDiagPreview">Topstone version, Windows OS, locale</span> — never collects BattleTags or local paths)
+        </span>
+      </label>
+
+      <div id="fbResultBox" class="fb-result"></div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:2px;">
+        <span id="fbHistoryCount" style="font-size:11px;color:var(--text-muted);"></span>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="btnCancelFeedback" class="btn">Cancel</button>
+          <button type="button" id="btnSubmitFeedback" class="btn btn-primary">🚀 Send Report</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     const CLASS_COLORS = {
@@ -1908,6 +2067,180 @@
       });
       document.getElementById("histSortFilter").value = "NEWEST";
       renderHistory();
+    });
+
+    // ==================== REPORT / FEEDBACK MODAL ====================
+    let fbCategory = "bug";
+    let fbImageB64 = "";
+    let fbImageName = "";
+
+    function resetFbImage() {
+      fbImageB64 = "";
+      fbImageName = "";
+      document.getElementById("fbFileInput").value = "";
+      document.getElementById("fbPreviewWrap").style.display = "none";
+      document.getElementById("fbPreviewImg").src = "";
+    }
+
+    function loadFbImageFile(file) {
+      if (!file) return;
+      if (!file.type || !file.type.startsWith("image/")) {
+        showToast("⚠️ Please select an image file (PNG, JPG, WEBP).");
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        showToast("⚠️ Screenshot must be smaller than 5 MB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        fbImageB64 = String(reader.result || "");
+        fbImageName = file.name || "screenshot.png";
+        document.getElementById("fbPreviewImg").src = fbImageB64;
+        document.getElementById("fbPreviewName").textContent = fbImageName;
+        document.getElementById("fbPreviewSize").textContent = `${(file.size / 1024).toFixed(1)} KB`;
+        document.getElementById("fbPreviewWrap").style.display = "flex";
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function openFeedbackModal() {
+      document.getElementById("feedbackBackdrop").classList.add("open");
+      const resBox = document.getElementById("fbResultBox");
+      resBox.style.display = "none";
+      resBox.innerHTML = "";
+      try {
+        const res = await fetch("/api/feedback/status");
+        const st = await res.json();
+        const hint = document.getElementById("fbDeliveryHint");
+        if (st.direct_enabled) {
+          hint.textContent = "Direct delivery active — your report & screenshot are sent in 1 click (no login needed).";
+        } else {
+          hint.textContent = "Hybrid delivery — prepares a pre-filled report & GitHub Issue (with your diagnostics & screenshot).";
+        }
+        const d = st.diagnostics || {};
+        const dTxt = [d.app_version, d.os, d.locale].filter(Boolean).join(" • ");
+        if (dTxt) document.getElementById("fbDiagPreview").textContent = dTxt;
+        document.getElementById("fbHistoryCount").textContent =
+          st.submitted_count ? `Saved reports on this PC: ${st.submitted_count}` : "";
+      } catch (_) {}
+    }
+
+    function closeFeedbackModal() {
+      document.getElementById("feedbackBackdrop").classList.remove("open");
+    }
+
+    document.getElementById("btnOpenFeedback").addEventListener("click", openFeedbackModal);
+    document.getElementById("btnCloseFeedback").addEventListener("click", closeFeedbackModal);
+    document.getElementById("btnCancelFeedback").addEventListener("click", closeFeedbackModal);
+    document.getElementById("feedbackBackdrop").addEventListener("click", e => {
+      if (e.target === e.currentTarget) closeFeedbackModal();
+    });
+
+    document.querySelectorAll("#fbCategoryBar .fb-cat-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        fbCategory = btn.dataset.cat || "bug";
+        document.querySelectorAll("#fbCategoryBar .fb-cat-btn").forEach(b => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    const fbDrop = document.getElementById("fbDropzone");
+    const fbFile = document.getElementById("fbFileInput");
+    fbDrop.addEventListener("click", () => fbFile.click());
+    fbFile.addEventListener("change", e => {
+      if (e.target.files && e.target.files[0]) loadFbImageFile(e.target.files[0]);
+    });
+    fbDrop.addEventListener("dragover", e => { e.preventDefault(); fbDrop.classList.add("dragover"); });
+    fbDrop.addEventListener("dragleave", () => fbDrop.classList.remove("dragover"));
+    fbDrop.addEventListener("drop", e => {
+      e.preventDefault();
+      fbDrop.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        loadFbImageFile(e.dataTransfer.files[0]);
+      }
+    });
+    document.addEventListener("paste", e => {
+      if (!document.getElementById("feedbackBackdrop").classList.contains("open")) return;
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith("image/")) {
+          const f = it.getAsFile();
+          if (f) loadFbImageFile(f);
+          break;
+        }
+      }
+    });
+    document.getElementById("btnRemoveFbImg").addEventListener("click", resetFbImage);
+
+    document.getElementById("btnSubmitFeedback").addEventListener("click", async () => {
+      const btn = document.getElementById("btnSubmitFeedback");
+      const resBox = document.getElementById("fbResultBox");
+      const title = (document.getElementById("fbTitleInput").value || "").trim();
+      const description = (document.getElementById("fbDescInput").value || "").trim();
+      const contact = (document.getElementById("fbContactInput").value || "").trim();
+      const include_diagnostics = document.getElementById("chkFbDiagnostics").checked;
+
+      if (title.length < 3 || description.length < 5) {
+        resBox.className = "fb-result err";
+        resBox.textContent = "⚠️ Please fill in both a short title (3+ chars) and description (5+ chars).";
+        resBox.style.display = "block";
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "⏳ Sending...";
+      try {
+        const resp = await fetch("/api/feedback/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            category: fbCategory,
+            title,
+            description,
+            contact,
+            include_diagnostics,
+            image_b64: fbImageB64,
+            image_name: fbImageName,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          resBox.className = "fb-result err";
+          resBox.textContent = `⚠️ ${data.error || "Could not submit report."}`;
+          resBox.style.display = "block";
+          return;
+        }
+        if (data.delivery_mode === "direct") {
+          resBox.className = "fb-result ok";
+          resBox.innerHTML = `<strong>✅ Report sent directly!</strong> (ID: <code>${esc(data.report_id)}</code>)<br/>Thank you for helping improve Topstone.`;
+          resBox.style.display = "block";
+          document.getElementById("fbTitleInput").value = "";
+          document.getElementById("fbDescInput").value = "";
+          resetFbImage();
+          showToast("✅ Feedback report sent!");
+        } else {
+          const imgNote = data.saved_screenshot
+            ? `<div style="margin-top:4px;font-size:11.5px;opacity:0.9;">📎 Screenshot saved locally — just press <strong>Ctrl+V</strong> inside the GitHub Issue box to attach it.</div>`
+            : "";
+          resBox.className = "fb-result gh";
+          resBox.innerHTML = `
+            <div><strong>✅ Report prepared!</strong> Click below to submit on Topstone GitHub Issues (pre-filled with your details & diagnostics):</div>
+            ${imgNote}
+            <div style="margin-top:10px;">
+              <a href="${esc(data.github_issue_url)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">🚀 Open Pre-Filled GitHub Issue ↗</a>
+            </div>
+          `;
+          resBox.style.display = "block";
+          showToast("✅ Report saved — click to open GitHub Issue!");
+        }
+      } catch (err) {
+        resBox.className = "fb-result err";
+        resBox.textContent = "⚠️ Network/local server error while sending report.";
+        resBox.style.display = "block";
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🚀 Send Report";
+      }
     });
 
     loadTranslations().finally(() => {

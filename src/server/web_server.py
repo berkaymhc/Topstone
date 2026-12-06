@@ -75,6 +75,21 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/feedback/status":
+                fm = getattr(game_state, "feedback_mgr", None)
+                if fm is None:
+                    from src.engine.feedback_manager import FeedbackManager
+                    fm = FeedbackManager()
+                    game_state.feedback_mgr = fm
+                payload = fm.get_status()
+                payload["diagnostics"] = fm.get_system_diagnostics(game_state)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/api/collection/export":
                 cm = getattr(game_state, "collection_mgr", None)
                 payload = cm.export_collection_json() if cm else {"owned": {}, "last_sync": 0}
@@ -601,6 +616,42 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/feedback/submit":
+                data, err = self._read_json_body(max_bytes=8_500_000)
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
+                try:
+                    fm = getattr(game_state, "feedback_mgr", None)
+                    if fm is None:
+                        from src.engine.feedback_manager import FeedbackManager
+                        fm = FeedbackManager()
+                        game_state.feedback_mgr = fm
+                    result = fm.submit_report(
+                        category=data.get("category", "bug"),
+                        title=data.get("title", ""),
+                        description=data.get("description", ""),
+                        contact=data.get("contact", ""),
+                        include_diagnostics=bool(data.get("include_diagnostics", True)),
+                        image_b64=data.get("image_b64", ""),
+                        image_name=data.get("image_name", ""),
+                        game_state=game_state,
+                    )
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
+                except Exception as e:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": str(e)}, ensure_ascii=False).encode("utf-8"))
                 return
 
         def log_message(self, format, *args):

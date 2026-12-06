@@ -36,11 +36,13 @@ class GameState:
         self.stats_mgr = StatsManager(card_db=card_db)
         self.quests_mgr = QuestsManager()
         from src.engine.collection_manager import CollectionManager
+        from src.engine.feedback_manager import FeedbackManager
         from src.engine.replay_recorder import ReplayRecorder
         from src.engine.telemetry import TelemetryManager
         from src.engine.threat_advisor import OpponentThreatAdvisor
         from src.meta.live_meta import LiveMetaClient
         self.collection_mgr = CollectionManager(card_db)
+        self.feedback_mgr = FeedbackManager()
         self.live_meta_client = LiveMetaClient(card_db)
         self.threat_advisor = OpponentThreatAdvisor(card_db)
         self.replay_recorder = ReplayRecorder()
