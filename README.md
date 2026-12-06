@@ -1,4 +1,4 @@
-# Topstone — Next-Generation Hearthstone Deck Tracker, Analytics & AI Coach
+# Topstone — Next-Generation Hearthstone Deck Tracker & Live Meta Companion
 
 ![Topstone Banner](assets/topstone_logo.png)
 
@@ -29,10 +29,10 @@ Topstone automatically runs a local HTTP/SSE server (`http://127.0.0.1:5878`), a
 ### 3. OBS Streamer Studio (`/obs` & `/obs-studio`)
 - **Live OBS Studio Configurator (`/obs-studio`):** Configure single-panel (`deck` / `opponent`) or dual-panel (`both`) transparent overlays, 5 OBS themes, scale, compact mode, custom streamer badge, and auto-hide outside matches, then copy your OBS Browser Source URL with one click.
 
-### 4. Multi-Language Support (15 Battle.net Locales), Mechanics & AI Coach
+### 4. Multi-Language Support (15 Battle.net Locales), Mechanics & Privacy-First Telemetry
 - **15 Battle.net Locales:** Full localization across `enUS` (default), `enGB`, `deDE`, `esES`, `esMX`, `frFR`, `itIT`, `jaJP`, `koKR`, `plPL`, `ptBR`, `ruRU`, `thTH`, `zhCN`, and `zhTW` with automatic client language detection.
 - **Mechanic & Pool Counters:** C'Thun, Rafaam, Starship, Deathrattle/Resurrect/Reborn pools, live draw probabilities, and content-hashed (SHA-256) persistent deck winrates that survive deck renames.
-- **Grandmaster AI Coach & Anonymous Telemetry:** Optional OpenRouter AI Coach (`DeepSeek` / `GPT-4o`) and privacy-first anonymous community telemetry (never collects BattleTags or local file paths; can be disabled anytime in `/stats`).
+- **Anonymous Community Telemetry:** Privacy-first anonymous deck/winrate summaries (never collects BattleTags or local file paths; toggle ON/OFF anytime in `/stats`).
 
 ---
 
@@ -66,7 +66,7 @@ deck-tracker/
 ├── scripts/                 # PyInstaller builder (build_exe.py) and 1-click GUI installer
 ├── src/
 │   ├── cards/               # HearthstoneJSON card DB, render/tile image cache & deckstring parser
-│   ├── engine/              # GameState, ReplayRecorder, StatsManager, CollectionManager, Synergy, ThreatAdvisor, AI
+│   ├── engine/              # GameState, ReplayRecorder, StatsManager, CollectionManager, Synergy, ThreatAdvisor
 │   ├── meta/                # MulliganAdvisor and ArchetypePredictor (Standard/Wild live sync)
 │   ├── overlay/             # Transparent PySide6 Direct-HUD & Windows System Tray
 │   ├── parsers/             # Power.log, Decks.log, LoadingScreen.log tailer & parsers
