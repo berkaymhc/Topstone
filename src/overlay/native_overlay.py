@@ -540,16 +540,21 @@ class CardPreviewPopup(QWidget):
         screen = QApplication.primaryScreen()
         screen_geo = screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
         
-        if side == "left":
-            x = item_global_pos.x() - self.width() - 8
-            if x < screen_geo.left():
-                x = item_global_pos.x() + item_w + 8
+        if item_global_pos.y() < screen_geo.top() + 140:
+            # Top-of-screen opponent hand badges: anchor cleanly BELOW the badge so hand cards stay unobstructed
+            x = item_global_pos.x() + (item_w // 2) - (self.width() // 2)
+            x = max(screen_geo.left() + 8, min(x, screen_geo.right() - self.width() - 8))
+            y = item_global_pos.y() + item_h + 10
         else:
-            x = item_global_pos.x() + item_w + 8
-            if x + self.width() > screen_geo.right():
+            if side == "left":
                 x = item_global_pos.x() - self.width() - 8
-                
-        y = item_global_pos.y() - 50
+                if x < screen_geo.left():
+                    x = item_global_pos.x() + item_w + 8
+            else:
+                x = item_global_pos.x() + item_w + 8
+                if x + self.width() > screen_geo.right():
+                    x = item_global_pos.x() - self.width() - 8
+            y = item_global_pos.y() - 50
         y = max(screen_geo.top() + 10, min(y, screen_geo.bottom() - self.height() - 10))
         
         self.move(x, y)
@@ -2521,12 +2526,28 @@ class OpponentHandScreenOverlay(QWidget):
             bw.deleteLater()
         self.badge_widgets.clear()
 
-        cx = overlay_w / 2.0
-        spacing = min(48.0 * (game_h / 1080.0), (overlay_w * 0.44) / max(n_cards, 1))
+        # Hearthstone's opponent hand fan sits slightly left of 16:9 board center (~48.0%)
+        # with wider card spacing for smaller hands and outer cards curving slightly UPWARD.
+        scale = game_h / 1080.0
+        cx = (game_x + game_w * 0.480) - overlay_x
+        spacing_table = {
+            1: 0.0,
+            2: 86.0,
+            3: 82.0,
+            4: 75.0,
+            5: 67.0,
+            6: 59.0,
+            7: 52.0,
+            8: 46.0,
+            9: 41.0,
+            10: 37.0,
+        }
+        base_spacing = spacing_table.get(n_cards, max(32.0, 370.0 / max(n_cards, 1)))
+        spacing = base_spacing * scale
         total_span = (n_cards - 1) * spacing
         start_x = cx - (total_span / 2.0)
-        
-        badge_size = max(22, min(32, int(28.0 * (game_h / 1080.0) * 1.12)))
+
+        badge_size = max(24, min(34, int(30.0 * scale)))
         mask_region = QRegion()
 
         for i, card in enumerate(hand_cards):
@@ -2539,9 +2560,11 @@ class OpponentHandScreenOverlay(QWidget):
                 continue
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
-            norm_i = (i - (n_cards - 1) / 2.0) / max(n_cards / 2.0, 1.0)
-            arc_offset = int((norm_i ** 2) * (8.0 * (game_h / 1080.0)))
-            by = int(overlay_h * 0.28) + arc_offset
+            norm_i = (i - (n_cards - 1) / 2.0) / max((n_cards - 1) / 2.0, 1.0) if n_cards > 1 else 0.0
+            # Center cards hang lower along the opponent's fan; outer cards angle upward
+            arc_lift = int((norm_i ** 2) * (11.0 * scale))
+            by = int(overlay_h * 0.43) - arc_lift
+            by = max(4, min(overlay_h - badge_size - 2, by))
 
             badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size)
             badge.setGeometry(bx, by, badge_size, badge_size)

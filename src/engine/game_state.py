@@ -625,10 +625,11 @@ class GameState:
         "UNG_018": ("UNG_809t1", False),          # Flame Geyser -> Flame Elemental
         "EX1_014": ("EX1_014t", False),           # King Mukla -> Bananas
         "CORE_EX1_014": ("EX1_014t", False),
+        "CAP_107": ("CAP_107t", False),           # Cannonmaster -> Cannoneer
     }
 
     _NON_DETERMINISTIC_TERMS = (
-        "random", "discover", "assemble", "dark gift", "from another class",
+        "discover", "assemble", "dark gift", "from another class",
         "from the past", "from your opponent", "from their", "copy of a",
         "duplicate all", "choose a playable", "choose a minion", "choose a spell",
         "choose one", "overdrawn cards", "a spell that costs", "a minion that costs",
@@ -636,6 +637,19 @@ class GameState:
         "a murloc", "a pirate", "an elemental", "a naga", "an undead", "a totem",
         "any class", "your class", "outcast card", "frost rune", "legendary",
     )
+
+    @classmethod
+    def _is_random_card_generator(cls, lower_text: str) -> bool:
+        """True only when the card generates a RANDOM card (not when a deterministic token deals random damage)."""
+        if re.search(
+            r"\b(?:get|add|give(?:\s+your\s+opponent|\s+each\s+player|\s+both\s+players)?|gain)\s+"
+            r"(?:a|an|two|three|\d+)?\s*(?:temporary\s+|extra\s+)?random\b",
+            lower_text,
+        ):
+            return True
+        if re.search(r"\brandom\s+(?:card|spell|minion|weapon|secret|location|hero|beast|dragon|mech|pirate|demon|murloc|elemental|naga|undead|totem|legendary|class|temporary|dark\s+gift)\b", lower_text):
+            return True
+        return False
 
     def resolve_deterministic_created_card(self, creator_cid: str = "", creator_name: str = "") -> tuple:
         """
@@ -672,7 +686,7 @@ class GameState:
                 if lower:
                     # 1. Deterministic Coin creators
                     if (
-                        "random" not in lower
+                        not self._is_random_card_generator(lower)
                         and "discover" not in lower
                         and (
                             re.search(r"\b(?:get|add|gain|give .*?|transform .*? into)\s+(?:a|an|two|three|\d+)?\s*(?:lucky\s+)?coins?\b", lower)
@@ -680,7 +694,10 @@ class GameState:
                         )
                     ):
                         result = ("GAME_005", True)
-                    elif not any(term in lower for term in self._NON_DETERMINISTIC_TERMS):
+                    elif (
+                        not self._is_random_card_generator(lower)
+                        and not any(term in lower for term in self._NON_DETERMINISTIC_TERMS)
+                    ):
                         # 2. Self-return / self-copy creators
                         cname = (cinfo.get("name") or "").strip()
                         last_word = cname.split()[-1].lower() if cname else ""
@@ -691,12 +708,12 @@ class GameState:
                         ):
                             result = (cid, False)
                         else:
-                            # 3. Explicitly named card in text
+                            # 3. Explicitly named card in text (handles stats like "Get a 1/1 Cannoneer that...")
                             for pat in (
                                 r"(?:add|get|give)\s+(?:your opponent\s+|each player\s+|both players\s+)?(?:an?|two|three|\d+)?\s*'([^']{3,35})'",
-                                r"\bget\s+(?:an?|two|three|\d+)\s+(?:[a-z]+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|\s+to\b|\s+spells?\b|\s+cards?\b)",
-                                r"\badd\s+(?:an?|two|three|\d+)\s+([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})\s+to\s+(?:your|their|each player's|your opponent's)\s+hand\b",
-                                r"\bgive\s+(?:your opponent|each player|both players)\s+(?:an?|two|three|\d+)\s+([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|$)",
+                                r"\bget\s+(?:an?|two|three|\d+)\s+(?:\d+/\d+\s+)?(?:[a-z]+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|\s+that\b|\s+with\b|\s+to\b|\s+spells?\b|\s+cards?\b|$)",
+                                r"\badd\s+(?:an?|two|three|\d+)\s+(?:\d+/\d+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})\s+to\s+(?:your|their|each player's|your opponent's)\s+hand\b",
+                                r"\bgive\s+(?:your opponent|each player|both players)\s+(?:an?|two|three|\d+)\s+(?:\d+/\d+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|\s+that\b|\s+with\b|$)",
                             ):
                                 m = re.search(pat, clean_text)
                                 if m:

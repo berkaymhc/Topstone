@@ -8,7 +8,7 @@ import urllib.request
 import zipfile
 from typing import Any, Callable, Dict, Optional
 
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 DEFAULT_GITHUB_REPO = "berkaymhc/Topstone-Releases"
 
 

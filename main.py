@@ -10,16 +10,17 @@ try:
 except Exception:
     pass
 
-# Lightweight --wait-for-hearthstone mode: waits at ~0% CPU BEFORE loading PySide6/CardDB
-if "--wait-for-hearthstone" in sys.argv[1:]:
-    from src.utils.autostart import wait_until_hearthstone_runs
-    if not wait_until_hearthstone_runs():
-        sys.exit(0)
+# Lightweight --wait-for-hearthstone & single-instance guard:
+# MUST run only when executed as entry point (__main__), never when imported by StatsManager!
+if __name__ == "__main__":
+    if "--wait-for-hearthstone" in sys.argv[1:]:
+        from src.utils.autostart import wait_until_hearthstone_runs
+        if not wait_until_hearthstone_runs():
+            sys.exit(0)
 
-# Single-instance guard so multiple Topstone windows never pile up
-from src.utils.autostart import acquire_main_instance_mutex
-if not acquire_main_instance_mutex():
-    sys.exit(0)
+    from src.utils.autostart import acquire_main_instance_mutex
+    if not acquire_main_instance_mutex():
+        sys.exit(0)
 
 from src.cards.fetcher import CardDatabase
 from src.cards.deckstrings import parse_deckstring
