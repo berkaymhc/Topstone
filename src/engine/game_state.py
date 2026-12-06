@@ -1514,6 +1514,12 @@ class GameState:
                 self.initial_deck[cid] = count
                 self.remaining_deck[cid] = count
 
+            if self.initial_deck and hasattr(self, "collection_mgr") and self.collection_mgr:
+                try:
+                    self.collection_mgr.mark_cards_owned(dict(self.initial_deck))
+                except Exception:
+                    pass
+
             if self.game_status != "IN_GAME":
                 self.friendly_deck_count = None
                 self.friendly_hand_count = None

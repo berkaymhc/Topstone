@@ -87,11 +87,14 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
 
             elif path_only == "/api/collection":
                 cm = getattr(game_state, "collection_mgr", None)
-                if cm and cm.get_summary().get("unique_cards", 0) == 0:
+                if cm:
                     try:
-                        from src.utils.paths import detect_hearthstone_logs_path
                         decks = get_recent_decks_func() or []
-                        cm.sync_from_all_logs(detect_hearthstone_logs_path(), extra_decks=decks)
+                        if cm.get_summary().get("unique_cards", 0) == 0:
+                            from src.utils.paths import detect_hearthstone_logs_path
+                            cm.sync_from_all_logs(detect_hearthstone_logs_path(), extra_decks=decks)
+                        elif decks:
+                            cm.sync_from_decks(decks)
                     except Exception:
                         pass
                 payload = cm.get_summary() if cm else {"unique_cards": 0, "total_copies": 0, "last_sync": 0}
