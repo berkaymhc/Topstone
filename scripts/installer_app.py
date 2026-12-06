@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox
 import zipfile
 
 APP_NAME = "Topstone"
-APP_VERSION = "1.3.7"
+APP_VERSION = "1.3.8"
 APP_PUBLISHER = "Topstone"
 
 
@@ -89,13 +89,16 @@ def _register_uninstaller(install_dir: str, exe_path: str, icon_path: str) -> No
     with open(uninstall_cmd, "w", encoding="utf-8") as f:
         f.write(
             "@echo off\n"
+            "echo Uninstalling Topstone...\n"
             "taskkill /F /IM Topstone.exe >nul 2>&1\n"
-            "timeout /t 1 /nobreak >nul\n"
-            f'del /Q "{desktop_lnk}" >nul 2>&1\n'
-            f'del /Q "{start_lnk}" >nul 2>&1\n'
+            "ping 127.0.0.1 -n 2 >nul\n"
+            f'del /F /Q "{desktop_lnk}" >nul 2>&1\n'
+            f'del /F /Q "{start_lnk}" >nul 2>&1\n'
             f'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "{APP_NAME}" /f >nul 2>&1\n'
             f'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{APP_NAME}" /f >nul 2>&1\n'
-            f'start "" /b cmd /c "timeout /t 2 /nobreak >nul & rmdir /S /Q ""{install_dir}"""\n'
+            f'del /F /Q "{exe_path}" >nul 2>&1\n'
+            f'rmdir /S /Q "{os.path.join(install_dir, "_internal")}" >nul 2>&1\n'
+            f'start "" /b cmd /c "ping 127.0.0.1 -n 3 >nul & del /F /Q "{uninstall_cmd}" >nul 2>&1 & rmdir "{install_dir}" >nul 2>&1"\n'
         )
     try:
         import winreg
@@ -476,6 +479,16 @@ class InstallerGUI:
     def _browse_folder(self):
         chosen = filedialog.askdirectory(initialdir=self.dir_var.get() or _default_install_dir(), title="Select Topstone Install Folder")
         if chosen:
+            chosen = os.path.normpath(chosen)
+            # If user selects a non-empty general folder (e.g. Downloads/Desktop) without Topstone.exe,
+            # place Topstone inside a clean subfolder so uninstall never mixes with personal files.
+            if (
+                os.path.basename(chosen).lower() != APP_NAME.lower()
+                and os.path.isdir(chosen)
+                and not os.path.exists(os.path.join(chosen, "Topstone.exe"))
+                and any(True for _ in os.scandir(chosen))
+            ):
+                chosen = os.path.join(chosen, APP_NAME)
             self.dir_var.set(chosen)
 
     def _set_progress(self, pct: int, msg: str):

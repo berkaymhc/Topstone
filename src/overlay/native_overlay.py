@@ -6089,6 +6089,12 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         app.quit()
 
     def _exit_app():
+        try:
+            from src.utils.autostart import is_auto_launch_with_hs_enabled, spawn_hearthstone_waiter
+            if is_auto_launch_with_hs_enabled():
+                spawn_hearthstone_waiter(wait_next=True)
+        except Exception:
+            pass
         tray.hide()
         app.quit()
 

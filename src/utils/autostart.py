@@ -44,21 +44,22 @@ def _resolve_target_command(exe_path: Optional[str] = None) -> str:
     return f'"{runner}" "{main_py}" --wait-for-hearthstone'
 
 
-def spawn_hearthstone_waiter(exe_path: Optional[str] = None) -> bool:
+def spawn_hearthstone_waiter(exe_path: Optional[str] = None, wait_next: bool = False) -> bool:
     """Spawns a detached lightweight --wait-for-hearthstone background watcher for the current session."""
+    extra_args = ["--wait-for-hearthstone"] + (["--wait-next"] if wait_next else [])
     try:
         if exe_path:
-            cmd = [os.path.abspath(exe_path), "--wait-for-hearthstone"]
+            cmd = [os.path.abspath(exe_path)] + extra_args
             cwd = os.path.dirname(os.path.abspath(exe_path))
         elif getattr(sys, "frozen", False):
-            cmd = [os.path.abspath(sys.executable), "--wait-for-hearthstone"]
+            cmd = [os.path.abspath(sys.executable)] + extra_args
             cwd = os.path.dirname(os.path.abspath(sys.executable))
         else:
             py_exe = sys.executable
             pyw_exe = os.path.join(os.path.dirname(py_exe), "pythonw.exe")
             runner = pyw_exe if os.path.exists(pyw_exe) else py_exe
             root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-            cmd = [runner, os.path.join(root_dir, "main.py"), "--wait-for-hearthstone"]
+            cmd = [runner, os.path.join(root_dir, "main.py")] + extra_args
             cwd = root_dir
         creationflags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
         subprocess.Popen(cmd, cwd=cwd, creationflags=creationflags, close_fds=True)
@@ -168,10 +169,12 @@ def _is_main_topstone_running() -> bool:
     return False
 
 
-def wait_until_hearthstone_runs(poll_interval: float = 2.0) -> bool:
+def wait_until_hearthstone_runs(poll_interval: float = 2.0, wait_next: bool = False) -> bool:
     """
     Ultra-lightweight background waiter (runs BEFORE importing PySide6/CardDB).
     Waits at ~0% CPU until Hearthstone.exe appears, then returns True so main.py boots.
+    If wait_next=True and Hearthstone is already running, waits for Hearthstone to close first
+    before triggering on the next launch.
     Returns False if another waiter or main Topstone instance is already active.
     """
     if os.name != "nt":
@@ -186,8 +189,14 @@ def wait_until_hearthstone_runs(poll_interval: float = 2.0) -> bool:
                 kernel32.CloseHandle(waiter_handle)
             return False
 
-        # Brief grace period in case we were just spawned right before a main instance closed
-        time.sleep(0.6)
+        # Brief grace period so a just-exiting main Topstone instance finishes releasing its mutex
+        time.sleep(1.5)
+
+        if wait_next and _is_hearthstone_running():
+            while _is_hearthstone_running():
+                if _is_main_topstone_running():
+                    return False
+                time.sleep(max(1.0, float(poll_interval)))
 
         while True:
             if _is_main_topstone_running():

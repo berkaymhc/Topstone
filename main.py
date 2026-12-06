@@ -15,7 +15,8 @@ except Exception:
 if __name__ == "__main__":
     if "--wait-for-hearthstone" in sys.argv[1:]:
         from src.utils.autostart import wait_until_hearthstone_runs
-        if not wait_until_hearthstone_runs():
+        wait_next = "--wait-next" in sys.argv[1:]
+        if not wait_until_hearthstone_runs(wait_next=wait_next):
             sys.exit(0)
 
     from src.utils.autostart import acquire_main_instance_mutex
