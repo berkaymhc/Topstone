@@ -1732,8 +1732,8 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         self.deck_sub_lbl.setStyleSheet("color: #38bdf8; font-size: 10px; font-weight: 700; border: none; background: transparent;")
         h_layout.addWidget(self.deck_sub_lbl)
         
-        # Meta Alt Bilgi Çipleri (Top Legend Eşleşmesi)
-        self.chips_lbl = QLabel("Top Legend • vs All classes • Last patch\nCoin and Play • Community • Legend Data\nStandard - 142,507 games (Legend MMR)")
+        # Meta Alt Bilgi Çipleri (Canlı Topluluk Verisi)
+        self.chips_lbl = QLabel("Live Diamond+ • Last patch\nSyncing live community Mulligan stats...")
         self.chips_lbl.setStyleSheet("color: #94a3b8; font-size: 7.5px; font-weight: 500; border: none; background: transparent; line-height: 1.2;")
         h_layout.addWidget(self.chips_lbl)
         c_layout.addWidget(self.header_frame)
@@ -1809,7 +1809,7 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         main_layout.addWidget(self.container)
         self.last_overview_hash = None
 
-    def update_overview(self, deck_name: str, opp_class: str, overview_list: List[Dict[str, Any]]):
+    def update_overview(self, deck_name: str, opp_class: str, overview_list: List[Dict[str, Any]], mull_meta: Optional[Dict[str, Any]] = None):
         if not overview_list:
             return
             
@@ -1824,14 +1824,34 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         if not getattr(self, "_user_moved", False):
             self.setGeometry(wx + int(12 * (ww / 1920.0)), wy + int(wh * 0.08), w, h)
 
-        cur_hash = (deck_name, opp_class, tuple((c.get("card_id"), c.get("impact"), c.get("kept_pct")) for c in overview_list))
+        meta = mull_meta or {}
+        meta_sig = (meta.get("is_live"), meta.get("archetype_name"), meta.get("games"), meta.get("winrate"), meta.get("using_matchup"))
+        cur_hash = (deck_name, opp_class, meta_sig, tuple((c.get("card_id"), c.get("impact"), c.get("kept_pct")) for c in overview_list))
         if cur_hash == self.last_overview_hash and self.table_layout.count() > 0:
             return
             
         self.last_overview_hash = cur_hash
         self.deck_sub_lbl.setText(deck_name or "Custom Deck")
         cls_name = opp_class.capitalize() if opp_class and opp_class != "UNKNOWN" else "All classes"
-        self.chips_lbl.setText(f"Top Legend • vs {cls_name} • Last patch\nCoin and Play • Community • Legend Data\nStandard - 142,507 games (Legend MMR)")
+        if meta.get("is_live"):
+            arch_lbl = meta.get("archetype_name") or deck_name or "Meta Deck"
+            wr_lbl = f"{meta.get('winrate', 50.0):.1f}% WR"
+            g_cnt = int(meta.get("games", 0) or 0)
+            fmt_lbl = meta.get("format", "Standard")
+            rk_lbl = meta.get("rank", "Diamond+")
+            scope = f"vs {cls_name}" if meta.get("using_matchup") else "All matchups"
+            self.chips_lbl.setText(
+                f"● Live {rk_lbl} • {scope} • Last patch\n"
+                f"Matched: {arch_lbl} ({wr_lbl})\n"
+                f"{fmt_lbl} — {g_cnt:,} games (Live Hourly Data)"
+            )
+            self.chips_lbl.setStyleSheet("color: #7dd3fc; font-size: 7.5px; font-weight: 600; border: none; background: transparent; line-height: 1.2;")
+        else:
+            self.chips_lbl.setText(
+                f"Local Model • vs {cls_name}\n"
+                f"Custom / Unmatched Deck • Live stats unavailable"
+            )
+            self.chips_lbl.setStyleSheet("color: #94a3b8; font-size: 7.5px; font-weight: 500; border: none; background: transparent; line-height: 1.2;")
         
         while self.table_layout.count() > 0:
             it = self.table_layout.takeAt(0)
@@ -5703,7 +5723,8 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                 if mull_overview:
                     deck_name = state_dict.get("player", {}).get("deck_name", "Custom Deck")
                     opp_cls = state_dict.get("opponent", {}).get("hero", {}).get("class", "")
-                    deck_mull_overview.update_overview(deck_name, opp_cls, mull_overview)
+                    mull_meta = state_dict.get("mulligan_meta", {})
+                    deck_mull_overview.update_overview(deck_name, opp_cls, mull_overview, mull_meta=mull_meta)
                     if not deck_mull_overview.isVisible():
                         deck_mull_overview.show()
                         deck_mull_overview.raise_()

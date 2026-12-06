@@ -1523,6 +1523,14 @@ class GameState:
                 self.friendly_spells_cast.clear()
                 self.opponent_dead_minions.clear()
                 self.opponent_spells_cast.clear()
+
+            if self.initial_deck and hasattr(self, "mulligan_advisor") and hasattr(self.mulligan_advisor, "sync_live_mulligan_async"):
+                self.mulligan_advisor.sync_live_mulligan_async(
+                    dict(self.initial_deck),
+                    game_format=self.game_format,
+                    deckstring=self.deckstring,
+                    on_ready=self.notify,
+                )
                 self.deck_created_cards.clear()
                 self.player_hand.clear()
                 self.player_hand_cards.clear()
@@ -1961,17 +1969,27 @@ class GameState:
 
             mull_advice = []
             mull_overview = []
+            mull_meta: Dict[str, Any] = {}
             if self.mulligan_active:
                 opp_cls = self.opponent_hero.get("class", "")
+                deck_source = self.initial_deck if self.initial_deck else self.remaining_deck
+                if deck_source and hasattr(self.mulligan_advisor, "sync_live_mulligan_async"):
+                    self.mulligan_advisor.sync_live_mulligan_async(
+                        dict(deck_source),
+                        game_format=self.game_format,
+                        deckstring=self.deckstring,
+                        on_ready=self.notify,
+                    )
                 max_allowed = 4 if self.has_coin else 3
                 for idx, cid in enumerate(self.mulligan_cards[:max_allowed]):
                     if cid:
                         adv = self.mulligan_advisor.evaluate_card(cid, opp_cls, has_coin=self.has_coin)
                         adv["slot_idx"] = idx
                         mull_advice.append(adv)
-                deck_source = self.initial_deck if self.initial_deck else self.remaining_deck
                 if deck_source:
                     mull_overview = self.mulligan_advisor.get_deck_mulligan_overview(deck_source, opp_cls, has_coin=self.has_coin)
+                if hasattr(self.mulligan_advisor, "get_live_meta_info"):
+                    mull_meta = self.mulligan_advisor.get_live_meta_info(opp_cls)
 
             effective_deck_size = physical_deck if physical_deck is not None else total_remaining
 
@@ -2104,6 +2122,7 @@ class GameState:
                 "mulligan_active": self.mulligan_active,
                 "mulligan_advice": mull_advice,
                 "mulligan_overview": mull_overview,
+                "mulligan_meta": mull_meta,
                 "discover_active": self.discover_active,
                 "discover_advice": self.discover_advice,
                 "turn_advice": turn_advice,
