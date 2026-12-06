@@ -77,12 +77,42 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
 
             elif path_only == "/api/collection":
                 cm = getattr(game_state, "collection_mgr", None)
+                if cm and cm.get_summary().get("unique_cards", 0) == 0:
+                    try:
+                        decks = get_recent_decks_func() or []
+                        if decks:
+                            cm.sync_from_decks(decks)
+                    except Exception:
+                        pass
                 payload = cm.get_summary() if cm else {"unique_cards": 0, "total_copies": 0, "last_sync": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/collection/search":
+                query_str = self.path.split("?", 1)[1] if "?" in self.path else ""
+                q_txt = ""
+                owned_only = False
+                lim = 40
+                if query_str:
+                    from urllib.parse import parse_qs
+                    qs = parse_qs(query_str)
+                    q_txt = (qs.get("q") or [""])[0]
+                    owned_only = (qs.get("owned_only") or ["0"])[0] in ("1", "true", "True")
+                    try:
+                        lim = int((qs.get("limit") or ["40"])[0])
+                    except ValueError:
+                        lim = 40
+                cm = getattr(game_state, "collection_mgr", None)
+                items = cm.search_cards(query=q_txt, owned_only=owned_only, limit=lim) if cm else []
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps({"cards": items}, ensure_ascii=False).encode("utf-8"))
                 return
 
             elif path_only == "/replays" or path_only == "/replays.html":
@@ -103,6 +133,70 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 sm = getattr(game_state, "stats_mgr", None)
                 rec = getattr(game_state, "replay_recorder", None)
                 payload = sm.get_analytics_summary(replay_recorder=rec, deck_filter=deck_filter) if sm else {}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
+            elif path_only == "/api/meta/live":
+                query_str = self.path.split("?", 1)[1] if "?" in self.path else ""
+                from urllib.parse import parse_qs
+                qs = parse_qs(query_str) if query_str else {}
+                fmt = (qs.get("format") or ["standard"])[0]
+                rank = (qs.get("rank") or ["diamond"])[0]
+                tp = (qs.get("time") or ["last-patch"])[0]
+                cls_f = (qs.get("class") or ["ALL"])[0]
+                sort_by = (qs.get("sort") or ["winrate"])[0]
+                q_txt = (qs.get("q") or [""])[0]
+                refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "True")
+                try:
+                    min_games = int((qs.get("min_games") or ["200"])[0])
+                except ValueError:
+                    min_games = 200
+                try:
+                    min_wr = float((qs.get("min_wr") or ["0"])[0])
+                except ValueError:
+                    min_wr = 0.0
+                try:
+                    max_dust = int((qs.get("max_dust") or ["-1"])[0])
+                except ValueError:
+                    max_dust = -1
+                try:
+                    limit = int((qs.get("limit") or ["60"])[0])
+                except ValueError:
+                    limit = 60
+
+                cm = getattr(game_state, "collection_mgr", None)
+                if cm and cm.get_summary().get("unique_cards", 0) == 0:
+                    try:
+                        decks = get_recent_decks_func() or []
+                        if decks:
+                            cm.sync_from_decks(decks)
+                    except Exception:
+                        pass
+
+                lm = getattr(game_state, "live_meta_client", None)
+                ap = getattr(game_state, "archetype_predictor", None)
+                if lm:
+                    payload = lm.query_live_decks(
+                        game_format=fmt,
+                        rank=rank,
+                        time_period=tp,
+                        hero_class=cls_f,
+                        min_games=min_games,
+                        min_winrate=min_wr,
+                        max_dust=max_dust,
+                        sort_by=sort_by,
+                        search_query=q_txt,
+                        limit=limit,
+                        force_refresh=refresh,
+                        collection_mgr=cm,
+                        fallback_predictor=ap,
+                    )
+                else:
+                    payload = {"source": "unavailable", "decks": [], "total_matching": 0, "data_points": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
@@ -379,8 +473,11 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         raise RuntimeError("CollectionManager unavailable")
                     if data.get("deckstring"):
                         res = cm.analyze_deckstring(str(data["deckstring"]), deck_name=str(data.get("deck_name", "")))
+                        res["deckstring"] = str(data["deckstring"])
                     else:
                         res = cm.analyze_card_map(data.get("cards") or {}, deck_name=str(data.get("deck_name", "")))
+                        if data.get("deckcode"):
+                            res["deckstring"] = str(data["deckcode"])
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.send_header("Access-Control-Allow-Origin", "*")

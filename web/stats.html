@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Topstone Analytics & Meta</title>
+  <title>Topstone Analytics, Live Meta & Craft</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -56,34 +56,39 @@
       font-weight: 700;
     }
     .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .btn, select.ctrl-select {
+    .btn, select.ctrl-select, input.ctrl-input {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 7px 12px;
+      padding: 7px 11px;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--bg-card);
       color: var(--text);
       font-size: 12px;
       font-weight: 600;
-      cursor: pointer;
       text-decoration: none;
-      transition: background 0.15s, border-color 0.15s;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
     }
+    .btn, select.ctrl-select { cursor: pointer; }
+    input.ctrl-input { outline: none; min-width: 170px; }
+    input.ctrl-input:focus { border-color: var(--blue); }
     .btn:hover, select.ctrl-select:hover { background: var(--bg-hover); border-color: rgba(56, 189, 248, 0.45); }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
     .btn-primary { background: linear-gradient(135deg, #0284c7, #0369a1); border-color: rgba(56, 189, 248, 0.6); }
+    .btn-green { background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(5, 150, 105, 0.28)); border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
     .btn-gold {
       background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.22));
       border-color: var(--border-gold);
       color: #fde68a;
     }
+    .btn-sm { padding: 4px 9px; font-size: 11px; border-radius: 6px; }
 
     main.wrap {
       width: 100%;
-      max-width: 1320px;
+      max-width: 1380px;
       margin: 0 auto;
-      padding: 18px 20px 36px;
+      padding: 18px 20px 42px;
       display: flex;
       flex-direction: column;
       gap: 16px;
@@ -140,7 +145,39 @@
       flex-direction: column;
       gap: 12px;
     }
-    .section-title { font-size: 14px; font-weight: 800; letter-spacing: 0.3px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .section-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(9, 14, 26, 0.65);
+      border: 1px solid var(--border);
+    }
+    .filter-group {
+      display: inline-flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .filter-lbl {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+    }
 
     .matrix-grid {
       display: grid;
@@ -161,7 +198,7 @@
     .wr-mid { color: #7dd3fc; }
     .wr-bad { color: #f87171; }
     .wr-bar-bg { height: 6px; border-radius: 999px; background: rgba(148, 163, 184, 0.14); overflow: hidden; }
-    .wr-bar-fill { height: 100%; border-radius: 999px; }
+    .wr-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s; }
 
     table.data-table { width: 100%; border-collapse: collapse; font-size: 12px; }
     table.data-table th {
@@ -174,7 +211,7 @@
       letter-spacing: 0.6px;
     }
     table.data-table td {
-      padding: 9px 10px;
+      padding: 8px 10px;
       border-bottom: 1px solid rgba(148, 163, 184, 0.08);
       vertical-align: middle;
     }
@@ -183,6 +220,7 @@
     .pill {
       display: inline-flex;
       align-items: center;
+      gap: 4px;
       padding: 2px 8px;
       border-radius: 999px;
       font-size: 10px;
@@ -192,46 +230,137 @@
     .pill-won { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); }
     .pill-lost { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
     .pill-fmt { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3); }
+    .pill-gold { background: rgba(245, 158, 11, 0.16); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.4); }
+
+    .rar-LEGENDARY { color: #fbbf24; }
+    .rar-EPIC { color: #c084fc; }
+    .rar-RARE { color: #60a5fa; }
+    .rar-COMMON { color: #cbd5e1; }
+    .rar-FREE { color: #94a3b8; }
 
     .meta-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
       gap: 12px;
     }
     .meta-card {
       background: var(--bg-card);
       border: 1px solid var(--border);
+      border-left: 4px solid var(--blue);
       border-radius: 12px;
       padding: 14px;
       display: flex;
       flex-direction: column;
       gap: 10px;
+      transition: border-color 0.15s, background 0.15s;
     }
+    .meta-card:hover { background: #1a2740; border-color: rgba(56, 189, 248, 0.35); }
     .meta-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .meta-name { font-size: 14px; font-weight: 800; }
-    .meta-wr { font-size: 14px; font-weight: 800; color: #4ade80; }
-    .sig-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .meta-name { font-size: 14px; font-weight: 800; line-height: 1.25; }
+    .meta-stats-col { text-align: right; flex-shrink: 0; }
+    .meta-wr { font-size: 16px; font-weight: 800; }
+    .meta-games { font-size: 11px; color: var(--text-muted); font-weight: 600; }
+    .sig-strip { display: flex; flex-wrap: wrap; gap: 5px; }
     .sig-chip {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 3px 8px 3px 4px;
+      padding: 3px 7px 3px 4px;
       border-radius: 7px;
-      background: rgba(15, 23, 42, 0.78);
+      background: rgba(15, 23, 42, 0.82);
       border: 1px solid var(--border);
       font-size: 11px;
       font-weight: 600;
+      cursor: default;
     }
-    .tile-mini { width: 20px; height: 20px; border-radius: 4px; object-fit: cover; }
+    .tile-mini { width: 20px; height: 20px; border-radius: 4px; object-fit: cover; flex-shrink: 0; }
+    .mana-dot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #0284c7;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .deck-expand-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 4px 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+    }
+    .deck-card-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 6px;
+      border-radius: 6px;
+      background: rgba(10, 15, 28, 0.65);
+      font-size: 11px;
+      overflow: hidden;
+    }
+    .deck-card-row.is-missing { border: 1px solid rgba(245, 158, 11, 0.35); }
+    .deck-card-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+
+    .craft-quick-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 10px;
+    }
+    .craft-quick-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .copy-toggle-group { display: inline-flex; gap: 4px; }
+    .copy-btn {
+      padding: 3px 8px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.7);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .copy-btn.active {
+      background: rgba(34, 197, 94, 0.22);
+      border-color: #22c55e;
+      color: #4ade80;
+    }
+    .subtab-pills { display: flex; gap: 6px; }
 
     #hoverPreview {
       position: fixed;
       pointer-events: none;
-      z-index: 100;
+      z-index: 120;
       display: none;
-      width: 190px;
+      width: 205px;
       border-radius: 10px;
-      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.8));
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.85));
+    }
+    #toastBanner {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 150;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.94);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      display: none;
     }
   </style>
 </head>
@@ -239,7 +368,7 @@
   <header class="topbar">
     <div class="brand">
       <span>🛡️ Topstone</span>
-      <span class="brand-badge" data-i18n="stats.title">Analytics & Meta Dashboard</span>
+      <span class="brand-badge" data-i18n="stats.title">Analytics & Live Meta Dashboard</span>
     </div>
     <div class="top-actions">
       <button id="btnExportStats" class="btn btn-gold">
@@ -257,7 +386,7 @@
       <div class="tab-pills">
         <button class="tab-btn active" data-tab="overview" data-i18n="stats.tab_overview">Overview & Matchups</button>
         <button class="tab-btn" data-tab="history" data-i18n="stats.tab_history">Match History</button>
-        <button class="tab-btn" data-tab="meta" data-i18n="stats.tab_meta">Meta Tier List</button>
+        <button class="tab-btn" data-tab="meta" data-i18n="stats.tab_meta">🔥 Live Meta Decks</button>
         <button class="tab-btn" data-tab="craft" data-i18n="stats.tab_craft">💎 Collection & Craft</button>
       </div>
       <div id="deckFilterWrap">
@@ -317,17 +446,14 @@
         </div>
       </div>
 
-      <div class="section-card">
-        <div class="section-title">
+      <div class="section-card" style="padding:11px 16px;">
+        <div class="section-title" style="font-size:12px;">
           <span data-i18n="telemetry.title">Anonymous Community Telemetry (Opt-In)</span>
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
             <input type="checkbox" id="chkTelemetryOptIn" />
             <span id="telemetryStateBadge" style="color:var(--text-muted);" data-i18n="telemetry.disabled">Disabled</span>
+            <span id="telemetryQueueInfo" style="font-weight:700;color:#7dd3fc;margin-left:8px;"></span>
           </label>
-        </div>
-        <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span data-i18n="telemetry.desc">Helps improve Topstone live meta tier lists without collecting Battletags or file paths.</span>
-          <span id="telemetryQueueInfo" style="font-weight:700;color:#7dd3fc;"></span>
         </div>
       </div>
     </section>
@@ -364,21 +490,113 @@
       </div>
     </section>
 
-    <!-- TAB 3: META TIER LIST -->
+    <!-- TAB 3: LIVE META DECKS (HSGURU / FIRESTONE COMMUNITY FEED) -->
     <section id="tabMeta" style="display:none;flex-direction:column;gap:14px;">
       <div class="section-card">
         <div class="section-title">
-          <span data-i18n="stats.tab_meta">Meta Tier List</span>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <select id="metaClassFilter" class="ctrl-select"></select>
-            <select id="metaFormatFilter" class="ctrl-select">
-              <option value="ALL" data-i18n="stats.all_formats">All Formats</option>
-              <option value="STANDARD">STANDARD</option>
-              <option value="WILD">WILD</option>
-            </select>
-            <button id="btnSyncMeta" class="btn btn-primary" data-i18n="stats.sync_meta">🔄 Sync Meta</button>
+          <div>
+            <span>🔥 Live Meta Decks</span>
+            <span id="liveMetaStatusBadge" class="pill pill-fmt" style="margin-left:8px;">Loading live feed...</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <span id="liveMetaUpdatedTxt" style="font-size:11px;color:var(--text-muted);font-weight:600;"></span>
+            <button id="btnSyncMeta" class="btn btn-primary" data-i18n="stats.sync_meta">🔄 Sync Live Meta</button>
           </div>
         </div>
+
+        <div class="filter-bar">
+          <div class="filter-group">
+            <span class="filter-lbl">Mode</span>
+            <select id="metaFormatFilter" class="ctrl-select">
+              <option value="standard" selected>Standard</option>
+              <option value="wild">Wild</option>
+              <option value="twist">Twist</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Rank Bracket</span>
+            <select id="metaRankFilter" class="ctrl-select">
+              <option value="top-2000-legend">Top 2000 Legend</option>
+              <option value="legend">Legend</option>
+              <option value="legend-diamond">Diamond – Legend</option>
+              <option value="diamond" selected>Diamond</option>
+              <option value="bronze-gold">Bronze – Gold</option>
+              <option value="all">All Ranks</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Patch / Period</span>
+            <select id="metaTimeFilter" class="ctrl-select">
+              <option value="last-patch" selected>Current Patch</option>
+              <option value="past-3">Past 3 Days</option>
+              <option value="past-7">Past 7 Days</option>
+              <option value="past-20">Past 20 Days</option>
+              <option value="current-season">Current Season</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Class</span>
+            <select id="metaClassFilter" class="ctrl-select">
+              <option value="ALL">All Classes</option>
+              <option value="DEATHKNIGHT">Death Knight</option>
+              <option value="DEMONHUNTER">Demon Hunter</option>
+              <option value="DRUID">Druid</option>
+              <option value="HUNTER">Hunter</option>
+              <option value="MAGE">Mage</option>
+              <option value="PALADIN">Paladin</option>
+              <option value="PRIEST">Priest</option>
+              <option value="ROGUE">Rogue</option>
+              <option value="SHAMAN">Shaman</option>
+              <option value="WARLOCK">Warlock</option>
+              <option value="WARRIOR">Warrior</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Min Games</span>
+            <select id="metaMinGamesFilter" class="ctrl-select">
+              <option value="50">50+ Games</option>
+              <option value="200" selected>200+ Games</option>
+              <option value="500">500+ Games</option>
+              <option value="1000">1,000+ Games</option>
+              <option value="2500">2,500+ Games</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Min Winrate</span>
+            <select id="metaMinWrFilter" class="ctrl-select">
+              <option value="0" selected>Any WR</option>
+              <option value="50">50%+ WR</option>
+              <option value="52">52%+ WR</option>
+              <option value="55">55%+ WR</option>
+              <option value="58">58%+ WR</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Max Craft Dust</span>
+            <select id="metaMaxDustFilter" class="ctrl-select">
+              <option value="-1" selected>Any Dust</option>
+              <option value="0">0 Dust (Ready!)</option>
+              <option value="1600">≤ 1,600 Dust</option>
+              <option value="3200">≤ 3,200 Dust</option>
+              <option value="6400">≤ 6,400 Dust</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl">Sort By</span>
+            <select id="metaSortFilter" class="ctrl-select">
+              <option value="winrate" selected>🏆 Highest Winrate</option>
+              <option value="games">🎮 Most Played</option>
+              <option value="dust">💎 Lowest Missing Dust</option>
+              <option value="completeness">✨ Most Owned (%)</option>
+              <option value="total_dust">💰 Cheapest Total Dust</option>
+            </select>
+          </div>
+          <div class="filter-group" style="flex:1;min-width:170px;">
+            <span class="filter-lbl">Search Archetype or Card</span>
+            <input id="metaSearchInput" class="ctrl-input" type="text" placeholder="e.g. Harold, Mage, Elise..." style="width:100%;" />
+          </div>
+        </div>
+
         <div id="metaGrid" class="meta-grid"></div>
       </div>
     </section>
@@ -387,25 +605,41 @@
     <section id="tabCraft" style="display:none;flex-direction:column;gap:14px;">
       <div class="section-card">
         <div class="section-title">
-          <span data-i18n="stats.tab_craft">Collection & Craft Advisor</span>
+          <span data-i18n="stats.tab_craft">💎 Collection & Craft Advisor</span>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <span id="collectionOwnedSummary" style="font-size:12px;color:#7dd3fc;">Owned: 0</span>
+            <span id="collectionOwnedSummary" class="pill pill-fmt" style="font-size:11px;">Owned: 0 cards</span>
             <button id="btnSyncCollection" class="btn btn-primary" data-i18n="craft.sync_decks">🔍 Sync from My Decks</button>
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input id="craftDeckstringInput" type="text" placeholder="Paste Hearthstone Deckstring (AAEBA...)..." style="flex:1;min-width:260px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);font-size:12px;" />
+          <input id="craftDeckstringInput" class="ctrl-input" type="text" placeholder="Paste any Hearthstone Deck Code (AAECA... / AAEBA...)..." style="flex:1;min-width:260px;" />
           <button id="btnAnalyzeDeckstring" class="btn btn-gold" data-i18n="craft.analyze_btn">💎 Analyze Dust Cost</button>
-          <select id="craftMetaPicker" class="ctrl-select"></select>
+          <select id="craftMetaPicker" class="ctrl-select" style="max-width:320px;"></select>
         </div>
       </div>
 
+      <!-- ANALYZED DECK RESULT CARD -->
       <div id="craftResultCard" class="section-card" style="display:none;">
         <div class="section-title">
-          <span id="craftResultTitle">Deck</span>
-          <span id="craftDustBadge" style="font-size:14px;font-weight:800;color:#fbbf24;">0 Dust</span>
+          <div>
+            <span id="craftResultTitle" style="font-size:15px;">Deck</span>
+            <span id="craftResultMetaInfo" style="font-size:12px;color:var(--text-muted);margin-left:8px;font-weight:600;"></span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="craftDustBadge" class="pill pill-gold" style="font-size:13px;padding:4px 10px;">0 Dust</span>
+            <button id="btnCraftCopyCode" class="btn btn-green btn-sm" style="display:none;">📋 Copy Deck Code</button>
+          </div>
         </div>
-        <div id="craftResultSub" style="font-size:12px;color:var(--text-muted);"></div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <div id="craftResultSub" style="font-size:12px;color:var(--text-muted);"></div>
+          <div class="wr-bar-bg" style="height:8px;">
+            <div id="craftProgressBar" class="wr-bar-fill" style="width:0%;background:#22c55e;"></div>
+          </div>
+        </div>
+        <div class="subtab-pills">
+          <button id="btnSubMissing" class="btn btn-sm btn-gold">Missing Cards (0)</button>
+          <button id="btnSubOwned" class="btn btn-sm">Owned Cards (0)</button>
+        </div>
         <div style="overflow-x:auto;">
           <table class="data-table">
             <thead>
@@ -414,10 +648,47 @@
                 <th data-i18n="craft.rarity">Rarity</th>
                 <th data-i18n="craft.owned_req">Owned / Req</th>
                 <th data-i18n="craft.dust">Dust Cost</th>
-                <th></th>
+                <th>My Copies</th>
               </tr>
             </thead>
             <tbody id="craftMissingBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- BEST CRAFTABLE META DECKS FOR YOUR COLLECTION -->
+      <div class="section-card">
+        <div class="section-title">
+          <span>✨ Best Meta Decks You Can Craft Right Now</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:600;">50%+ WR • 200+ Games • Sorted by Lowest Missing Dust</span>
+        </div>
+        <div id="craftRecommendationsGrid" class="craft-quick-grid"></div>
+      </div>
+
+      <!-- MY COLLECTION QUICK CARD EDITOR -->
+      <div class="section-card">
+        <div class="section-title">
+          <span>📚 My Collection Editor</span>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input id="collectionSearchInput" class="ctrl-input" type="text" placeholder="Search card name or class..." />
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:var(--text-muted);">
+              <input id="chkCollectionOwnedOnly" type="checkbox" checked />
+              <span>Owned Only</span>
+            </label>
+          </div>
+        </div>
+        <div style="overflow-x:auto;max-height:360px;overflow-y:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Card</th>
+                <th>Class</th>
+                <th>Rarity</th>
+                <th>Craft Dust</th>
+                <th>Owned Copies</th>
+              </tr>
+            </thead>
+            <tbody id="collectionSearchBody"></tbody>
           </table>
         </div>
       </div>
@@ -425,12 +696,33 @@
   </main>
 
   <img id="hoverPreview" alt="" />
+  <div id="toastBanner"></div>
 
   <script>
+    const CLASS_COLORS = {
+      DEATHKNIGHT: "#c41f3b",
+      DEMONHUNTER: "#a330c9",
+      DRUID: "#ff7d0a",
+      HUNTER: "#abd473",
+      MAGE: "#3fc7eb",
+      PALADIN: "#f58cba",
+      PRIEST: "#e2e8f0",
+      ROGUE: "#fff569",
+      SHAMAN: "#0070de",
+      WARLOCK: "#8788ee",
+      WARRIOR: "#c79c6e",
+      NEUTRAL: "#94a3b8",
+    };
+
     let i18nStrings = {};
     let statsData = null;
-    let metaData = null;
+    let liveMetaData = null;
     let activeDeckFilter = "";
+    let lastCraftPayload = null;
+    let lastCraftResult = null;
+    let craftViewMode = "missing";
+    let metaSearchTimer = null;
+    let collSearchTimer = null;
 
     function esc(str) {
       return String(str ?? "")
@@ -449,6 +741,34 @@
         }
       }
       return s;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toastBanner");
+      el.textContent = msg;
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = "none"; }, 2100);
+    }
+
+    async function copyTextToClipboard(text, btn) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast("📋 Deck code copied to clipboard!");
+      if (btn) {
+        const orig = btn.textContent;
+        btn.textContent = "✓ Copied!";
+        setTimeout(() => { btn.textContent = orig; }, 1400);
+      }
     }
 
     function applyTranslations() {
@@ -474,14 +794,14 @@
     function wrClass(wr, games) {
       if (!games) return "";
       if (wr >= 55) return "wr-good";
-      if (wr >= 45) return "wr-mid";
+      if (wr >= 50) return "wr-mid";
       return "wr-bad";
     }
 
     function wrColor(wr, games) {
       if (!games) return "rgba(148,163,184,0.3)";
       if (wr >= 55) return "#22c55e";
-      if (wr >= 45) return "#38bdf8";
+      if (wr >= 50) return "#38bdf8";
       return "#ef4444";
     }
 
@@ -499,21 +819,28 @@
       } catch { return "-"; }
     }
 
+    function formatIsoDate(iso) {
+      if (!iso) return "";
+      try {
+        return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      } catch { return iso; }
+    }
+
     function attachPreview(el, cid) {
       if (!cid) return;
       const prev = document.getElementById("hoverPreview");
       el.addEventListener("mouseenter", e => {
         prev.src = `https://art.hearthstonejson.com/v1/render/latest/enUS/256x/${cid}.png`;
         prev.style.display = "block";
-        const x = Math.min(window.innerWidth - 205, e.clientX + 16);
-        const y = Math.max(12, Math.min(window.innerHeight - 290, e.clientY - 120));
+        const x = Math.min(window.innerWidth - 220, e.clientX + 16);
+        const y = Math.max(12, Math.min(window.innerHeight - 310, e.clientY - 120));
         prev.style.left = x + "px";
         prev.style.top = y + "px";
       });
       el.addEventListener("mousemove", e => {
         if (prev.style.display !== "block") return;
-        const x = Math.min(window.innerWidth - 205, e.clientX + 16);
-        const y = Math.max(12, Math.min(window.innerHeight - 290, e.clientY - 120));
+        const x = Math.min(window.innerWidth - 220, e.clientX + 16);
+        const y = Math.max(12, Math.min(window.innerHeight - 310, e.clientY - 120));
         prev.style.left = x + "px";
         prev.style.top = y + "px";
       });
@@ -579,7 +906,7 @@
         return;
       }
       tbody.innerHTML = decks.map(d => `
-        <tr>
+        <tr style="cursor:pointer;" onclick="activeDeckFilter='${esc(d.signature)}'; loadStats();">
           <td style="font-weight:700;">${esc(d.deck_name)}</td>
           <td>${d.games}</td>
           <td>${d.wins}W - ${d.losses}L</td>
@@ -610,7 +937,7 @@
         const isWin = h.result === "WON";
         const oppLabel = [h.opponent_class, h.opponent_name, h.opponent_archetype].filter(Boolean).join(" • ");
         const rplBtn = h.replay_id
-          ? `<a href="/replays?id=${encodeURIComponent(h.replay_id)}" class="btn" style="padding:4px 9px;font-size:11px;">${esc(t("stats.watch_replay", "🎬 Watch"))}</a>`
+          ? `<a href="/replays?id=${encodeURIComponent(h.replay_id)}" class="btn btn-sm">${esc(t("stats.watch_replay", "🎬 Watch"))}</a>`
           : `<span style="color:var(--text-muted);">—</span>`;
         return `
           <tr>
@@ -625,67 +952,377 @@
       }).join("");
     }
 
-    async function loadMeta() {
-      const fmt = document.getElementById("metaFormatFilter").value || "ALL";
-      const res = await fetch(`/api/meta?format=${encodeURIComponent(fmt)}`);
-      metaData = await res.json();
-      renderMeta();
+    // ==================== LIVE META EXPLORER (HSGURU / FIRESTONE FEED) ====================
+    async function loadLiveMeta(forceRefresh = false) {
+      const fmt = document.getElementById("metaFormatFilter").value || "standard";
+      const rank = document.getElementById("metaRankFilter").value || "diamond";
+      const time = document.getElementById("metaTimeFilter").value || "last-patch";
+      const cls = document.getElementById("metaClassFilter").value || "ALL";
+      const minGames = document.getElementById("metaMinGamesFilter").value || "200";
+      const minWr = document.getElementById("metaMinWrFilter").value || "0";
+      const maxDust = document.getElementById("metaMaxDustFilter").value || "-1";
+      const sort = document.getElementById("metaSortFilter").value || "winrate";
+      const q = (document.getElementById("metaSearchInput").value || "").trim();
+
+      const badge = document.getElementById("liveMetaStatusBadge");
+      badge.textContent = "⏳ Loading live decks...";
+
+      const params = new URLSearchParams({
+        format: fmt,
+        rank,
+        time,
+        class: cls,
+        min_games: minGames,
+        min_wr: minWr,
+        max_dust: maxDust,
+        sort,
+        q,
+        limit: "60",
+        refresh: forceRefresh ? "1" : "0",
+      });
+
+      try {
+        const res = await fetch(`/api/meta/live?${params.toString()}`);
+        liveMetaData = await res.json();
+        renderLiveMeta();
+        populateCraftMetaPicker();
+      } catch (err) {
+        badge.textContent = "⚠️ Live feed unavailable";
+      }
     }
 
-    function renderMeta() {
-      const tiers = (metaData && metaData.tier_list) || [];
-      const clsSel = document.getElementById("metaClassFilter");
-      const curCls = clsSel.value || "ALL";
-      const classes = Array.from(new Set(tiers.map(a => a.hero_class))).sort();
-      clsSel.innerHTML = `<option value="ALL">${esc(t("stats.all_classes", "All Classes"))}</option>` +
-        classes.map(c => `<option value="${esc(c)}" ${c === curCls ? "selected" : ""}>${esc(c)}</option>`).join("");
-
-      const chosenCls = clsSel.value || "ALL";
-      const visible = tiers.filter(a => chosenCls === "ALL" || a.hero_class === chosenCls);
+    function renderLiveMeta() {
+      const badge = document.getElementById("liveMetaStatusBadge");
+      const updEl = document.getElementById("liveMetaUpdatedTxt");
       const grid = document.getElementById("metaGrid");
+      const decks = (liveMetaData && liveMetaData.decks) || [];
+
+      const totalGamesStr = Number(liveMetaData?.data_points || 0).toLocaleString();
+      const matchCnt = Number(liveMetaData?.total_matching || decks.length).toLocaleString();
+      badge.textContent = liveMetaData?.source === "live_firestone_hsguru"
+        ? `● LIVE • ${totalGamesStr} games • ${matchCnt} decks`
+        : `Offline Fallback • ${matchCnt} decks`;
+      updEl.textContent = liveMetaData?.last_updated ? `Updated: ${formatIsoDate(liveMetaData.last_updated)}` : "";
+
       grid.innerHTML = "";
-      visible.forEach(a => {
+      if (!decks.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:26px;">No decks match the selected filters. Try lowering Min Games or clearing search.</div>`;
+        return;
+      }
+
+      decks.forEach(d => {
         const card = document.createElement("div");
         card.className = "meta-card";
+        card.style.borderLeftColor = CLASS_COLORS[d.hero_class] || "#38bdf8";
+
+        const isReady = (d.missing_dust || 0) === 0;
+        const dustPill = isReady
+          ? `<span class="pill pill-won">✅ Ready (0 Dust)</span>`
+          : `<span class="pill pill-gold">💎 ${Number(d.missing_dust || 0).toLocaleString()} Dust (${d.completeness_pct}%)</span>`;
+
+        const wrCls = wrClass(d.winrate, d.total_games || 1);
         card.innerHTML = `
           <div class="meta-top">
             <div>
-              <div class="meta-name">${esc(a.name)}</div>
-              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${esc(a.hero_class)} • ${esc(a.format)} • ${esc(t("stats.cards_count", "{n} cards", { n: a.total_cards }))}</div>
+              <div class="meta-name">${esc(d.name)}</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:3px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <span style="color:${CLASS_COLORS[d.hero_class] || '#cbd5e1'};font-weight:700;">${esc(d.hero_class)}</span>
+                <span>•</span>
+                <span>${esc(d.format)}</span>
+                <span>•</span>
+                <span>Total: ${Number(d.total_dust || 0).toLocaleString()} Dust</span>
+              </div>
             </div>
-            <div class="meta-wr">${esc(a.winrate)}</div>
+            <div class="meta-stats-col">
+              <div class="meta-wr ${wrCls}">${d.winrate}%</div>
+              <div class="meta-games">${Number(d.total_games || 0).toLocaleString()} games</div>
+            </div>
           </div>
-          <div style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">${esc(t("stats.key_cards", "Key Cards"))}</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${dustPill}
+            <span style="font-size:11px;color:var(--text-muted);">${d.owned_cards || 0}/${d.total_cards || 30} owned</span>
+          </div>
           <div class="sig-strip"></div>
+          <div class="deck-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;"></div>
+          <div class="deck-expand-list" style="display:none;"></div>
         `;
+
         const strip = card.querySelector(".sig-strip");
-        (a.signature_cards || []).forEach(sc => {
+        (d.key_cards || []).forEach(kc => {
           const chip = document.createElement("div");
           chip.className = "sig-chip";
-          chip.innerHTML = `<img class="tile-mini" src="/api/tile/${esc(sc.card_id)}.jpg" alt="" onerror="this.style.display='none'" /><span>${esc(sc.name)}</span>`;
-          attachPreview(chip, sc.card_id);
+          chip.innerHTML = `<img class="tile-mini" src="/api/tile/${esc(kc.card_id)}.png" alt="" onerror="this.style.display='none'" /><span class="rar-${esc(kc.rarity)}">${esc(kc.name)}</span>`;
+          attachPreview(chip, kc.card_id);
           strip.appendChild(chip);
         });
+
+        const actions = card.querySelector(".deck-actions");
+        const copyBtn = document.createElement("button");
+        copyBtn.className = "btn btn-green btn-sm";
+        copyBtn.textContent = "📋 Copy Code";
+        copyBtn.disabled = !d.deckstring;
+        copyBtn.addEventListener("click", () => copyTextToClipboard(d.deckstring, copyBtn));
+        actions.appendChild(copyBtn);
+
         const craftBtn = document.createElement("button");
-        craftBtn.className = "btn btn-gold";
-        craftBtn.style.marginTop = "4px";
-        craftBtn.style.alignSelf = "flex-start";
-        craftBtn.textContent = t("craft.check_meta", "💎 Check Craft Cost");
+        craftBtn.className = "btn btn-gold btn-sm";
+        craftBtn.textContent = "💎 Craft Details";
         craftBtn.addEventListener("click", () => {
           switchTab("craft");
-          const cmap = {};
-          (a.cards || []).forEach(c => { cmap[c.card_id] = c.count; });
-          analyzePayload({ cards: cmap, deck_name: `${a.name} (${a.hero_class})` });
+          if (d.deckstring) {
+            document.getElementById("craftDeckstringInput").value = d.deckstring;
+            analyzePayload({ deckstring: d.deckstring, deck_name: `${d.name} (${d.hero_class}) • ${d.winrate}% WR (${Number(d.total_games || 0).toLocaleString()} games)` });
+          } else {
+            const cmap = {};
+            (d.cards || []).forEach(c => { cmap[c.card_id] = c.count; });
+            analyzePayload({ cards: cmap, deck_name: `${d.name} (${d.hero_class})`, deckcode: d.deckstring || "" });
+          }
         });
-        card.appendChild(craftBtn);
+        actions.appendChild(craftBtn);
+
+        const listBox = card.querySelector(".deck-expand-list");
+        const toggleListBtn = document.createElement("button");
+        toggleListBtn.className = "btn btn-sm";
+        toggleListBtn.textContent = `🃏 Decklist (${d.total_cards || 30})`;
+        toggleListBtn.addEventListener("click", () => {
+          const open = listBox.style.display === "grid";
+          if (!open && !listBox.childElementCount) {
+            (d.cards || []).forEach(c => {
+              const r = document.createElement("div");
+              r.className = "deck-card-row" + (c.missing > 0 ? " is-missing" : "");
+              r.innerHTML = `
+                <span class="mana-dot">${c.cost}</span>
+                <img class="tile-mini" src="/api/tile/${esc(c.card_id)}.png" alt="" onerror="this.style.display='none'" />
+                <span class="deck-card-name rar-${esc(c.rarity)}">${esc(c.name)}</span>
+                <span style="font-weight:800;color:${c.missing > 0 ? '#fbbf24' : '#4ade80'};">×${c.count}</span>
+              `;
+              attachPreview(r, c.card_id);
+              listBox.appendChild(r);
+            });
+          }
+          listBox.style.display = open ? "none" : "grid";
+          toggleListBtn.textContent = open ? `🃏 Decklist (${d.total_cards || 30})` : "▲ Hide Decklist";
+        });
+        actions.appendChild(toggleListBtn);
+
         grid.appendChild(card);
       });
+    }
 
-      const metaPicker = document.getElementById("craftMetaPicker");
-      if (metaPicker) {
-        metaPicker.innerHTML = `<option value="">${esc(t("craft.pick_meta", "Pick Meta Archetype..."))}</option>` +
-          tiers.map((a, idx) => `<option value="${idx}">${esc(a.name)} (${esc(a.hero_class)})</option>`).join("");
+    function populateCraftMetaPicker() {
+      const picker = document.getElementById("craftMetaPicker");
+      const decks = (liveMetaData && liveMetaData.decks) || [];
+      picker.innerHTML = `<option value="">Pick Live Meta Deck to Analyze...</option>` +
+        decks.slice(0, 50).map((d, idx) =>
+          `<option value="${idx}">${esc(d.name)} (${esc(d.hero_class)}) • ${d.winrate}% • ${Number(d.missing_dust || 0).toLocaleString()} Dust</option>`
+        ).join("");
+    }
+
+    // ==================== COLLECTION & CRAFT ADVISOR ====================
+    async function loadCollectionSummary() {
+      try {
+        const res = await fetch("/api/collection");
+        const c = await res.json();
+        document.getElementById("collectionOwnedSummary").textContent =
+          `Owned: ${c.unique_cards ?? 0} cards (${c.total_copies ?? 0} copies)`;
+      } catch (_) {}
+    }
+
+    async function loadCraftRecommendations() {
+      const grid = document.getElementById("craftRecommendationsGrid");
+      grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Calculating cheapest top-winrate meta decks...</div>`;
+      try {
+        const res = await fetch("/api/meta/live?format=standard&rank=diamond&time=last-patch&min_games=200&min_wr=50&sort=dust&limit=6");
+        const data = await res.json();
+        const decks = data.decks || [];
+        if (!decks.length) {
+          grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Sync your decks to see personalized craft recommendations.</div>`;
+          return;
+        }
+        grid.innerHTML = "";
+        decks.forEach(d => {
+          const el = document.createElement("div");
+          el.className = "craft-quick-card";
+          const ready = (d.missing_dust || 0) === 0;
+          el.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <div style="font-size:13px;font-weight:800;">${esc(d.name)}</div>
+                <div style="font-size:11px;color:var(--text-muted);">${esc(d.hero_class)} • ${Number(d.total_games || 0).toLocaleString()} games</div>
+              </div>
+              <div class="${wrClass(d.winrate, d.total_games || 1)}" style="font-size:14px;font-weight:800;">${d.winrate}%</div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
+              <span class="pill ${ready ? 'pill-won' : 'pill-gold'}">${ready ? '✅ Ready (0 Dust)' : '💎 ' + Number(d.missing_dust).toLocaleString() + ' Dust'}</span>
+              <span style="color:var(--text-muted);">${d.owned_cards}/${d.total_cards} owned (${d.completeness_pct}%)</span>
+            </div>
+            <div class="wr-bar-bg"><div class="wr-bar-fill" style="width:${d.completeness_pct}%;background:${ready ? '#22c55e' : '#f59e0b'};"></div></div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-green btn-sm rec-copy">📋 Copy</button>
+              <button class="btn btn-gold btn-sm rec-inspect">💎 Inspect Craft</button>
+            </div>
+          `;
+          el.querySelector(".rec-copy").addEventListener("click", ev => copyTextToClipboard(d.deckstring, ev.currentTarget));
+          el.querySelector(".rec-inspect").addEventListener("click", () => {
+            if (d.deckstring) {
+              document.getElementById("craftDeckstringInput").value = d.deckstring;
+              analyzePayload({ deckstring: d.deckstring, deck_name: `${d.name} (${d.hero_class}) • ${d.winrate}% WR` });
+            }
+          });
+          grid.appendChild(el);
+        });
+      } catch (_) {
+        grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Unable to load live recommendations.</div>`;
       }
+    }
+
+    async function analyzePayload(payload) {
+      lastCraftPayload = payload;
+      try {
+        const res = await fetch("/api/collection/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast("⚠️ Invalid deckstring or card list.");
+          return;
+        }
+        lastCraftResult = data;
+        renderCraftResult();
+      } catch (_) {}
+    }
+
+    function renderCraftResult() {
+      const data = lastCraftResult;
+      if (!data) return;
+      document.getElementById("craftResultCard").style.display = "flex";
+      document.getElementById("craftResultTitle").textContent = data.deck_name || "Analyzed Deck";
+      document.getElementById("craftResultMetaInfo").textContent = data.format ? `[${data.format}]` : "";
+      const dustVal = Number(data.missing_dust || 0);
+      const dustBadge = document.getElementById("craftDustBadge");
+      dustBadge.textContent = dustVal === 0 ? "✅ 0 Dust (Ready!)" : `💎 ${dustVal.toLocaleString()} Dust`;
+      dustBadge.className = "pill " + (dustVal === 0 ? "pill-won" : "pill-gold");
+
+      const copyBtn = document.getElementById("btnCraftCopyCode");
+      if (data.deckstring) {
+        copyBtn.style.display = "inline-flex";
+        copyBtn.onclick = () => copyTextToClipboard(data.deckstring, copyBtn);
+      } else {
+        copyBtn.style.display = "none";
+      }
+
+      document.getElementById("craftResultSub").textContent =
+        `${data.completeness_pct ?? 0}% Complete • ${data.owned_cards ?? 0}/${data.total_cards ?? 0} Cards Owned • ${data.missing_cards ?? 0} Missing`;
+      document.getElementById("craftProgressBar").style.width = `${data.completeness_pct ?? 0}%`;
+
+      const missList = data.missing || [];
+      const ownedList = data.owned || [];
+      const btnMiss = document.getElementById("btnSubMissing");
+      const btnOwn = document.getElementById("btnSubOwned");
+      btnMiss.textContent = `Missing Cards (${missList.length})`;
+      btnOwn.textContent = `Owned Cards (${ownedList.length})`;
+      btnMiss.className = "btn btn-sm " + (craftViewMode === "missing" ? "btn-gold" : "");
+      btnOwn.className = "btn btn-sm " + (craftViewMode === "owned" ? "btn-green" : "");
+
+      const rows = craftViewMode === "missing" ? missList : ownedList;
+      const tbody = document.getElementById("craftMissingBody");
+      tbody.innerHTML = "";
+      if (!rows.length) {
+        const msg = craftViewMode === "missing" ? "✅ All cards owned — 0 Dust needed!" : "No owned cards recorded for this deck yet.";
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#4ade80;font-weight:700;padding:16px;">${msg}</td></tr>`;
+        return;
+      }
+
+      rows.forEach(m => {
+        const tr = document.createElement("tr");
+        const maxC = m.rarity === "LEGENDARY" ? 1 : 2;
+        tr.innerHTML = `
+          <td>
+            <div style="display:flex;align-items:center;gap:7px;">
+              <span class="mana-dot">${m.cost}</span>
+              <img class="tile-mini" src="/api/tile/${esc(m.card_id)}.png" alt="" onerror="this.style.display='none'" />
+              <span class="rar-${esc(m.rarity)}" style="font-weight:700;">${esc(m.name)}</span>
+            </div>
+          </td>
+          <td class="rar-${esc(m.rarity)}" style="font-weight:700;">${esc(m.rarity)}</td>
+          <td>${m.owned} / ${m.required}</td>
+          <td style="color:${m.missing_dust > 0 ? '#fbbf24' : '#4ade80'};font-weight:800;">${m.missing_dust > 0 ? Number(m.missing_dust).toLocaleString() : '0'}</td>
+          <td>
+            <div class="copy-toggle-group">
+              ${Array.from({ length: maxC + 1 }, (_, n) =>
+                `<button class="copy-btn ${m.owned === n ? 'active' : ''}" data-cid="${esc(m.card_id)}" data-cnt="${n}">${n}</button>`
+              ).join("")}
+            </div>
+          </td>
+        `;
+        attachPreview(tr, m.card_id);
+        tr.querySelectorAll(".copy-btn").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            await updateOwnedCard(btn.getAttribute("data-cid"), parseInt(btn.getAttribute("data-cnt"), 10));
+          });
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function updateOwnedCard(cid, count) {
+      await fetch("/api/collection/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ card_id: cid, count }),
+      });
+      await loadCollectionSummary();
+      if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+      loadCraftRecommendations();
+      loadCollectionSearch();
+      if (liveMetaData) loadLiveMeta(false);
+    }
+
+    async function loadCollectionSearch() {
+      const q = (document.getElementById("collectionSearchInput").value || "").trim();
+      const ownedOnly = document.getElementById("chkCollectionOwnedOnly").checked ? "1" : "0";
+      try {
+        const res = await fetch(`/api/collection/search?q=${encodeURIComponent(q)}&owned_only=${ownedOnly}&limit=40`);
+        const data = await res.json();
+        const cards = data.cards || [];
+        const tbody = document.getElementById("collectionSearchBody");
+        tbody.innerHTML = "";
+        if (!cards.length) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:14px;">No cards found. Uncheck "Owned Only" to add any Hearthstone card.</td></tr>`;
+          return;
+        }
+        cards.forEach(c => {
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+            <td>
+              <div style="display:flex;align-items:center;gap:7px;">
+                <span class="mana-dot">${c.cost}</span>
+                <img class="tile-mini" src="/api/tile/${esc(c.card_id)}.png" alt="" onerror="this.style.display='none'" />
+                <span class="rar-${esc(c.rarity)}" style="font-weight:700;">${esc(c.name)}</span>
+              </div>
+            </td>
+            <td style="color:${CLASS_COLORS[c.card_class] || '#cbd5e1'};font-weight:700;">${esc(c.card_class)}</td>
+            <td class="rar-${esc(c.rarity)}" style="font-weight:700;">${esc(c.rarity)}</td>
+            <td style="color:var(--text-muted);">${c.uncraftable ? 'Core/Free' : c.unit_dust + ' Dust'}</td>
+            <td>
+              <div class="copy-toggle-group">
+                ${Array.from({ length: c.max_copies + 1 }, (_, n) =>
+                  `<button class="copy-btn ${c.owned === n ? 'active' : ''}" data-cid="${esc(c.card_id)}" data-cnt="${n}">${n}</button>`
+                ).join("")}
+              </div>
+            </td>
+          `;
+          attachPreview(tr, c.card_id);
+          tr.querySelectorAll(".copy-btn").forEach(btn => {
+            btn.addEventListener("click", async () => {
+              await updateOwnedCard(btn.getAttribute("data-cid"), parseInt(btn.getAttribute("data-cnt"), 10));
+            });
+          });
+          tbody.appendChild(tr);
+        });
+      } catch (_) {}
     }
 
     function switchTab(tab) {
@@ -695,6 +1332,11 @@
       document.getElementById("tabMeta").style.display = tab === "meta" ? "flex" : "none";
       document.getElementById("tabCraft").style.display = tab === "craft" ? "flex" : "none";
       document.getElementById("deckFilterWrap").style.display = (tab === "meta" || tab === "craft") ? "none" : "block";
+      if (tab === "meta" && !liveMetaData) loadLiveMeta(false);
+      if (tab === "craft") {
+        loadCraftRecommendations();
+        loadCollectionSearch();
+      }
     }
 
     document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -707,14 +1349,32 @@
     });
     document.getElementById("histClassFilter").addEventListener("change", renderHistory);
     document.getElementById("histResultFilter").addEventListener("change", renderHistory);
-    document.getElementById("metaClassFilter").addEventListener("change", renderMeta);
-    document.getElementById("metaFormatFilter").addEventListener("change", loadMeta);
+
+    [
+      "metaFormatFilter",
+      "metaRankFilter",
+      "metaTimeFilter",
+      "metaClassFilter",
+      "metaMinGamesFilter",
+      "metaMinWrFilter",
+      "metaMaxDustFilter",
+      "metaSortFilter",
+    ].forEach(id => {
+      document.getElementById(id).addEventListener("change", () => loadLiveMeta(false));
+    });
+
+    document.getElementById("metaSearchInput").addEventListener("input", () => {
+      clearTimeout(metaSearchTimer);
+      metaSearchTimer = setTimeout(() => loadLiveMeta(false), 240);
+    });
+
     document.getElementById("btnSyncMeta").addEventListener("click", async () => {
       const btn = document.getElementById("btnSyncMeta");
       btn.disabled = true;
       try {
         await fetch("/api/meta/sync", { method: "POST", body: "{}" });
-        await loadMeta();
+        await loadLiveMeta(true);
+        showToast("🔄 Live Meta refreshed!");
       } catch (_) {}
       finally { btn.disabled = false; }
     });
@@ -742,10 +1402,7 @@
         chk.checked = Boolean(st.enabled);
         badge.textContent = st.enabled ? t("telemetry.enabled", "Enabled") : t("telemetry.disabled", "Disabled");
         badge.style.color = st.enabled ? "#4ade80" : "var(--text-muted)";
-        qInfo.textContent = t("telemetry.queue_count", "Queued: {pending} • Sent: {sent}", {
-          pending: st.pending_count ?? 0,
-          sent: st.sent_count ?? 0,
-        });
+        qInfo.textContent = `Queued: ${st.pending_count ?? 0} • Sent: ${st.sent_count ?? 0}`;
       } catch (_) {}
     }
 
@@ -760,73 +1417,23 @@
       } catch (_) {}
     });
 
-    let lastCraftPayload = null;
-
-    async function loadCollectionSummary() {
-      try {
-        const res = await fetch("/api/collection");
-        const c = await res.json();
-        document.getElementById("collectionOwnedSummary").textContent =
-          t("craft.owned_summary", "Owned: {cards} cards ({copies} copies)", {
-            cards: c.unique_cards ?? 0,
-            copies: c.total_copies ?? 0,
-          });
-      } catch (_) {}
-    }
-
-    async function analyzePayload(payload) {
-      lastCraftPayload = payload;
-      try {
-        const res = await fetch("/api/collection/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok) return;
-        document.getElementById("craftResultCard").style.display = "flex";
-        document.getElementById("craftResultTitle").textContent = data.deck_name || "Analyzed Deck";
-        document.getElementById("craftDustBadge").textContent = `${Number(data.missing_dust || 0).toLocaleString()} Dust`;
-        document.getElementById("craftResultSub").textContent =
-          t("craft.completeness", "{pct}% Complete • {owned}/{total} Cards Owned • {miss} Missing", {
-            pct: data.completeness_pct ?? 0,
-            owned: data.owned_cards ?? 0,
-            total: data.total_cards ?? 0,
-            miss: data.missing_cards ?? 0,
-          });
-        const tbody = document.getElementById("craftMissingBody");
-        const missList = data.missing || [];
-        if (!missList.length) {
-          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#4ade80;font-weight:700;">${esc(t("craft.all_owned", "All cards owned — 0 Dust needed!"))}</td></tr>`;
-          return;
-        }
-        tbody.innerHTML = missList.map(m => `
-          <tr>
-            <td style="font-weight:700;"><span class="pill pill-fmt" style="margin-right:6px;">${m.cost}</span>${esc(m.name)}</td>
-            <td>${esc(m.rarity)}</td>
-            <td>${m.owned} / ${m.required}</td>
-            <td style="color:#fbbf24;font-weight:800;">${m.missing_dust}</td>
-            <td><button class="btn mark-owned-btn" data-cid="${esc(m.card_id)}" data-req="${m.required}" style="padding:4px 8px;font-size:11px;">+Owned</button></td>
-          </tr>
-        `).join("");
-        tbody.querySelectorAll(".mark-owned-btn").forEach(btn => {
-          btn.addEventListener("click", async () => {
-            await fetch("/api/collection/update", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ card_id: btn.getAttribute("data-cid"), count: parseInt(btn.getAttribute("data-req"), 10) || 1 }),
-            });
-            await loadCollectionSummary();
-            if (lastCraftPayload) await analyzePayload(lastCraftPayload);
-          });
-        });
-      } catch (_) {}
-    }
+    document.getElementById("btnSubMissing").addEventListener("click", () => { craftViewMode = "missing"; renderCraftResult(); });
+    document.getElementById("btnSubOwned").addEventListener("click", () => { craftViewMode = "owned"; renderCraftResult(); });
 
     document.getElementById("btnSyncCollection").addEventListener("click", async () => {
-      await fetch("/api/collection/scan", { method: "POST", body: "{}" });
-      await loadCollectionSummary();
-      if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+      const btn = document.getElementById("btnSyncCollection");
+      btn.disabled = true;
+      try {
+        await fetch("/api/collection/scan", { method: "POST", body: "{}" });
+        await loadCollectionSummary();
+        if (lastCraftPayload) await analyzePayload(lastCraftPayload);
+        await loadCraftRecommendations();
+        await loadCollectionSearch();
+        if (liveMetaData) await loadLiveMeta(false);
+        showToast("🔍 Collection synced from your Hearthstone decks!");
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     document.getElementById("btnAnalyzeDeckstring").addEventListener("click", () => {
@@ -836,19 +1443,25 @@
 
     document.getElementById("craftMetaPicker").addEventListener("change", e => {
       const idx = e.target.value;
-      if (idx === "" || !metaData || !metaData.tier_list) return;
-      const arch = metaData.tier_list[parseInt(idx, 10)];
-      if (!arch) return;
-      const cmap = {};
-      (arch.cards || []).forEach(c => { cmap[c.card_id] = c.count; });
-      analyzePayload({ cards: cmap, deck_name: `${arch.name} (${arch.hero_class})` });
+      const decks = (liveMetaData && liveMetaData.decks) || [];
+      if (idx === "" || !decks[parseInt(idx, 10)]) return;
+      const d = decks[parseInt(idx, 10)];
+      if (d.deckstring) {
+        document.getElementById("craftDeckstringInput").value = d.deckstring;
+        analyzePayload({ deckstring: d.deckstring, deck_name: `${d.name} (${d.hero_class}) • ${d.winrate}% WR` });
+      }
     });
+
+    document.getElementById("collectionSearchInput").addEventListener("input", () => {
+      clearTimeout(collSearchTimer);
+      collSearchTimer = setTimeout(loadCollectionSearch, 200);
+    });
+    document.getElementById("chkCollectionOwnedOnly").addEventListener("change", loadCollectionSearch);
 
     loadTranslations().finally(() => {
       loadStats();
-      loadMeta();
+      loadCollectionSummary().then(() => loadLiveMeta(false));
       loadTelemetryStatus();
-      loadCollectionSummary();
     });
   </script>
 </body>

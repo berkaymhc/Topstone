@@ -181,6 +181,104 @@ class CollectionManager:
             "owned": owned_items,
         }
 
+    def quick_deck_dust(self, cards_map: Dict[Any, int]) -> Dict[str, Any]:
+        """Fast Arcane Dust & completeness computation for ranking hundreds of live meta decks."""
+        total_req = 0
+        total_owned = 0
+        total_dust = 0
+        missing_dust = 0
+
+        with self.lock:
+            owned_dict = self._store.get("owned", {})
+            for raw_k, req_cnt in (cards_map or {}).items():
+                cid = str(raw_k or "").strip()
+                if not cid:
+                    continue
+                req = max(1, int(req_cnt or 1))
+                total_req += req
+                cinfo = self.card_db.get_by_id(cid) if self.card_db else None
+                rarity = str(cinfo.get("rarity", "COMMON") if cinfo else "COMMON").upper()
+                uncraft = self._is_uncraftable(cinfo)
+                unit_dust = 0 if uncraft else CRAFT_COST_BY_RARITY.get(rarity, 40)
+                total_dust += req * unit_dust
+
+                if uncraft:
+                    have = req
+                else:
+                    raw_have = int(owned_dict.get(cid, 0) or 0)
+                    if raw_have == 0:
+                        alt = cid[5:] if cid.startswith("CORE_") else f"CORE_{cid}"
+                        raw_have = int(owned_dict.get(alt, 0) or 0)
+                    have = min(req, raw_have)
+
+                total_owned += have
+                missing_dust += max(0, req - have) * unit_dust
+
+        pct = round((total_owned / total_req) * 100.0, 1) if total_req > 0 else 100.0
+        return {
+            "total_cards": total_req,
+            "owned_cards": total_owned,
+            "missing_cards": max(0, total_req - total_owned),
+            "completeness_pct": pct,
+            "total_dust": total_dust,
+            "missing_dust": missing_dust,
+        }
+
+    def search_cards(self, query: str = "", owned_only: bool = False, limit: int = 40) -> List[Dict[str, Any]]:
+        """Searches collectible Hearthstone cards with current owned counts for interactive Collection editing."""
+        if not self.card_db:
+            return []
+        q = str(query or "").strip().lower()
+        lim = max(1, min(100, int(limit or 40)))
+        results: List[Dict[str, Any]] = []
+        seen_names = set()
+
+        with self.lock:
+            if owned_only:
+                owned_cids = list((self._store.get("owned", {}) or {}).keys())
+                candidates = [self.card_db.get_by_id(cid) for cid in owned_cids]
+            else:
+                candidates = list((getattr(self.card_db, "cards_by_id", {}) or {}).values())
+
+            for c in candidates:
+                if not c or not c.get("collectible"):
+                    continue
+                ctype = str(c.get("type", "") or "").upper()
+                if ctype not in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                    continue
+                if ctype == "HERO" and str(c.get("set", "") or "").upper() == "HERO_SKINS":
+                    continue
+                cid = str(c.get("id", "") or "")
+                name = str(c.get("name", "") or "")
+                if not cid or not name:
+                    continue
+                if q and q not in name.lower() and q not in cid.lower() and q not in str(c.get("cardClass", "")).lower():
+                    continue
+                norm_n = (name.lower(), str(c.get("cardClass", "")).upper())
+                if norm_n in seen_names:
+                    continue
+                seen_names.add(norm_n)
+                rarity = str(c.get("rarity", "COMMON") or "COMMON").upper()
+                max_copies = 1 if rarity == "LEGENDARY" else 2
+                owned = self.get_owned_count(cid)
+                if owned_only and owned <= 0:
+                    continue
+                results.append({
+                    "card_id": cid,
+                    "name": name,
+                    "cost": int(c.get("cost", 0) or 0),
+                    "rarity": rarity,
+                    "card_class": str(c.get("cardClass", "NEUTRAL") or "NEUTRAL").upper(),
+                    "max_copies": max_copies,
+                    "owned": min(max_copies, owned),
+                    "uncraftable": self._is_uncraftable(c),
+                    "unit_dust": 0 if self._is_uncraftable(c) else CRAFT_COST_BY_RARITY.get(rarity, 40),
+                })
+
+        rarity_order = {"LEGENDARY": 0, "EPIC": 1, "RARE": 2, "COMMON": 3, "FREE": 4}
+        results.sort(key=lambda x: (-x["owned"], rarity_order.get(x["rarity"], 4), x["cost"], x["name"]))
+        return results[:lim]
+
     def analyze_deckstring(self, deckstring: str, deck_name: str = "") -> Dict[str, Any]:
         parsed = parse_deckstring(deckstring)
         cards = dict(parsed.get("cards", {}) or {})
