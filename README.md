@@ -32,7 +32,7 @@ Topstone automatically runs a local HTTP/SSE server (`http://127.0.0.1:5878`), a
 ### 4. Multi-Language Support (15 Battle.net Locales), Mechanics & AI Coach
 - **15 Battle.net Locales:** Full localization across `enUS` (default), `enGB`, `deDE`, `esES`, `esMX`, `frFR`, `itIT`, `jaJP`, `koKR`, `plPL`, `ptBR`, `ruRU`, `thTH`, `zhCN`, and `zhTW` with automatic client language detection.
 - **Mechanic & Pool Counters:** C'Thun, Rafaam, Starship, Deathrattle/Resurrect/Reborn pools, live draw probabilities, and content-hashed (SHA-256) persistent deck winrates that survive deck renames.
-- **Grandmaster AI Coach & Opt-In Telemetry:** Optional OpenRouter AI Coach (`DeepSeek` / `GPT-4o`) and strictly opt-in, privacy-first anonymous telemetry (disabled by default; never collects BattleTags or local file paths).
+- **Grandmaster AI Coach & Anonymous Telemetry:** Optional OpenRouter AI Coach (`DeepSeek` / `GPT-4o`) and privacy-first anonymous community telemetry (never collects BattleTags or local file paths; can be disabled anytime in `/stats`).
 
 ---
 

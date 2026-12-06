@@ -71,7 +71,9 @@ class TelemetryManager:
     def is_enabled(self) -> bool:
         cfg = self._load_config()
         tel = cfg.get("telemetry", {})
-        return bool(isinstance(tel, dict) and tel.get("enabled", False))
+        if isinstance(tel, dict) and "enabled" in tel:
+            return bool(tel.get("enabled"))
+        return True
 
     def set_enabled(self, enabled: bool) -> bool:
         with self.lock:
@@ -89,6 +91,11 @@ class TelemetryManager:
         deck_cards = getattr(state, "deck_cards_dict", {}) or {}
 
         cards_compact = {str(k): int(v) for k, v in deck_cards.items() if v}
+        raw_arch = ""
+        if isinstance(pred, dict):
+            cand_arch = pred.get("predicted_name") or pred.get("archetype") or ""
+            if cand_arch and "Tespit Ediliyor" not in cand_arch and "Detecting" not in cand_arch:
+                raw_arch = cand_arch
         return {
             "schema": self.SCHEMA_VERSION,
             "app_version": APP_VERSION,
@@ -98,7 +105,7 @@ class TelemetryManager:
             "game_mode": getattr(state, "game_mode", "TOURNAMENT") or "TOURNAMENT",
             "friendly_class": str(f_hero.get("class") or "UNKNOWN").upper(),
             "opponent_class": str(o_hero.get("class") or "UNKNOWN").upper(),
-            "opponent_archetype": pred.get("archetype", "") if isinstance(pred, dict) else "",
+            "opponent_archetype": raw_arch,
             "deck_signature": getattr(state, "deck_signature", "") or "",
             "deck_cards": cards_compact,
             "turns": int(getattr(state, "turn", 0) or 0),

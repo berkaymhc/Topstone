@@ -247,6 +247,26 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/logo.png":
+                try:
+                    from src.utils.paths import get_asset_path
+                    logo_path = get_asset_path("topstone_logo.png")
+                    if os.path.exists(logo_path):
+                        with open(logo_path, "rb") as lf:
+                            data = lf.read()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "image/png")
+                        self.send_header("Cache-Control", "public, max-age=86400")
+                        self.send_header("Access-Control-Allow-Origin", "*")
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                except Exception:
+                    pass
+                self.send_response(404)
+                self.end_headers()
+                return
+
             elif path_only.startswith("/api/tile/"):
                 raw_cid = os.path.basename(path_only).rsplit(".", 1)[0]
                 cid = "".join(ch for ch in raw_cid if ch.isalnum() or ch == "_")

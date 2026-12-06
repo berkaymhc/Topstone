@@ -18,13 +18,18 @@ config.json
 cache/
 data/cache_images/
 data/cards.json
+data/cards_*.json
 data/cards_all.json
 data/cards_cache*.json
 data/cards_standard.json
 
-# User-specific runtime match history and deleted decks
+# User-specific runtime match history, collection, replays and caches
 data/match_stats.json
 data/deleted_decks.json
+data/collection.json
+data/telemetry_queue.json
+data/replays/
+data/live_meta_cache/
 data/test_*.png
 data/coin_crop_*.png
 

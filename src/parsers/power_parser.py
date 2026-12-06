@@ -707,6 +707,7 @@ class PowerParser:
             if hasattr(self, "mulligan_ordered_eids"):
                 self.mulligan_ordered_eids.clear()
             self.player_timeouts.clear()
+            self.player_names_by_pid = {}
             self.friendly_hero_power_count = 0
             self.current_player_pid = None
             self.current_entity_id = None
@@ -841,11 +842,11 @@ class PowerParser:
                 pid = int(m_id.group(1)) if m_id else 0
                 count_max = int(m_cnt.group(1)) if m_cnt else 3
 
-                # Kimin mulligan'ı? (FireLancer veya friendly_name/friendly_id eşleşmesi)
+                # Identify friendly mulligan via friendly_name / friendly_tag / friendly_id / UNKNOWN HUMAN PLAYER
                 is_friendly = False
-                if "FireLancer" in pname or (self.state.friendly_name and self.state.friendly_name in pname):
+                if self.friendly_tag and self.friendly_tag in pname:
                     is_friendly = True
-                elif self.friendly_tag and self.friendly_tag in pname:
+                elif self.state.friendly_name and self.state.friendly_name not in ("Player", "") and self.state.friendly_name in pname:
                     is_friendly = True
                 elif self.state.friendly_id > 0 and pid == self.state.friendly_id:
                     is_friendly = True
@@ -894,9 +895,7 @@ class PowerParser:
                 is_friendly_choice = False
                 if self.friendly_tag and self.friendly_tag in line:
                     is_friendly_choice = True
-                elif self.state.friendly_name and self.state.friendly_name in line:
-                    is_friendly_choice = True
-                elif "FireLancer" in line:
+                elif self.state.friendly_name and self.state.friendly_name not in ("Player", "") and self.state.friendly_name in line:
                     is_friendly_choice = True
                 elif self.state.friendly_id > 0 and (f"player={self.state.friendly_id}" in line or f"id={self.state.friendly_id}" in line):
                     is_friendly_choice = True
@@ -1275,18 +1274,27 @@ class PowerParser:
             if m_gp:
                 pid = int(m_gp.group("pid"))
                 pname = m_gp.group("pname").strip()
+                if not hasattr(self, "player_names_by_pid"):
+                    self.player_names_by_pid = {}
+                if pname and "UNKNOWN HUMAN PLAYER" not in pname:
+                    self.player_names_by_pid[pid] = pname
                 if "UNKNOWN HUMAN PLAYER" in pname:
                     self.state.opponent_id = pid
                     self.state.friendly_id = 1 if pid == 2 else 2
-                elif pname.startswith("FireLancer") or "FireLancer" in pname:
-                    self.state.friendly_id = pid
-                    self.state.opponent_id = 1 if pid == 2 else 2
-                    self.state.friendly_name = pname.split('#')[0]
-                    self.friendly_tag = pname
+                    known_f = self.player_names_by_pid.get(self.state.friendly_id, "")
+                    if known_f:
+                        self.friendly_tag = known_f
+                        self.state.friendly_name = known_f.split('#')[0]
+                        if self.state.opponent_name == self.state.friendly_name:
+                            self.state.opponent_name = "Opponent"
                 elif pname:
                     if self.state.friendly_id == pid:
+                        self.friendly_tag = pname
                         self.state.friendly_name = pname.split('#')[0]
-                    else:
+                    elif self.state.opponent_id == pid:
+                        self.state.opponent_name = pname.split('#')[0]
+                    elif self.state.friendly_id == 0:
+                        # Player 1 often logs before Player 2 (UNKNOWN HUMAN PLAYER); store provisionally
                         self.state.opponent_name = pname.split('#')[0]
                 self.state.notify()
             return
@@ -1935,9 +1943,7 @@ class PowerParser:
                 is_friendly_player = False
                 if self.friendly_tag and self.friendly_tag in estr:
                     is_friendly_player = True
-                elif self.state.friendly_name and (self.state.friendly_name in estr or estr.startswith(self.state.friendly_name)):
-                    is_friendly_player = True
-                elif "FireLancer" in estr:
+                elif self.state.friendly_name and self.state.friendly_name not in ("Player", "") and (self.state.friendly_name in estr or estr.startswith(self.state.friendly_name)):
                     is_friendly_player = True
                 elif eid and (eid == self.state.friendly_id or eid == self.hero_entity_to_player.get(self.state.friendly_id)):
                     is_friendly_player = True
