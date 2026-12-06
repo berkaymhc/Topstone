@@ -626,6 +626,7 @@ class GameState:
         "EX1_014": ("EX1_014t", False),           # King Mukla -> Bananas
         "CORE_EX1_014": ("EX1_014t", False),
         "CAP_107": ("CAP_107t", False),           # Cannonmaster -> Cannoneer
+        "TLC_902": ("TLC_630t", False),           # Infestation -> Gorishi Stinger
     }
 
     _NON_DETERMINISTIC_TERMS = (
@@ -708,12 +709,13 @@ class GameState:
                         ):
                             result = (cid, False)
                         else:
-                            # 3. Explicitly named card in text (handles stats like "Get a 1/1 Cannoneer that...")
+                            # 3. Explicitly named card in text (handles "1-Cost", "1/1", etc. before token name)
+                            mod_prefix = r"(?:(?:\d+-Cost|\d+/\d+|[a-z]+)\s+){0,2}"
                             for pat in (
-                                r"(?:add|get|give)\s+(?:your opponent\s+|each player\s+|both players\s+)?(?:an?|two|three|\d+)?\s*'([^']{3,35})'",
-                                r"\bget\s+(?:an?|two|three|\d+)\s+(?:\d+/\d+\s+)?(?:[a-z]+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|\s+that\b|\s+with\b|\s+to\b|\s+spells?\b|\s+cards?\b|$)",
-                                r"\badd\s+(?:an?|two|three|\d+)\s+(?:\d+/\d+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})\s+to\s+(?:your|their|each player's|your opponent's)\s+hand\b",
-                                r"\bgive\s+(?:your opponent|each player|both players)\s+(?:an?|two|three|\d+)\s+(?:\d+/\d+\s+)?([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){0,3})(?:\.|,|!|\s+that\b|\s+with\b|$)",
+                                r"(?:[Aa]dd|[Gg]et|[Gg]ive)\s+(?:your opponent\s+|each player\s+|both players\s+)?(?:an?|two|three|\d+)?\s*'([^']{3,35})'",
+                                rf"\b[Gg]et\s+(?:an?|two|three|\d+)\s+{mod_prefix}([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){{0,3}})(?:\.|,|!|\s+that\b|\s+with\b|\s+to\b|\s+spells?\b|\s+cards?\b|$)",
+                                rf"\b[Aa]dd\s+(?:an?|two|three|\d+)\s+{mod_prefix}([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){{0,3}})\s+to\s+(?:your|their|each player's|your opponent's)\s+hand\b",
+                                rf"\b[Gg]ive\s+(?:your opponent|each player|both players)\s+(?:an?|two|three|\d+)\s+{mod_prefix}([A-Z][A-Za-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){{0,3}})(?:\.|,|!|\s+that\b|\s+with\b|$)",
                             ):
                                 m = re.search(pat, clean_text)
                                 if m:
