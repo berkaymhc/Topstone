@@ -43,6 +43,14 @@ class DiscoverAdvisor:
         if any(cid in ("BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4", "BE_013t6") for cid in card_ids):
             return self._evaluate_cthun_choices(card_ids, current_turn, context or {})
 
+        # Give-to-Opponent / Discard Choices (e.g. Dark Bribe, Zuramat's Prison):
+        # Objective is INVERTED — recommend the safest / least harmful card to give away or discard!
+        neg_mode = self._detect_negative_choice_mode(source_cid, (context or {}).get("source_name", ""))
+        if neg_mode:
+            return self._evaluate_give_or_discard_choices(
+                card_ids, deck, current_turn, player_class, available_mana, mode=neg_mode
+            )
+
         # Destedeki kabileler ve büyü okulları profilini çıkar
         deck_tribes: Dict[str, int] = {}
         deck_spell_schools: Dict[str, int] = {}
@@ -294,6 +302,161 @@ class DiscoverAdvisor:
             })
 
         # Orijinal Discover seçenek sırasına (slot 0, 1, 2) göre geri diz (Kopya kartlar dahil birebir korunur)
+        results.sort(key=lambda r: r["orig_idx"])
+        return results
+
+    def _detect_negative_choice_mode(self, source_cid: str = "", source_name: str = "") -> str:
+        """
+        Detects choices where the picked card is GIVEN to the opponent ('give')
+        or DISCARDED ('discard') instead of kept by the player.
+        """
+        if source_cid in ("JAIL_206",):
+            return "give"
+        if source_cid in ("JAIL_887",):
+            return "discard"
+        src = self._resolve_card(source_cid) if source_cid else None
+        if not src and source_name and self.card_db:
+            src = self.card_db.get_by_name(source_name)
+        if not src:
+            return ""
+        txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", (src.get("text") or ""))).lower()
+        if any(p in txt for p in (
+            "pick one to give to your opponent",
+            "choose a card to give to your opponent",
+            "give one to your opponent",
+        )):
+            return "give"
+        if any(p in txt for p in (
+            "choose a card to discard",
+            "pick one to discard",
+            "pick a card to discard",
+        )):
+            return "discard"
+        return ""
+
+    def _evaluate_give_or_discard_choices(
+        self,
+        card_ids: List[str],
+        deck: Dict[str, int],
+        current_turn: int,
+        player_class: str,
+        available_mana: Optional[int],
+        mode: str = "give",
+    ) -> List[Dict[str, Any]]:
+        """
+        Inverted Discover evaluator for Give-to-Opponent (Dark Bribe) and Discard (Zuramat's Prison).
+        Higher score = SAFEST / LEAST HARMFUL card to give away or discard.
+        """
+        turn_cap = max(1, min(10, current_turn))
+        opp_next_mana = min(10, turn_cap + 1)
+        evaluated = []
+
+        for orig_idx, cid in enumerate(card_ids):
+            cinfo = self._resolve_card(cid)
+            name = cinfo.get("name", cid) if cinfo else cid
+            cost = int(cinfo.get("cost", 0) or 0) if cinfo else 0
+            rarity = (cinfo.get("rarity", "COMMON") or "COMMON").upper() if cinfo else "COMMON"
+            text = (cinfo.get("text", "") or "") if cinfo else ""
+            raw_text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", text)).strip()
+            lower = raw_text.lower()
+
+            # Start neutral; positive = good to give/discard, negative = keep!
+            give_score = 50.0
+            tags: List[str] = []
+
+            # 1. Cost / Tempo impact for opponent (expensive clunky cards are much safer to give)
+            if cost == 0:
+                give_score -= 22.0
+                tags.append("0-Mana • Keep!")
+            elif cost <= 2:
+                give_score -= 14.0
+                tags.append("Cheap Tempo")
+            elif cost >= opp_next_mana + 2:
+                give_score += 20.0
+                tags.append("Too Slow for Opp" if mode == "give" else "High Cost")
+            elif cost >= opp_next_mana:
+                give_score += 12.0
+                tags.append("Clunky Cost")
+            else:
+                give_score += 4.0
+
+            # 2. Narrow / situational tech cards are ideal to give away or discard
+            if any(k in lower for k in (
+                "7 or more attack", "destroy your opponent's weapon", "silence",
+                "secret", "if your deck", "if you're holding", "your starship",
+                "your c'thun", "your hero power",
+            )):
+                give_score += 18.0
+                tags.append("Situational Tech")
+
+            # 3. Own combo / quest / portal / draw / win-condition cards are critical to KEEP
+            if any(k in lower for k in ("shuffle the next portal", "broxigar", "quest", "imbue")):
+                give_score -= 20.0
+                tags.append("Core Deck Piece")
+            if any(k in lower for k in ("draw", "discover")):
+                give_score -= 10.0
+            if any(k in lower for k in ("rush", "charge", "lifesteal", "deal ", "summon ")):
+                if "for your opponent" not in lower:
+                    give_score -= 9.0
+                    if mode == "give":
+                        tags.append("Immediate Threat")
+            if rarity == "LEGENDARY":
+                give_score -= 8.0
+
+            evaluated.append({
+                "orig_idx": orig_idx,
+                "card_id": cid,
+                "name": name,
+                "cost": cost,
+                "rarity": rarity,
+                "raw_score": give_score,
+                "tags": tags,
+            })
+
+        evaluated.sort(key=lambda x: x["raw_score"], reverse=True)
+        base_percentages = [88, 66, 40, 30]
+        best_lbl = "★ BEST TO GIVE" if mode == "give" else "★ BEST TO DISCARD"
+        alt_lbl = "SAFE ALTERNATIVE"
+        worst_lbl = "⛔ KEEP THIS"
+
+        results = []
+        for idx, item in enumerate(evaluated):
+            target_pct = base_percentages[min(idx, len(base_percentages) - 1)]
+            if idx == 0:
+                pct = max(78, min(95, target_pct + int((item["raw_score"] - 65) * 0.2)))
+                label = best_lbl
+                color = "#10b981"
+                border_color = "#34d399"
+            elif idx == 1:
+                pct = max(52, min(74, target_pct + int((item["raw_score"] - 50) * 0.15)))
+                label = alt_lbl
+                color = "#38bdf8"
+                border_color = "#7dd3fc"
+            else:
+                pct = max(22, min(46, target_pct + int((item["raw_score"] - 40) * 0.15)))
+                label = worst_lbl
+                color = "#ef4444"
+                border_color = "#f87171"
+
+            item_tags = item["tags"] or (["Safest to Give"] if idx == 0 else ["Keep Value"])
+            impact_val = round((pct - 50.0) * 0.1, 2)
+            impact_str = f"+{impact_val:.2f}" if impact_val >= 0 else f"{impact_val:.2f}"
+
+            results.append({
+                "orig_idx": item["orig_idx"],
+                "card_id": item["card_id"],
+                "name": item["name"],
+                "cost": item["cost"],
+                "rarity": item["rarity"],
+                "percentage": pct,
+                "percentage_str": f"{pct}%",
+                "impact_str": impact_str,
+                "label": label,
+                "color": color,
+                "border_color": border_color,
+                "tags": item_tags[:2],
+            })
+
         results.sort(key=lambda r: r["orig_idx"])
         return results
 
