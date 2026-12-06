@@ -652,6 +652,45 @@ class GameState:
             return True
         return False
 
+    def _find_constructed_card_by_name(self, cand_name: str, creator_info: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        """Finds a constructed playable card/token by exact name, excluding Battlegrounds/Mercenaries/Tavern Brawl IDs."""
+        if not self.card_db or not cand_name:
+            return None
+        names_to_try = [cand_name.lower()]
+        if cand_name.lower().endswith("s") and len(cand_name) > 3:
+            names_to_try.append(cand_name[:-1].lower())
+        creator_set = str((creator_info or {}).get("set") or "").upper()
+        creator_id = str((creator_info or {}).get("id") or "")
+        creator_base = creator_id[5:] if creator_id.startswith("CORE_") else creator_id
+        best = None
+        best_rank = -1
+        for cid, c in (getattr(self.card_db, "cards_by_id", {}) or {}).items():
+            if not c or c.get("type") not in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                continue
+            cset = str(c.get("set") or "").upper()
+            if cset in ("BATTLEGROUNDS", "MERCENARIES", "TB", "TAVERNS_OF_TIME", "HERO_SKINS"):
+                continue
+            if cid.startswith(("BG", "BGS_", "TB_", "LETL_", "MERC_", "THD_", "RLK_Prologue", "BOM_", "Story_")):
+                continue
+            nm = str(c.get("name") or "").lower()
+            if nm not in names_to_try:
+                continue
+            rank = 0
+            if creator_base and cid.startswith(creator_base):
+                rank += 100
+            if creator_set and cset == creator_set:
+                rank += 40
+            if c.get("collectible"):
+                rank += 10
+            if not cid.startswith("VAN_"):
+                rank += 5
+            if c.get("cost") is not None:
+                rank += 2
+            if rank > best_rank:
+                best_rank = rank
+                best = c
+        return best
+
     def resolve_deterministic_created_card(self, creator_cid: str = "", creator_name: str = "") -> tuple:
         """
         Infers the exact (card_id, is_coin) when a creator card deterministically adds a known
@@ -720,10 +759,8 @@ class GameState:
                                 m = re.search(pat, clean_text)
                                 if m:
                                     cand = m.group(1).strip()
-                                    target = self.card_db.get_by_name(cand)
-                                    if not target and cand.endswith("s"):
-                                        target = self.card_db.get_by_name(cand[:-1])
-                                    if target and target.get("id") and target.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                                    target = self._find_constructed_card_by_name(cand, cinfo)
+                                    if target and target.get("id"):
                                         result = (target["id"], "COIN" in target["id"].upper())
                                         break
                             # 4. Exact child token in CardDatabase (Miniaturize, Gigantify, fixed hand token)
