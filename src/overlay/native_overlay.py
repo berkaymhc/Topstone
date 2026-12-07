@@ -5482,7 +5482,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         get_shared_impact_popup().hide_impact()
 
     def highlight_hand_hover(self, source_cid: str):
-        """Highlights remaining IN DECK targets & shows pool popup when hovering a card in Hearthstone's bottom hand."""
+        """Highlights remaining IN DECK targets when hovering a deck-tutor card in Hearthstone's bottom hand."""
         if not source_cid:
             self.clear_hand_hover()
             return
@@ -5493,8 +5493,6 @@ class PlayerDeckOverlay(ResizableOverlay):
             self.clear_hand_hover()
             return
 
-        state_dict = self.game_state.to_dict()
-        in_deck_cards = state_dict.get("player", {}).get("in_deck", [])
         deck_items = [
             it for it in self.card_items
             if getattr(it, "_section_kind", "") == "in_deck" and it.card_id and not it.is_drawn
@@ -5505,40 +5503,20 @@ class PlayerDeckOverlay(ResizableOverlay):
             self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False)
             if is_tutor else set()
         )
-        impact_payload = (
-            self.synergy_detector.build_discover_deck_impact(source_cid, in_deck_cards)
-            if is_tutor else None
-        )
-        if not impact_payload:
-            impact_payload = self.impact_detector.detect_impact(source_cid, state_dict, is_friendly=True)
 
-        # Only light up when the hovered hand card explicitly pulls/discovers/draws/buffs from YOUR DECK (or graveyard pool)
-        if not is_tutor and not impact_payload:
+        # Only light up when the hovered hand card explicitly pulls/discovers/draws/buffs from YOUR DECK
+        if not is_tutor or not synergy_cids:
             self.clear_hand_hover()
             return
 
         self._hand_hover_cid = source_cid
-        has_synergy = bool(synergy_cids)
         for item in self.card_items:
             if getattr(item, "_section_kind", "") == "in_deck" and not item.is_drawn and item.card_id in synergy_cids:
                 item.set_synergy(True)
                 item.set_dimmed(False)
             else:
                 item.set_synergy(False)
-                item.set_dimmed(has_synergy and getattr(item, "_section_kind", "") == "in_deck")
-
-        if impact_payload and self.isVisible():
-            ov_geo = self.geometry()
-            anchor_pt = QPoint(ov_geo.left(), ov_geo.top() + 80)
-            get_shared_impact_popup().show_impact(
-                impact_payload,
-                anchor_pt,
-                ov_geo.left(),
-                ov_geo.width(),
-                ov_geo.top() + 70,
-            )
-        else:
-            get_shared_impact_popup().hide_impact()
+                item.set_dimmed(getattr(item, "_section_kind", "") == "in_deck")
 
     def clear_hand_hover(self):
         if not getattr(self, "_hand_hover_cid", ""):
@@ -5547,7 +5525,6 @@ class PlayerDeckOverlay(ResizableOverlay):
         for item in self.card_items:
             item.set_synergy(False)
             item.set_dimmed(False)
-        get_shared_impact_popup().hide_impact()
 
     def update_ui(self):
         state = self.game_state.to_dict()
