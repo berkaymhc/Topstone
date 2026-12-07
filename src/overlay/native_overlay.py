@@ -2557,9 +2557,9 @@ class OpponentHandScreenOverlay(QWidget):
             bw.deleteLater()
         self.badge_widgets.clear()
 
-        # Hearthstone's opponent hand fan sits slightly left of 16:9 board center (~47.6%)
-        # Place each badge squarely ON the upper-mid center of its visible card back (0..62px at 1080p)
-        # so it is 100% unmistakably attached to that card instead of floating below the corner gap.
+        # Hearthstone's opponent hand fans left-to-right where each card overlaps the right half of the card
+        # to its left. Placing each badge on the card's EXPOSED bottom-left tip (between left edge & center,
+        # near the lower tip of the card back) avoids sitting on the seam between two overlapping cards.
         scale = game_h / 1080.0
         cx = (game_x + game_w * 0.476) - overlay_x
         spacing_table = {
@@ -2577,9 +2577,11 @@ class OpponentHandScreenOverlay(QWidget):
         base_spacing = spacing_table.get(n_cards, max(32.0, 370.0 / max(n_cards, 1)))
         spacing = base_spacing * scale
         total_span = (n_cards - 1) * spacing
-        start_x = cx - (total_span / 2.0)
+        # Shift into each card's uncovered left-center tip (keeps badge off the right-side overlap seam)
+        exposed_left_shift = (min(18.0, base_spacing * 0.34) * scale) if n_cards >= 2 else 0.0
+        start_x = cx - (total_span / 2.0) - exposed_left_shift
 
-        badge_size = max(24, min(34, int(30.0 * scale)))
+        badge_size = max(22, min(28, int(26.0 * scale)))
         mask_region = QRegion()
 
         for i, card in enumerate(hand_cards):
@@ -2593,9 +2595,9 @@ class OpponentHandScreenOverlay(QWidget):
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
             norm_i = (i - (n_cards - 1) / 2.0) / max((n_cards - 1) / 2.0, 1.0) if n_cards > 1 else 0.0
-            # Center cards hang slightly lower; outer cards angle upward along the top fan
-            arc_lift = int((norm_i ** 2) * (10.0 * scale))
-            by = int(24.0 * scale) - arc_lift
+            # Anchor right along the lower-left tip curve of the opponent's fanned cards
+            arc_lift = int((norm_i ** 2) * (12.0 * scale))
+            by = int(42.0 * scale) - arc_lift
             by = max(4, min(overlay_h - badge_size - 2, by))
 
             badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size)
