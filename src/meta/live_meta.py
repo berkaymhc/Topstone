@@ -116,7 +116,7 @@ class LiveMetaClient:
         try:
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "TopstoneTracker/1.3 (+https://github.com/berkaymhc/Topstone)"},
+                headers={"User-Agent": "TopstoneTracker/1.4 (+https://github.com/berkaymhc/Topstone-Releases)"},
             )
             with urllib.request.urlopen(req, timeout=20) as resp:
                 raw = resp.read()

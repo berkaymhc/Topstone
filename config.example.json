@@ -4,14 +4,6 @@
   "format": "STANDARD",
   "locale": "enUS",
   "card_cache_path": "data/cards_all.json",
-  "ai": {
-    "enabled": false,
-    "api_key": "",
-    "primary_model": "deepseek/deepseek-chat",
-    "thinking_model": "deepseek/deepseek-r1-0528",
-    "fallback_model": "openai/gpt-4o-mini",
-    "auto_request_on_turn": false
-  },
   "telemetry": {
     "enabled": true,
     "endpoint": ""
@@ -25,40 +17,11 @@
     "show_in_hand": true,
     "show_mulligan_on_screen": true,
     "show_end_turn_timer": true,
-    "show_quests": false,
     "show_synergies": true,
-    "show_ai_advisor": false,
-    "show_inhand_order_badges": false,
-    "enable_archetype_prediction": false,
-    "show_opponent_hand_turns": false,
+    "show_secret_helper": true,
     "show_opponent_hand_badges": true,
     "only_when_hearthstone_focused": true,
     "hide_on_main_menu": true,
-    "panel_geometries": {
-      "player_overlay": {
-        "x": 1311,
-        "y": 25,
-        "w": 215,
-        "h": 760
-      },
-      "mulligan_overview": {
-        "x": 9,
-        "y": 69,
-        "w": 235,
-        "h": 500
-      },
-      "opponent_overlay": {
-        "x": 3,
-        "y": 66,
-        "w": 215,
-        "h": 635
-      },
-      "quests_overlay": {
-        "x": 1054,
-        "y": 497,
-        "w": 260,
-        "h": 288
-      }
-    }
+    "panel_geometries": {}
   }
 }

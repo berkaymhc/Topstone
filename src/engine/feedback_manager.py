@@ -18,9 +18,9 @@ from src.utils.updater import APP_VERSION, DEFAULT_GITHUB_REPO
 DEFAULT_FEEDBACK_WEBHOOK_URL = ""
 
 ALLOWED_CATEGORIES = {
-    "bug": ("Bug / Hata", "bug", 0xEF4444),
-    "feature": ("Feature Request / İstek", "enhancement", 0x38BDF8),
-    "missing": ("Missing Card / Eksik", "bug", 0xF59E0B),
+    "bug": ("Bug Report", "bug", 0xEF4444),
+    "feature": ("Feature Request", "enhancement", 0x38BDF8),
+    "missing": ("Missing Card", "bug", 0xF59E0B),
     "other": ("General Feedback", "question", 0xA855F7),
 }
 

@@ -914,9 +914,9 @@
       </div>
 
       <div class="fb-cats" id="fbCategoryBar">
-        <button type="button" class="fb-cat-btn active" data-cat="bug">🐛 Bug / Hata</button>
-        <button type="button" class="fb-cat-btn" data-cat="feature">✨ Feature / İstek</button>
-        <button type="button" class="fb-cat-btn" data-cat="missing">🃏 Missing / Eksik</button>
+        <button type="button" class="fb-cat-btn active" data-cat="bug">🐛 Bug Report</button>
+        <button type="button" class="fb-cat-btn" data-cat="feature">✨ Feature Request</button>
+        <button type="button" class="fb-cat-btn" data-cat="missing">🃏 Missing Card</button>
         <button type="button" class="fb-cat-btn" data-cat="other">💬 Feedback</button>
       </div>
 
@@ -2223,12 +2223,15 @@
             : "";
           resBox.className = "fb-result gh";
           resBox.innerHTML = `
-            <div><strong>✅ Report prepared!</strong> Click below to submit on Topstone GitHub Issues (pre-filled with your details & diagnostics):</div>
+            <div><strong>✅ Report prepared!</strong> Opening Topstone GitHub Issues in a new tab (pre-filled with your details & diagnostics):</div>
             ${imgNote}
             <div style="margin-top:10px;">
               <a href="${esc(data.github_issue_url)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">🚀 Open Pre-Filled GitHub Issue ↗</a>
             </div>
           `;
+          if (data.github_issue_url) {
+            window.open(data.github_issue_url, "_blank", "noopener");
+          }
           resBox.style.display = "block";
           showToast("✅ Report saved — click to open GitHub Issue!");
         }

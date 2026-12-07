@@ -4312,6 +4312,11 @@ class SettingsDialog(QDialog):
         self.cb_synergy.setStyleSheet(cb_style)
         layout.addWidget(self.cb_synergy)
 
+        self.cb_secret_helper = QCheckBox("Show Opponent Secret Helper (? badge)")
+        self.cb_secret_helper.setChecked(ov_cfg.get("show_secret_helper", True))
+        self.cb_secret_helper.setStyleSheet(cb_style)
+        layout.addWidget(self.cb_secret_helper)
+
         try:
             from src.utils.autostart import is_auto_launch_with_hs_enabled
             _auto_hs_on = is_auto_launch_with_hs_enabled()
@@ -4524,6 +4529,7 @@ class SettingsDialog(QDialog):
         ov["show_in_hand"] = self.cb_inhand.isChecked()
         ov["show_probabilities"] = self.cb_probs.isChecked()
         ov["show_synergies"] = self.cb_synergy.isChecked()
+        ov["show_secret_helper"] = self.cb_secret_helper.isChecked()
         ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
         save_config(self.cfg)
@@ -6757,7 +6763,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     act_header = QAction(_tray_esc(f"💎  {t('tray.header', version=APP_VERSION)}"), menu)
     act_header.setEnabled(False)
-    act_toggle = QAction(_tray_esc(f"👁  {t('tray.show_hide')}"), menu)
     act_settings = QAction(_tray_esc(f"⚙  {t('tray.settings')}"), menu)
     act_stats = QAction(_tray_esc(f"📊  {t('tray.stats')}"), menu)
     act_replays = QAction(_tray_esc(f"🎬  {t('tray.replays')}"), menu)
@@ -6777,7 +6782,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
 
     menu.addAction(act_header)
     menu.addSeparator()
-    menu.addAction(act_toggle)
     menu.addAction(act_settings)
     menu.addAction(act_stats)
     menu.addAction(act_replays)
@@ -6791,7 +6795,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     def _refresh_tray_texts():
         tray.setToolTip(t("tray.tooltip", version=APP_VERSION))
         act_header.setText(_tray_esc(f"💎  {t('tray.header', version=APP_VERSION)}"))
-        act_toggle.setText(_tray_esc(f"👁  {t('tray.show_hide')}"))
         act_settings.setText(_tray_esc(f"⚙  {t('tray.settings')}"))
         act_stats.setText(_tray_esc(f"📊  {t('tray.stats')}"))
         act_replays.setText(_tray_esc(f"🎬  {t('tray.replays')}"))
@@ -6871,7 +6874,6 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         tray.hide()
         app.quit()
 
-    act_toggle.triggered.connect(_toggle_overlay)
     act_settings.triggered.connect(player_overlay._open_settings)
     act_stats.triggered.connect(_open_stats)
     act_replays.triggered.connect(_open_replays)
