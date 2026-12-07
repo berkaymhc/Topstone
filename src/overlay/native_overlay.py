@@ -333,6 +333,7 @@ class CardPreviewPopup(QWidget):
             Qt.WindowTransparentForInput
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setStyleSheet("background: transparent; border: none;")
         self._base_w = 225
         self._base_h = 315
@@ -2936,10 +2937,12 @@ class OpponentSecretOverlay(QWidget):
                 self.popup.update_candidates(self._view)
 
     def hide_all(self):
+        was_open = self.isVisible() or self.popup.isVisible()
         self.popup.cancel_hide()
         if self.popup.isVisible():
             self.popup.hide()
-        get_shared_preview_popup().hide_preview()
+        if was_open:
+            get_shared_preview_popup().hide_preview()
         if self.isVisible():
             self.hide()
 
