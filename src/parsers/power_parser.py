@@ -853,10 +853,53 @@ class PowerParser:
                                 b_name = rinfo["name"]
                 b_info["cid"] = b_cid
                 b_info["name"] = b_name
+                if _stream == "GS":
+                    b_type = b_info["type"]
+                    b_ctrl = None
+                    if b_eid and b_eid in self.entities:
+                        b_ctrl = self.entities[b_eid].get("controller")
+                    if b_ctrl is None:
+                        m_bp = re.search(r'\bplayer=(\d+)\b', b_ent_str)
+                        if m_bp:
+                            b_ctrl = int(m_bp.group(1))
+                    if b_ctrl == self.state.friendly_id:
+                        if b_type == "PLAY":
+                            b_ctype = (self.entities.get(b_eid, {}).get("card_type") or "").upper() if b_eid else ""
+                            if not b_ctype and b_cid and self.card_db:
+                                _bi = self.card_db.get_by_id(b_cid)
+                                b_ctype = (_bi.get("type") or "").upper() if _bi else ""
+                            if b_ctype == "SPELL":
+                                b_info["secret_test"] = "CAST_SPELL"
+                            elif b_ctype == "MINION":
+                                b_info["secret_test"] = "PLAY_MINION"
+                        elif b_type == "POWER":
+                            b_ctype = (self.entities.get(b_eid, {}).get("card_type") or "").upper() if b_eid else ""
+                            if not b_ctype and b_cid and self.card_db:
+                                _bi = self.card_db.get_by_id(b_cid)
+                                b_ctype = (_bi.get("type") or "").upper() if _bi else ""
+                            if b_ctype == "HERO_POWER":
+                                b_info["secret_test"] = "HERO_POWER"
+                        elif b_type == "ATTACK":
+                            m_tgt = re.search(r'\bTarget=(?P<tgt>.+?)(?=\s+SubOption=|\s+TriggerKeyword=|$)', line)
+                            if m_tgt:
+                                tgt_str = m_tgt.group("tgt")
+                                t_eid = self._extract_id(tgt_str)
+                                t_ctype = (self.entities.get(t_eid, {}).get("card_type") or "").upper() if t_eid else ""
+                                t_cid = self._extract_card_id(tgt_str) or (self.entities.get(t_eid, {}).get("card_id") if t_eid else "") or ""
+                                if not t_ctype and t_cid and self.card_db:
+                                    _ti = self.card_db.get_by_id(t_cid)
+                                    t_ctype = (_ti.get("type") or "").upper() if _ti else ""
+                                if t_ctype == "HERO" or t_cid.startswith("HERO_"):
+                                    b_info["secret_test"] = "ATTACK_HERO"
+                                elif t_ctype == "MINION":
+                                    b_info["secret_test"] = "ATTACK_MINION"
             self.block_source_stack[_stream].append(b_info)
         elif "BLOCK_END" in line:
             if self.block_source_stack[_stream]:
-                self.block_source_stack[_stream].pop()
+                popped_block = self.block_source_stack[_stream].pop()
+                if _stream == "GS" and popped_block.get("secret_test") and hasattr(self.state, "secret_tracker"):
+                    if self.state.secret_tracker.on_player_action(popped_block["secret_test"]):
+                        self.state.notify()
 
         if "SendChoices" in line or "DebugPrintEntitiesChosen" in line:
             self.in_mulligan_choices = False
@@ -1123,6 +1166,15 @@ class PowerParser:
                             self.opponent_weapon_eid = w_eid if w_eid > 0 else None
                     except Exception:
                         pass
+                elif stag == "CLASS":
+                    ent["card_class"] = sval
+                    if ent.get("zone") == "SECRET" and ent.get("controller") == self.state.opponent_id and self.current_entity_id:
+                        if hasattr(self.state, "secret_tracker"):
+                            _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
+                            self.state.secret_tracker.on_secret_added(
+                                self.current_entity_id, sval, game_format=_fmt, turn=self.state.turn, known_cid=ent.get("card_id", "")
+                            )
+                            self.state.notify()
                 elif stag == "ZONE":
                     old_zone = ent.get("zone")
                     ent["zone"] = sval
@@ -1226,6 +1278,18 @@ class PowerParser:
                                 self.opponent_coin_eid = None
                             self.state.opponent_card_removed_from_hand(self.current_entity_id)
                             self._sync_opponent_hand_now()
+                        if hasattr(self.state, "secret_tracker") and self.current_entity_id:
+                            if sval == "SECRET" and old_zone != "SECRET":
+                                _sc_info = self.card_db.get_by_id(cid_val) if (cid_val and self.card_db) else None
+                                _sec_cls = ent.get("card_class") or (_sc_info.get("cardClass") if _sc_info else "") or getattr(self.state, "opponent_class", "") or "MAGE"
+                                _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
+                                self.state.secret_tracker.on_secret_added(
+                                    self.current_entity_id, _sec_cls, game_format=_fmt, turn=self.state.turn, known_cid=cid_val or ""
+                                )
+                                self.state.notify()
+                            elif old_zone == "SECRET" and sval != "SECRET":
+                                self.state.secret_tracker.on_secret_removed(self.current_entity_id, revealed_cid=cid_val or "")
+                                self.state.notify()
 
                     self._sync_deck_counts_now()
                 elif stag == "WAS_DISCOVER_OPTION":
@@ -2049,6 +2113,15 @@ class PowerParser:
                 ent["taunt"] = (val in ("1", 1, True, "True"))
             elif tag == "DIVINE_SHIELD" and ent:
                 ent["divine_shield"] = (val in ("1", 1, True, "True"))
+            elif tag == "CLASS" and ent:
+                ent["card_class"] = val
+                if ent.get("zone") == "SECRET" and ent.get("controller") == self.state.opponent_id and eid:
+                    if hasattr(self.state, "secret_tracker"):
+                        _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
+                        self.state.secret_tracker.on_secret_added(
+                            eid, val, game_format=_fmt, turn=self.state.turn, known_cid=ent.get("card_id", "")
+                        )
+                        self.state.notify()
 
             elif tag == "MAIN_HAND_WEAPON_ENTITY":
                 try:
@@ -2300,12 +2373,26 @@ class PowerParser:
                         # ve çağırma tokenları ASLA rakip tarafından oynanmış sayılamaz!
                         self.state.remove_opponent_deck_card(eid)
 
+                    if hasattr(self.state, "secret_tracker") and eid:
+                        if val == "SECRET" and old_zone != "SECRET":
+                            _sc_info = self.card_db.get_by_id(cid) if (cid and self.card_db) else None
+                            _sec_cls = ent.get("card_class") or (_sc_info.get("cardClass") if _sc_info else "") or getattr(self.state, "opponent_class", "") or "MAGE"
+                            _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
+                            self.state.secret_tracker.on_secret_added(eid, _sec_cls, game_format=_fmt, turn=self.state.turn, known_cid=cid or "")
+                            self.state.notify()
+                        elif old_zone == "SECRET" and val != "SECRET":
+                            self.state.secret_tracker.on_secret_removed(eid, revealed_cid=cid or "")
+                            self.state.notify()
+
                     if val == "GRAVEYARD" and old_zone in ("PLAY", "HAND") and cid:
                         cinfo = self.card_db.get_by_id(cid) if cid else None
                         if cinfo:
                             ctype = cinfo.get("type", "")
                             if ctype == "MINION" or ent.get("card_type") == "MINION":
                                 self.state.record_opponent_minion_died(eid, cid, turn=self.state.turn)
+                                if old_zone == "PLAY" and self.state.active_player_id == self.state.friendly_id and hasattr(self.state, "secret_tracker"):
+                                    if self.state.secret_tracker.on_player_action("KILL_OPP_MINION"):
+                                        self.state.notify()
                             elif ctype == "SPELL" or ent.get("card_type") == "SPELL":
                                 self.state.record_opponent_spell_cast(eid, cid, turn=self.state.turn)
                             txt = (cinfo.get("text", "") or "").lower()

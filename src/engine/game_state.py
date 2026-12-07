@@ -38,11 +38,13 @@ class GameState:
         from src.engine.collection_manager import CollectionManager
         from src.engine.feedback_manager import FeedbackManager
         from src.engine.replay_recorder import ReplayRecorder
+        from src.engine.secret_tracker import SecretTracker
         from src.engine.telemetry import TelemetryManager
         from src.engine.threat_advisor import OpponentThreatAdvisor
         from src.meta.live_meta import LiveMetaClient
         self.collection_mgr = CollectionManager(card_db)
         self.feedback_mgr = FeedbackManager()
+        self.secret_tracker = SecretTracker(card_db)
         self.live_meta_client = LiveMetaClient(card_db)
         self.threat_advisor = OpponentThreatAdvisor(card_db)
         self.replay_recorder = ReplayRecorder()
@@ -1630,6 +1632,8 @@ class GameState:
                 game_mode=getattr(self, "game_mode", "TOURNAMENT")
             )
             try:
+                if hasattr(self, "secret_tracker") and self.secret_tracker:
+                    self.secret_tracker.reset()
                 if hasattr(self, "replay_recorder") and self.replay_recorder:
                     self.last_replay_id = self.replay_recorder.finalize_match(
                         result, state=self, board_snapshot=replay_board
@@ -2236,5 +2240,6 @@ class GameState:
                     "starship": opponent_counters.get("starship") or {},
                     "prediction": self.prediction,
                     "threats": opp_threats,
+                    "secrets": self.secret_tracker.get_view() if hasattr(self, "secret_tracker") and self.secret_tracker else {"active_count": 0, "remaining_count": 0, "classes": [], "candidates": []},
                 }
             }

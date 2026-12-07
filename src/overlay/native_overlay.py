@@ -2617,6 +2617,440 @@ class OpponentHandScreenOverlay(QWidget):
             self.show()
 
 
+_SECRET_CLASS_ACCENTS = {
+    "MAGE": ("#ec4899", "#be185d"),
+    "HUNTER": ("#22c55e", "#15803d"),
+    "ROGUE": ("#94a3b8", "#475569"),
+    "PALADIN": ("#f59e0b", "#b45309"),
+}
+
+
+class SecretCandidateRow(QWidget):
+    """Single clickable/hoverable candidate row inside SecretCandidatesPopup."""
+
+    def __init__(self, item: Dict[str, Any], on_toggle, parent=None):
+        super().__init__(parent)
+        self.item = item
+        self.card_id = item.get("card_id", "")
+        self.name = item.get("name", self.card_id)
+        self.cost = int(item.get("cost", 0) or 0)
+        self.hint = item.get("hint", "Secret")
+        self.secret_class = str(item.get("class", "MAGE")).upper()
+        self.eliminated = bool(item.get("eliminated", False))
+        self.on_toggle = on_toggle
+        self._hovered = False
+        self.setFixedHeight(28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMouseTracking(True)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        if self.card_id:
+            popup = get_shared_preview_popup()
+            accent = _SECRET_CLASS_ACCENTS.get(self.secret_class, ("#ec4899", "#be185d"))[0]
+            g_pos = self.mapToGlobal(QPoint(0, 0))
+            popup.show_preview(
+                self.card_id,
+                g_pos,
+                self.width(),
+                self.height(),
+                side="right",
+                allow_hero_power=True,
+                header_badge=f"❓ {self.hint}" + (" • ELIMINATED" if self.eliminated else ""),
+                header_accent="#64748b" if self.eliminated else accent,
+            )
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        get_shared_preview_popup().hide_preview()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.card_id and callable(self.on_toggle):
+            self.on_toggle(self.card_id)
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.setRenderHint(QPainter.TextAntialiasing)
+
+            w, h = self.width(), self.height()
+            accent, accent_dark = _SECRET_CLASS_ACCENTS.get(self.secret_class, ("#ec4899", "#be185d"))
+
+            # Row background
+            if self._hovered:
+                bg = QColor(30, 41, 59, 235)
+                border = QColor(accent)
+            elif self.eliminated:
+                bg = QColor(15, 23, 42, 130)
+                border = QColor(51, 65, 85, 80)
+            else:
+                bg = QColor(20, 30, 48, 210)
+                border = QColor(71, 85, 105, 110)
+
+            painter.setBrush(QBrush(bg))
+            painter.setPen(QPen(border, 1.0))
+            painter.drawRoundedRect(1, 1, w - 2, h - 2, 6, 6)
+
+            # Mana pill
+            mana_rect = QRect(6, 5, 18, 18)
+            painter.setBrush(QBrush(QColor("#334155") if self.eliminated else QColor(accent_dark)))
+            painter.setPen(QPen(QColor("#64748b") if self.eliminated else QColor(accent), 1.0))
+            painter.drawEllipse(mana_rect)
+            painter.setPen(QColor("#94a3b8") if self.eliminated else QColor("#ffffff"))
+            painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            painter.drawText(mana_rect, Qt.AlignCenter, str(self.cost))
+
+            # Card tile art thumbnail
+            thumb_rect = QRect(28, 4, 20, 20)
+            drawn_thumb = False
+            if self.card_id:
+                try:
+                    from src.cards.image_cache import CardImageManager
+                    tile_path = CardImageManager.get_instance().get_tile_path(self.card_id)
+                    if os.path.exists(tile_path):
+                        pix = QPixmap(tile_path)
+                        if not pix.isNull():
+                            painter.save()
+                            clip = QPainterPath()
+                            clip.addRoundedRect(thumb_rect, 4, 4)
+                            painter.setClipPath(clip)
+                            if self.eliminated:
+                                painter.setOpacity(0.35)
+                            tw, th = pix.width(), pix.height()
+                            src_w = min(tw, int(th * 1.5))
+                            src_x = max(0, min(tw - src_w, int(tw * 0.50)))
+                            painter.drawPixmap(thumb_rect, pix, QRect(src_x, 0, src_w, th))
+                            painter.restore()
+                            drawn_thumb = True
+                except Exception:
+                    pass
+            if not drawn_thumb:
+                painter.setBrush(QBrush(QColor("#1e293b")))
+                painter.setPen(QPen(QColor("#475569"), 1.0))
+                painter.drawRoundedRect(thumb_rect, 4, 4)
+                painter.setPen(QColor("#94a3b8"))
+                painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                painter.drawText(thumb_rect, Qt.AlignCenter, "?")
+
+            # Trigger hint pill on right
+            hint_font = QFont("Segoe UI", 7, QFont.Bold)
+            painter.setFont(hint_font)
+            hint_w = min(92, painter.fontMetrics().horizontalAdvance(self.hint) + 12)
+            hint_rect = QRect(w - hint_w - 6, 6, hint_w, 16)
+            painter.setBrush(QBrush(QColor(30, 41, 59, 170) if self.eliminated else QColor(15, 23, 42, 220)))
+            painter.setPen(QPen(QColor("#475569") if self.eliminated else QColor(accent), 0.8))
+            painter.drawRoundedRect(hint_rect, 4, 4)
+            painter.setPen(QColor("#64748b") if self.eliminated else QColor("#cbd5e1"))
+            painter.drawText(hint_rect, Qt.AlignCenter, self.hint)
+
+            # Secret name
+            name_font = QFont("Segoe UI", 9, QFont.Bold)
+            name_font.setStrikeOut(self.eliminated)
+            painter.setFont(name_font)
+            painter.setPen(QColor("#64748b") if self.eliminated else QColor("#f8fafc"))
+            name_rect = QRect(54, 0, max(40, hint_rect.left() - 58), h)
+            elided = painter.fontMetrics().elidedText(self.name, Qt.ElideRight, name_rect.width())
+            painter.drawText(name_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+        finally:
+            painter.end()
+
+
+class SecretCandidatesPopup(QWidget):
+    """Interactive dark-glass dropdown showing possible opponent Secrets with card art hover previews."""
+
+    def __init__(self, on_toggle_secret):
+        super().__init__()
+        self.on_toggle_secret = on_toggle_secret
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint |
+            Qt.FramelessWindowHint |
+            Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setMouseTracking(True)
+
+        self._accent = "#ec4899"
+        self._close_timer = QTimer(self)
+        self._close_timer.setSingleShot(True)
+        self._close_timer.timeout.connect(self._do_hide)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 8, 10, 10)
+        outer.setSpacing(6)
+
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(2, 0, 2, 0)
+        self.title_lbl = QLabel("❓ SECRET HELPER")
+        self.title_lbl.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 800; letter-spacing: 0.4px;")
+        self.count_lbl = QLabel("0/0")
+        self.count_lbl.setStyleSheet(
+            "color: #f8fafc; background: rgba(236, 72, 153, 180); border-radius: 7px; "
+            "padding: 1px 7px; font-size: 10px; font-weight: 800;"
+        )
+        hdr.addWidget(self.title_lbl)
+        hdr.addStretch()
+        hdr.addWidget(self.count_lbl)
+        outer.addLayout(hdr)
+
+        self.sub_lbl = QLabel("Hover secret for card art • Click to cross out")
+        self.sub_lbl.setStyleSheet("color: #94a3b8; font-size: 9px;")
+        outer.addWidget(self.sub_lbl)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollBar:vertical { width: 5px; background: transparent; }"
+            "QScrollBar::handle:vertical { background: rgba(148,163,184,120); border-radius: 2px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        )
+        self.list_container = QWidget()
+        self.list_container.setStyleSheet("background: transparent;")
+        self.list_layout = QVBoxLayout(self.list_container)
+        self.list_layout.setContentsMargins(0, 0, 2, 0)
+        self.list_layout.setSpacing(3)
+        self.scroll.setWidget(self.list_container)
+        outer.addWidget(self.scroll)
+
+        self.setFixedWidth(266)
+
+    def cancel_hide(self):
+        if self._close_timer.isActive():
+            self._close_timer.stop()
+
+    def schedule_hide(self, delay_ms: int = 240):
+        self._close_timer.start(delay_ms)
+
+    def _do_hide(self):
+        get_shared_preview_popup().hide_preview()
+        if self.isVisible():
+            self.hide()
+
+    def enterEvent(self, event):
+        self.cancel_hide()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.schedule_hide(220)
+        super().leaveEvent(event)
+
+    def update_candidates(self, view: Dict[str, Any]):
+        classes = view.get("classes") or []
+        main_cls = str(classes[0]).upper() if classes else "MAGE"
+        accent, _ = _SECRET_CLASS_ACCENTS.get(main_cls, ("#ec4899", "#be185d"))
+        self._accent = accent
+
+        active_cnt = int(view.get("active_count", 0) or 0)
+        rem_cnt = int(view.get("remaining_count", 0) or 0)
+        cands = view.get("candidates") or []
+        cls_label = "/".join(c.title() for c in classes) if classes else "Secret"
+        self.title_lbl.setText(f"❓ {cls_label.upper()} SECRET" + ("S" if active_cnt > 1 else ""))
+        self.count_lbl.setText(f"{rem_cnt} / {len(cands)}")
+        self.count_lbl.setStyleSheet(
+            f"color: #ffffff; background: {accent}; border-radius: 7px; "
+            "padding: 1px 7px; font-size: 10px; font-weight: 800;"
+        )
+
+        while self.list_layout.count():
+            child = self.list_layout.takeAt(0)
+            w = child.widget()
+            if w:
+                w.deleteLater()
+
+        for item in cands:
+            row = SecretCandidateRow(item, self.on_toggle_secret, self.list_container)
+            self.list_layout.addWidget(row)
+        self.list_layout.addStretch()
+
+        row_h = min(len(cands), 10) * 31 + 8
+        self.scroll.setFixedHeight(max(36, row_h))
+        self.setFixedHeight(max(92, row_h + 56))
+        self.update()
+
+    def show_near(self, anchor_global: QPoint, anchor_w: int, anchor_h: int):
+        self.cancel_hide()
+        s_geo = get_screen_bounds()
+        px = anchor_global.x() + anchor_w + 8
+        py = anchor_global.y() - 6
+        if px + self.width() > s_geo.right() - 12:
+            px = anchor_global.x() - self.width() - 8
+        if py + self.height() > s_geo.bottom() - 12:
+            py = max(s_geo.top() + 8, s_geo.bottom() - self.height() - 12)
+        self.move(int(px), int(py))
+        if not self.isVisible():
+            self.show()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            rect = self.rect().adjusted(1, 1, -1, -1)
+            painter.setBrush(QBrush(QColor(11, 17, 32, 244)))
+            painter.setPen(QPen(QColor(self._accent), 1.6))
+            painter.drawRoundedRect(rect, 10, 10)
+        finally:
+            painter.end()
+
+
+class OpponentSecretOverlay(QWidget):
+    """
+    On-board compact '?' badge positioned right above the opponent's Secret zone.
+    Hovering opens SecretCandidatesPopup with live-eliminated possibilities and full card previews.
+    """
+
+    def __init__(self, game_state, card_db):
+        super().__init__()
+        self.game_state = game_state
+        self.card_db = card_db
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint |
+            Qt.FramelessWindowHint |
+            Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.PointingHandCursor)
+
+        self._view: Dict[str, Any] = {"active_count": 0, "remaining_count": 0, "classes": [], "candidates": []}
+        self._last_sync_key = None
+        self._hovered = False
+        self.popup = SecretCandidatesPopup(self._on_toggle_secret)
+
+    def _on_toggle_secret(self, card_id: str):
+        if hasattr(self.game_state, "secret_tracker") and self.game_state.secret_tracker:
+            self.game_state.secret_tracker.toggle_manual_elimination(card_id)
+            self._last_sync_key = None
+            self.update_overlay()
+            if self.popup.isVisible():
+                self.popup.update_candidates(self._view)
+
+    def hide_all(self):
+        self.popup.cancel_hide()
+        if self.popup.isVisible():
+            self.popup.hide()
+        get_shared_preview_popup().hide_preview()
+        if self.isVisible():
+            self.hide()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        if self._view.get("active_count", 0) > 0:
+            self.popup.update_candidates(self._view)
+            self.popup.show_near(self.mapToGlobal(QPoint(0, 0)), self.width(), self.height())
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        self.popup.schedule_hide(240)
+        super().leaveEvent(event)
+
+    def update_overlay(self):
+        if not hasattr(self.game_state, "secret_tracker") or not self.game_state.secret_tracker:
+            self.hide_all()
+            return
+
+        if getattr(self.game_state, "game_status", "") != "IN_GAME" or getattr(self.game_state, "mulligan_active", False):
+            self.hide_all()
+            return
+
+        view = self.game_state.secret_tracker.get_view()
+        if not view or view.get("active_count", 0) <= 0:
+            self._view = view or {"active_count": 0, "remaining_count": 0, "classes": [], "candidates": []}
+            self._last_sync_key = None
+            self.hide_all()
+            return
+
+        hs_rect = get_hearthstone_window_rect()
+        if not hs_rect:
+            s_geo = get_screen_bounds()
+            wx, wy, ww, wh = s_geo.x(), s_geo.y(), s_geo.width(), s_geo.height()
+        else:
+            wx, wy, ww, wh = hs_rect
+
+        target_ratio = 16.0 / 9.0
+        current_ratio = ww / max(1, wh)
+        if current_ratio > target_ratio:
+            game_w = wh * target_ratio
+            game_h = wh
+            game_x = wx + (ww - game_w) / 2.0
+            game_y = wy
+        else:
+            game_w = ww
+            game_h = ww / target_ratio
+            game_x = wx
+            game_y = wy + (wh - game_h) / 2.0
+
+        scale = game_h / 1080.0
+        badge_w = max(50, int(58 * scale))
+        badge_h = max(24, int(28 * scale))
+        # Sit cleanly right above the opponent's Secret '?' arc (below opponent hand badges)
+        bx = int(game_x + game_w * 0.50 - badge_w / 2.0)
+        by = int(game_y + game_h * 0.095)
+
+        sync_key = (
+            bx, by, badge_w, badge_h,
+            view["active_count"],
+            view["remaining_count"],
+            tuple((c["card_id"], c["eliminated"]) for c in view.get("candidates", [])),
+        )
+        self._view = view
+        if sync_key == self._last_sync_key and self.isVisible():
+            return
+        self._last_sync_key = sync_key
+
+        self.setGeometry(bx, by, badge_w, badge_h)
+        mask_path = QPainterPath()
+        mask_path.addRoundedRect(0, 0, badge_w, badge_h, badge_h / 2.0, badge_h / 2.0)
+        self.setMask(QRegion(mask_path.toFillPolygon().toPolygon()))
+        if not self.isVisible():
+            self.show()
+        self.update()
+        if self.popup.isVisible():
+            self.popup.update_candidates(self._view)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setRenderHint(QPainter.TextAntialiasing)
+            classes = self._view.get("classes") or []
+            main_cls = str(classes[0]).upper() if classes else "MAGE"
+            accent, accent_dark = _SECRET_CLASS_ACCENTS.get(main_cls, ("#ec4899", "#be185d"))
+
+            rect = self.rect().adjusted(1, 1, -1, -1)
+            grad = QLinearGradient(0, 0, 0, self.height())
+            if self._hovered:
+                grad.setColorAt(0.0, QColor(accent))
+                grad.setColorAt(1.0, QColor(accent_dark))
+            else:
+                grad.setColorAt(0.0, QColor(15, 23, 42, 238))
+                grad.setColorAt(1.0, QColor(30, 41, 59, 238))
+
+            painter.setBrush(QBrush(grad))
+            painter.setPen(QPen(QColor("#ffffff") if self._hovered else QColor(accent), 1.8))
+            painter.drawRoundedRect(rect, rect.height() / 2.0, rect.height() / 2.0)
+
+            rem = int(self._view.get("remaining_count", 0) or 0)
+            painter.setPen(QColor("#ffffff"))
+            painter.setFont(QFont("Segoe UI", 10, QFont.ExtraBold))
+            painter.drawText(rect, Qt.AlignCenter, f"?  {rem}")
+        finally:
+            painter.end()
+
+
 class PlayerHandOrderOverlay(QWidget):
     """
     Kullanıcının elindeki kartların üzerine oynanma sırasını (①, ②, ③)
@@ -5739,6 +6173,7 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     quests_overlay = None
     discover_overlay = DiscoverScreenOverlay()
     opponent_hand_overlay = OpponentHandScreenOverlay(game_state, game_state.card_db)
+    opponent_secret_overlay = OpponentSecretOverlay(game_state, game_state.card_db)
 
     ai_overlay = None
     ai_brain = None
@@ -5796,6 +6231,8 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                 discover_overlay.hide()
             if opponent_hand_overlay.isVisible():
                 opponent_hand_overlay.hide()
+            if opponent_secret_overlay.isVisible() or opponent_secret_overlay.popup.isVisible():
+                opponent_secret_overlay.hide_all()
             if player_hand_order_overlay and player_hand_order_overlay.isVisible():
                 player_hand_order_overlay.hide()
             if ai_overlay and ai_overlay.isVisible():
@@ -5938,6 +6375,13 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                 if opponent_hand_overlay.isVisible():
                     opponent_hand_overlay.hide()
 
+            # 7. Rakip Secret Tahmin Rozeti ('?' Badge + Hover Aday Listesi)
+            if is_in_game and not game_state.mulligan_active and cfg.get("show_secret_helper", True):
+                opponent_secret_overlay.update_overlay()
+            else:
+                if opponent_secret_overlay.isVisible() or opponent_secret_overlay.popup.isVisible():
+                    opponent_secret_overlay.hide_all()
+
 
         else:
             if player_overlay.isVisible():
@@ -5962,6 +6406,8 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                 discover_overlay.hide()
             if opponent_hand_overlay.isVisible():
                 opponent_hand_overlay.hide()
+            if opponent_secret_overlay.isVisible() or opponent_secret_overlay.popup.isVisible():
+                opponent_secret_overlay.hide_all()
             if player_hand_order_overlay and player_hand_order_overlay.isVisible():
                 player_hand_order_overlay.hide()
 
