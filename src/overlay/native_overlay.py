@@ -2180,50 +2180,48 @@ class OpponentCardBadge(QFrame):
                 if "cost" in cinfo and not self.cost:
                     self.cost = cinfo.get("cost", 0)
 
-        art_cid = self.card_id or (self.creator_cid if self.is_created else "")
-        if art_cid and not self.is_coin:
+        art_cid = self.card_id or ("GAME_005" if self.is_coin else "") or (self.creator_cid if self.is_created else "")
+        if art_cid:
             from src.cards.image_cache import CardImageManager
             cim = CardImageManager.get_instance()
-            if not cim.has_tile(art_cid):
+            if not self.is_coin and not cim.has_tile(art_cid):
                 def _safe_repaint(*_args):
                     try:
                         QTimer.singleShot(0, self.update)
                     except RuntimeError:
                         pass
                 cim.get_tile(art_cid, on_ready=_safe_repaint)
+            if not cim.has_render(art_cid):
+                cim.get_render(art_cid)
 
-        if self.is_coin:
-            self.setToolTip(t("opponent.coin_full_tooltip"))
-        elif self.card_id and self.is_overdrawn:
-            display_name = self.name or self.card_id
-            self.setToolTip(t("opponent.overdrawn_returned_tooltip", cost=self.cost, name=display_name))
-        elif self.card_id:
-            display_name = self.name or self.card_id
-            base_tip = t("opponent.card_hover_tooltip", cost=self.cost, name=display_name)
-            if self.is_created and self.creator_name:
-                self.setToolTip(f"{base_tip} ({self.creator_name})")
+        # Avoid double overlapping Qt text tooltips when the rich CardPreviewPopup already displays card + banner
+        if not art_cid:
+            if self.is_overdrawn:
+                self.setToolTip(t("opponent.overdrawn_returned_short"))
+            elif self.is_created:
+                cr_str = f" ({self.creator_name})" if self.creator_name else ""
+                self.setToolTip(t("opponent.created_turn", turn=card_data.get("turn", 0), creator=cr_str))
+            elif card_data.get("is_mulligan"):
+                self.setToolTip(t("opponent.mulligan_kept"))
             else:
-                self.setToolTip(base_tip)
-        elif self.is_overdrawn:
-            self.setToolTip(t("opponent.overdrawn_returned_short"))
-        elif self.is_created:
-            cr_str = f" ({self.creator_name})" if self.creator_name else ""
-            self.setToolTip(t("opponent.created_turn", turn=card_data.get("turn", 0), creator=cr_str))
-        elif card_data.get("is_mulligan"):
-            self.setToolTip(t("opponent.mulligan_kept"))
-        else:
-            self.setToolTip(t("opponent.drawn_turn", turn=card_data.get("turn", 0)))
+                self.setToolTip(t("opponent.drawn_turn", turn=card_data.get("turn", 0)))
 
     def enterEvent(self, event):
-        is_creator_fallback = (not self.card_id) and bool(self.is_created and self.creator_cid)
-        preview_cid = self.card_id or (self.creator_cid if self.is_created else "")
+        is_creator_fallback = (not self.card_id) and (not self.is_coin) and bool(self.is_created and self.creator_cid)
+        preview_cid = self.card_id or ("GAME_005" if self.is_coin else "") or (self.creator_cid if self.is_created else "")
         popup = get_shared_preview_popup()
         g_pos = self.mapToGlobal(QPoint(0, 0))
         shown_card_preview = False
-        if preview_cid and not self.is_coin:
+        if preview_cid:
             header_badge = ""
             header_accent = "#f59e0b"
-            if is_creator_fallback:
+            if self.is_coin:
+                if self.creator_name:
+                    header_badge = f"🪙 THE COIN\nCreated by: {self.creator_name}"
+                else:
+                    header_badge = "🪙 THE COIN • OPPONENT HAND"
+                header_accent = "#fbbf24"
+            elif is_creator_fallback:
                 turn = self.card_data.get("turn", 0)
                 turn_tag = "Mulligan" if turn == 0 else f"T{turn}"
                 cr_name = self.creator_name or self.creator_cid
@@ -2489,9 +2487,9 @@ class OpponentHandScreenOverlay(QWidget):
             game_y = wy + (wh - game_h) / 2.0
 
         overlay_x = int(game_x + game_w * 0.15)
-        overlay_y = int(game_y + game_h * 0.012)
+        overlay_y = int(game_y)
         overlay_w = int(game_w * 0.70)
-        overlay_h = int(game_h * 0.14)
+        overlay_h = int(game_h * 0.11)
         
         self.setGeometry(overlay_x, overlay_y, overlay_w, overlay_h)
         
@@ -2526,17 +2524,18 @@ class OpponentHandScreenOverlay(QWidget):
             bw.deleteLater()
         self.badge_widgets.clear()
 
-        # Hearthstone's opponent hand fan sits slightly left of 16:9 board center (~48.0%)
-        # with wider card spacing for smaller hands and outer cards curving slightly UPWARD.
+        # Hearthstone's opponent hand fan sits slightly left of 16:9 board center (~47.6%)
+        # Place each badge squarely ON the upper-mid center of its visible card back (0..62px at 1080p)
+        # so it is 100% unmistakably attached to that card instead of floating below the corner gap.
         scale = game_h / 1080.0
-        cx = (game_x + game_w * 0.480) - overlay_x
+        cx = (game_x + game_w * 0.476) - overlay_x
         spacing_table = {
             1: 0.0,
             2: 86.0,
             3: 82.0,
             4: 75.0,
             5: 67.0,
-            6: 59.0,
+            6: 60.0,
             7: 52.0,
             8: 46.0,
             9: 41.0,
@@ -2561,9 +2560,9 @@ class OpponentHandScreenOverlay(QWidget):
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
             norm_i = (i - (n_cards - 1) / 2.0) / max((n_cards - 1) / 2.0, 1.0) if n_cards > 1 else 0.0
-            # Center cards hang lower along the opponent's fan; outer cards angle upward
-            arc_lift = int((norm_i ** 2) * (11.0 * scale))
-            by = int(overlay_h * 0.43) - arc_lift
+            # Center cards hang slightly lower; outer cards angle upward along the top fan
+            arc_lift = int((norm_i ** 2) * (10.0 * scale))
+            by = int(24.0 * scale) - arc_lift
             by = max(4, min(overlay_h - badge_size - 2, by))
 
             badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size)
