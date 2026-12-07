@@ -50,8 +50,10 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             path_only = self.path.split("?", 1)[0]
 
             if path_only == "/" or path_only == "/index.html":
-                self.path = "/index.html"
-                return super().do_GET()
+                self.send_response(302)
+                self.send_header("Location", "/stats")
+                self.end_headers()
+                return
             
             elif path_only == "/overlay" or path_only == "/overlay.html":
                 self.path = "/overlay.html"
