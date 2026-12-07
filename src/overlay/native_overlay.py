@@ -603,7 +603,7 @@ class CardPreviewPopup(QWidget):
         if self.isVisible() and self.current_card_id == card_id:
             QTimer.singleShot(0, lambda: self._render_pixmap(path))
 
-    def hide_preview(self):
+    def hide_preview(self, keep_impact: bool = False):
         self.current_card_id = None
         self.header_lbl.clear()
         self.header_lbl.hide()
@@ -611,7 +611,7 @@ class CardPreviewPopup(QWidget):
         self.img_lbl.setPixmap(QPixmap())
         self.img_lbl.setText("")
         self.hide()
-        if _shared_impact_popup and _shared_impact_popup.isVisible():
+        if not keep_impact and _shared_impact_popup and _shared_impact_popup.isVisible():
             _shared_impact_popup.hide_impact()
 
 
@@ -641,9 +641,17 @@ class CardImpactPopup(QWidget):
             Qt.WindowTransparentForInput
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
         self.setFixedWidth(240)
-        self.setMaximumHeight(380)
+        self.setMaximumHeight(400)
         self.img_mgr = CardImageManager.get_instance()
+        self._row_entries: List[Tuple[QFrame, str, str]] = []
+        self._hovered_row_idx: int = -1
+        self._pending_hide: bool = False
+        self._ctrl_locked: bool = False
+        self._inspect_timer = QTimer(self)
+        self._inspect_timer.setInterval(45)
+        self._inspect_timer.timeout.connect(self._on_ctrl_inspect_tick)
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
@@ -730,12 +738,135 @@ class CardImpactPopup(QWidget):
         self.empty_lbl.setVisible(False)
         c_layout.addWidget(self.empty_lbl)
 
+        # CTRL kilitleme & kart görseli inceleme ipucu
+        self.ctrl_hint_lbl = QLabel("Hold CTRL to lock & preview cards")
+        self.ctrl_hint_lbl.setAlignment(Qt.AlignCenter)
+        self.ctrl_hint_lbl.setStyleSheet(
+            "color: #64748b; font-size: 8.5px; font-weight: 700; "
+            "padding: 2px 4px; border-top: 1px solid rgba(255,255,255,0.08); background: transparent;"
+        )
+        c_layout.addWidget(self.ctrl_hint_lbl)
+
         main_layout.addWidget(self.container)
+
+    @staticmethod
+    def is_ctrl_held() -> bool:
+        try:
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x11) & 0x8000)
+        except Exception:
+            return False
+
+    def _set_ctrl_visual(self, locked: bool):
+        if locked == self._ctrl_locked:
+            return
+        self._ctrl_locked = locked
+        if locked:
+            self.container.setStyleSheet("""
+                QFrame#ImpactContainer {
+                    background-color: rgba(10, 15, 26, 0.97);
+                    border: 1.5px solid rgba(56, 189, 248, 0.92);
+                    border-radius: 8px;
+                }
+            """)
+            self.ctrl_hint_lbl.setText("🔒 CTRL LOCKED — Hover card for art")
+            self.ctrl_hint_lbl.setStyleSheet(
+                "color: #38bdf8; font-size: 8.5px; font-weight: 800; "
+                "padding: 2px 4px; border-top: 1px solid rgba(56,189,248,0.35); background: transparent;"
+            )
+        else:
+            self.container.setStyleSheet("""
+                QFrame#ImpactContainer {
+                    background-color: rgba(10, 15, 26, 0.94);
+                    border: 1px solid rgba(56, 189, 248, 0.40);
+                    border-radius: 8px;
+                }
+            """)
+            self.ctrl_hint_lbl.setText("Hold CTRL to lock & preview cards")
+            self.ctrl_hint_lbl.setStyleSheet(
+                "color: #64748b; font-size: 8.5px; font-weight: 700; "
+                "padding: 2px 4px; border-top: 1px solid rgba(255,255,255,0.08); background: transparent;"
+            )
+
+    def _style_row(self, row: QFrame, hovered: bool):
+        if hovered:
+            row.setStyleSheet("""
+                QFrame {
+                    background: rgba(56, 189, 248, 0.22);
+                    border: 1px solid rgba(56, 189, 248, 0.85);
+                    border-radius: 3px;
+                }
+            """)
+        else:
+            row.setStyleSheet("""
+                QFrame {
+                    background: rgba(255, 255, 255, 0.04);
+                    border: 1px solid rgba(255, 255, 255, 0.06);
+                    border-radius: 3px;
+                }
+            """)
+
+    def _on_ctrl_inspect_tick(self):
+        if not self.isVisible():
+            self._inspect_timer.stop()
+            return
+        ctrl = self.is_ctrl_held()
+        self._set_ctrl_visual(ctrl)
+
+        if ctrl:
+            cur = QCursor.pos()
+            hit_idx = -1
+            for idx, (row, cid, _cname) in enumerate(self._row_entries):
+                if not cid:
+                    continue
+                try:
+                    r_rect = QRect(row.mapToGlobal(QPoint(0, 0)), row.size())
+                    if r_rect.contains(cur):
+                        hit_idx = idx
+                        break
+                except RuntimeError:
+                    continue
+
+            if hit_idx != self._hovered_row_idx:
+                if 0 <= self._hovered_row_idx < len(self._row_entries):
+                    try:
+                        self._style_row(self._row_entries[self._hovered_row_idx][0], False)
+                    except RuntimeError:
+                        pass
+                self._hovered_row_idx = hit_idx
+                if hit_idx >= 0:
+                    row, cid, _cname = self._row_entries[hit_idx]
+                    try:
+                        self._style_row(row, True)
+                        g_pt = row.mapToGlobal(QPoint(0, 0))
+                        get_shared_preview_popup().show_preview(
+                            cid, g_pt, row.width(), row.height(), side="right", allow_hero_power=True
+                        )
+                    except RuntimeError:
+                        pass
+                else:
+                    get_shared_preview_popup().hide_preview(keep_impact=True)
+        else:
+            if 0 <= self._hovered_row_idx < len(self._row_entries):
+                try:
+                    self._style_row(self._row_entries[self._hovered_row_idx][0], False)
+                except RuntimeError:
+                    pass
+                self._hovered_row_idx = -1
+            if self._pending_hide:
+                self._pending_hide = False
+                get_shared_preview_popup().hide_preview(keep_impact=True)
+                self.hide_impact(force=True)
 
     def show_impact(self, impact_data: Dict[str, Any], global_pos: QPoint, preview_x: int, preview_w: int, preview_y: int):
         if not impact_data:
-            self.hide()
+            self.hide_impact()
             return
+        # While CTRL is held and the popup is already visible, keep the locked pool frozen so sliding mouse over other deck rows doesn't replace it
+        if self.isVisible() and self.is_ctrl_held():
+            return
+        self._pending_hide = False
+        self._hovered_row_idx = -1
+        self._row_entries.clear()
 
         self.title_lbl.setText(impact_data.get("title", t("impact.pool_title")))
         self.subtitle_lbl.setText(impact_data.get("subtitle", ""))
@@ -817,9 +948,10 @@ class CardImpactPopup(QWidget):
                 r_box.addWidget(cnt_lbl, 0, Qt.AlignRight)
 
                 self.items_layout.addWidget(row)
+                self._row_entries.append((row, cid, c.get("name", "")))
             self.items_layout.addStretch()
 
-            target_h = min(360, 60 + len(cards) * 26)
+            target_h = min(380, 82 + len(cards) * 26)
             self.setFixedHeight(target_h)
 
         screen = QApplication.primaryScreen()
@@ -839,9 +971,22 @@ class CardImpactPopup(QWidget):
                 x = preview_x + preview_w + 8
             y = max(screen_geo.top() + 10, min(preview_y, screen_geo.bottom() - self.height() - 10))
         self.move(x, y)
+        self._set_ctrl_visual(self.is_ctrl_held())
         self.show()
+        if not self._inspect_timer.isActive():
+            self._inspect_timer.start()
 
-    def hide_impact(self):
+    def hide_impact(self, force: bool = False):
+        if not force and self.isVisible() and self.is_ctrl_held():
+            self._pending_hide = True
+            if not self._inspect_timer.isActive():
+                self._inspect_timer.start()
+            return
+        self._pending_hide = False
+        self._hovered_row_idx = -1
+        self._set_ctrl_visual(False)
+        if self._inspect_timer.isActive():
+            self._inspect_timer.stop()
         self.hide()
 
 
