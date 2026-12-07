@@ -2013,11 +2013,18 @@ class DiscoverScreenOverlay(QWidget):
             game_x = wx
             game_y = wy + (wh - game_h) / 2.0
 
-        # Discover / Choose One kartları Hearthstone'da ekranın ortasında dikey olarak 0.20 * game_h ile 0.65 * game_h arasındadır.
-        # Tavsiye rozetleri kartların hemen üst taç kısmında (0.150 * game_h) kartları ve butonları engellemeyecek şekilde oturur.
-        oy = int(game_y + game_h * 0.150)
-        oh = int(max(54, min(80, game_h * 0.080)))
-        self.setGeometry(int(game_x), oy, int(game_w), oh)
+        is_assemble = any(a.get("layout_mode") == "assemble" for a in (self.advice_items or []))
+        if is_assemble:
+            # Cover Left & Right Assemble cards cleanly (top & bottom badges) without touching center or buttons
+            oy = int(game_y + game_h * 0.140)
+            oh = int(game_h * 0.720)
+            self.setGeometry(int(game_x), oy, int(game_w), oh)
+        else:
+            # Discover / Choose One kartları Hearthstone'da ekranın ortasında dikey olarak 0.20 * game_h ile 0.65 * game_h arasındadır.
+            # Tavsiye rozetleri kartların hemen üst taç kısmında (0.150 * game_h) kartları ve butonları engellemeyecek şekilde oturur.
+            oy = int(game_y + game_h * 0.150)
+            oh = int(max(54, min(80, game_h * 0.080)))
+            self.setGeometry(int(game_x), oy, int(game_w), oh)
         self.game_x = game_x
         self.game_y = game_y
         self.game_w = game_w
@@ -2026,6 +2033,19 @@ class DiscoverScreenOverlay(QWidget):
     def get_hovered_discover_card(self, global_pos: QPoint) -> Optional[Dict[str, Any]]:
         """Detects which on-screen Discover choice card the mouse cursor is hovering over without capturing clicks."""
         if not self.advice_items or not self.isVisible():
+            return None
+        gx, gy = global_pos.x(), global_pos.y()
+        if any(a.get("layout_mode") == "assemble" for a in self.advice_items):
+            for idx, adv in enumerate(self.advice_items):
+                side = adv.get("assemble_side", "LEFT" if idx < 2 else "RIGHT")
+                pos = adv.get("assemble_pos", "TOP" if (idx % 2 == 0) else "BOTTOM")
+                cx = self.game_x + self.game_w * (0.170 if side == "LEFT" else 0.830)
+                hw = self.game_w * 0.130
+                y1 = self.game_y + self.game_h * (0.43 if pos == "TOP" else 0.59)
+                y2 = self.game_y + self.game_h * (0.58 if pos == "TOP" else 0.76)
+                if (cx - hw) <= gx <= (cx + hw) and y1 <= gy <= y2:
+                    rect = QRect(int(cx - hw), int(y1), int(hw * 2), int(y2 - y1))
+                    return {"idx": idx, "card_id": adv.get("card_id", ""), "advice": adv, "rect": rect}
             return None
         num_cards = len(self.advice_items)
         if num_cards == 2:
@@ -2058,6 +2078,7 @@ class DiscoverScreenOverlay(QWidget):
         if not advice_list:
             self.hide()
         else:
+            self.update_position()
             self.update()
             self.raise_()
 
@@ -2071,18 +2092,20 @@ class DiscoverScreenOverlay(QWidget):
             h = self.height()
             ref_h = getattr(self, "game_h", h)
             scale = min(1.0, max(0.68, ref_h / 900.0))
+            is_assemble = any(a.get("layout_mode") == "assemble" for a in self.advice_items)
             
-            card_w = int(200 * scale) if num_cards == 2 else int(160 * scale)
+            card_w = int(195 * scale) if (num_cards == 2 or is_assemble) else int(160 * scale)
             card_h = int(46 * scale)
             card_y = max(2, int((h - card_h) / 2))
             
-            if num_cards == 2:
-                centers_ratio = [0.380, 0.620]
-            elif num_cards <= 3:
-                # Hearthstone 16:9 Discover kartlarının birebir dikey eksenleri (Sol: 0.282, Orta: 0.500, Sağ: 0.718)
-                centers_ratio = [0.282, 0.500, 0.718][:num_cards]
-            else:
-                centers_ratio = [0.230, 0.410, 0.590, 0.770][:num_cards]
+            if not is_assemble:
+                if num_cards == 2:
+                    centers_ratio = [0.380, 0.620]
+                elif num_cards <= 3:
+                    # Hearthstone 16:9 Discover kartlarının birebir dikey eksenleri (Sol: 0.282, Orta: 0.500, Sağ: 0.718)
+                    centers_ratio = [0.282, 0.500, 0.718][:num_cards]
+                else:
+                    centers_ratio = [0.230, 0.410, 0.590, 0.770][:num_cards]
                 
             painter = QPainter(self)
             try:
@@ -2090,11 +2113,21 @@ class DiscoverScreenOverlay(QWidget):
                 painter.setRenderHint(QPainter.TextAntialiasing)
                 
                 for idx, adv in enumerate(self.advice_items):
-                    if idx >= len(centers_ratio):
-                        break
-                    cx = int(w * centers_ratio[idx])
-                    rx = cx - (card_w // 2)
-                    rect = QRect(rx, card_y, card_w, card_h)
+                    if is_assemble:
+                        side = adv.get("assemble_side", "LEFT" if idx < 2 else "RIGHT")
+                        pos = adv.get("assemble_pos", "TOP" if (idx % 2 == 0) else "BOTTOM")
+                        cx = int(w * (0.165 if side == "LEFT" else 0.835))
+                        rx = max(6, min(w - card_w - 6, cx - (card_w // 2)))
+                        ry = int(h * 0.08) if pos == "TOP" else int(h * 0.88)
+                        ry = max(4, min(h - card_h - 4, ry))
+                        rect = QRect(rx, ry, card_w, card_h)
+                    else:
+                        if idx >= len(centers_ratio):
+                            break
+                        cx = int(w * centers_ratio[idx])
+                        rx = cx - (card_w // 2)
+                        ry = card_y
+                        rect = QRect(rx, ry, card_w, card_h)
                     
                     pct = adv.get("percentage", 50)
                     lbl = adv.get("label", t("discover.recommendation"))
@@ -2114,18 +2147,18 @@ class DiscoverScreenOverlay(QWidget):
                     f_pct_sz = int(max(8.5, 10.5 * scale))
                     f_sub_sz = int(max(6.5, 7.5 * scale))
                     
-                    top_rect = QRect(rx + 8, card_y + 4, card_w - 16, int(18 * scale))
+                    top_rect = QRect(rx + 8, ry + 4, card_w - 16, int(18 * scale))
                     painter.setFont(QFont("Segoe UI", f_top_sz, QFont.Bold))
                     painter.setPen(QColor(col_hex))
                     painter.drawText(top_rect, Qt.AlignLeft | Qt.AlignVCenter, lbl)
                     
-                    pct_rect = QRect(rx + 8, card_y + 3, card_w - 16, int(20 * scale))
+                    pct_rect = QRect(rx + 8, ry + 3, card_w - 16, int(20 * scale))
                     painter.setFont(QFont("Segoe UI", f_pct_sz, QFont.Bold))
                     painter.setPen(QColor(col_hex))
                     painter.drawText(pct_rect, Qt.AlignRight | Qt.AlignVCenter, f"{pct}%")
                     
                     # Alt satır: Sinerji Etiketleri
-                    sub_rect = QRect(rx + 8, card_y + int(23 * scale), card_w - 16, int(16 * scale))
+                    sub_rect = QRect(rx + 8, ry + int(23 * scale), card_w - 16, int(16 * scale))
                     painter.setFont(QFont("Segoe UI", f_sub_sz, QFont.DemiBold))
                     painter.setPen(QColor("#93c5fd"))
                     painter.drawText(sub_rect, Qt.AlignLeft | Qt.AlignVCenter, tags_text)

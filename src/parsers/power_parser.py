@@ -60,6 +60,8 @@ class PowerParser:
         self.opponent_weapon_eid: Optional[int] = None
         self.current_discover_source_cid: str = ""
         self.current_discover_source_name: str = ""
+        self.current_assemble_target_eid: Optional[int] = None
+        self.assemble_half_by_eid: Dict[int, str] = {}
         self.recent_friendly_hand_cards: List[Dict[str, Any]] = []
         self.recent_friendly_summons: List[Dict[str, Any]] = []
         self.player_timeouts: Dict[int, int] = {}
@@ -359,9 +361,32 @@ class PowerParser:
                         attachments[dcid] = att_info
                     attachments[str(deid)] = att_info
 
+        assemble_slots = []
+        is_assemble = False
+        assemble_base_cid = ""
+        if getattr(self, "current_discover_eids", None):
+            asm_map = getattr(self, "assemble_half_by_eid", {}) or {}
+            if any(e in asm_map for e in self.current_discover_eids):
+                is_assemble = True
+                if getattr(self, "current_assemble_target_eid", None):
+                    base_ent = self.entities.get(self.current_assemble_target_eid) or {}
+                    assemble_base_cid = base_ent.get("card_id", "")
+                for i_e, deid in enumerate(self.current_discover_eids):
+                    dent = self.entities.get(deid) or {}
+                    slot_pos = asm_map.get(deid, "TOP" if (i_e % 2 == 0) else "BOTTOM")
+                    assemble_slots.append({
+                        "eid": deid,
+                        "card_id": dent.get("card_id", ""),
+                        "slot": slot_pos,
+                        "side": "LEFT" if i_e < 2 else "RIGHT",
+                    })
+
         return {
             "source_cid": getattr(self, "current_discover_source_cid", ""),
             "source_name": getattr(self, "current_discover_source_name", ""),
+            "is_assemble": is_assemble,
+            "assemble_base_cid": assemble_base_cid,
+            "assemble_slots": assemble_slots,
             "friendly_weapon": board["friendly_weapon"],
             "opponent_weapon": board["opponent_weapon"],
             "recent_hand_cards": list(getattr(self, "recent_friendly_hand_cards", [])),
@@ -683,6 +708,8 @@ class PowerParser:
             self.current_discover_cids.clear()
             self.current_discover_source_cid = ""
             self.current_discover_source_name = ""
+            self.current_assemble_target_eid = None
+            self.assemble_half_by_eid.clear()
             self.friendly_weapon_eid = None
             self.opponent_weapon_eid = None
             self.recent_friendly_hand_cards.clear()
@@ -720,6 +747,8 @@ class PowerParser:
                 self.current_discover_cids.clear()
                 self.current_discover_source_cid = ""
                 self.current_discover_source_name = ""
+                self.current_assemble_target_eid = None
+                self.assemble_half_by_eid.clear()
                 if hasattr(self, "current_discover_eids"):
                     self.current_discover_eids.clear()
                 self.state.clear_discover_choices()
@@ -961,7 +990,8 @@ class PowerParser:
             if cid_val:
                 if not self._is_discoverable_card(cid_val):
                     return
-                if cid_val not in self.current_discover_cids:
+                is_asm_choice = bool(eid_val and eid_val in getattr(self, "assemble_half_by_eid", {}))
+                if is_asm_choice or cid_val not in self.current_discover_cids:
                     self.current_discover_cids.append(cid_val)
                     ctx = self._build_discover_context()
                     self.state.set_discover_choices(self.current_discover_cids, source_cid=self.current_discover_source_cid, context=ctx)
@@ -1851,6 +1881,20 @@ class PowerParser:
             elif tag == "IS_NIGHTMARE_BONUS" and ent:
                 if val == "1":
                     ent["is_nightmare_bonus"] = True
+
+            elif tag == "ASSEMBLE_TARGET":
+                try:
+                    self.current_assemble_target_eid = int(val)
+                except ValueError:
+                    pass
+
+            elif tag == "CRAFTABLE_SECOND_HALF_DBID" and eid:
+                if val == "1":
+                    self.assemble_half_by_eid[eid] = "TOP"
+
+            elif tag == "CRAFTABLE_FIRST_HALF_DBID" and eid:
+                if val == "1":
+                    self.assemble_half_by_eid[eid] = "BOTTOM"
 
             elif tag == "STEP":
                 # Hearthstone'da asıl hamle sırası ve ip sayacı YALNIZCA MAIN_ACTION adımında başlar!

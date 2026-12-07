@@ -43,6 +43,10 @@ class DiscoverAdvisor:
         if any(cid in ("BE_013t1", "BE_013t2", "BE_013t3", "BE_013t4", "BE_013t6") for cid in card_ids):
             return self._evaluate_cthun_choices(card_ids, current_turn, context or {})
 
+        # Assemble ("Choose One Replacement") 4-Slot Combination Evaluator
+        if (context or {}).get("is_assemble") and len(card_ids) >= 2:
+            return self._evaluate_assemble_choices(card_ids, deck, current_turn, player_class, context or {})
+
         # Give-to-Opponent / Discard Choices (e.g. Dark Bribe, Zuramat's Prison):
         # Objective is INVERTED — recommend the safest / least harmful card to give away or discard!
         neg_mode = self._detect_negative_choice_mode(source_cid, (context or {}).get("source_name", ""))
@@ -302,6 +306,195 @@ class DiscoverAdvisor:
             })
 
         # Orijinal Discover seçenek sırasına (slot 0, 1, 2) göre geri diz (Kopya kartlar dahil birebir korunur)
+        results.sort(key=lambda r: r["orig_idx"])
+        return results
+
+    @staticmethod
+    def _split_assemble_halves(raw_text: str) -> Tuple[str, str]:
+        """Splits a card's text into (trigger/top half, effect/bottom half) for Assemble crafting."""
+        clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", (raw_text or "").replace("[x]", ""))).strip()
+        if not clean:
+            return ("", "")
+        # Common trigger-colon format ("Battlecry: ...", "Deathrattle: ...", "Spellburst: ...")
+        m_col = re.match(r"^((?:Battlecry|Deathrattle|Combo|Inspire|Spellburst|Frenzy|Honorable Kill|Finale|Quickdraw|Overkill|Outcast)\s*:)\s*(.+)$", clean, re.IGNORECASE)
+        if m_col:
+            return (m_col.group(1).strip(), m_col.group(2).strip())
+        # Common comma-separated trigger clause ("Whenever you cast a spell, ...", "At the end of your turn, ...")
+        m_com = re.match(r"^((?:Whenever|After|At the end of|At the start of|When|Each time|If)[^,]{3,55},)\s*(.+)$", clean, re.IGNORECASE)
+        if m_com:
+            return (m_com.group(1).strip(), m_com.group(2).strip())
+        # Fallback split at first colon or comma
+        if ":" in clean:
+            a, b = clean.split(":", 1)
+            return (a.strip() + ":", b.strip())
+        if "," in clean:
+            a, b = clean.split(",", 1)
+            return (a.strip() + ",", b.strip())
+        return ("", clean)
+
+    def _evaluate_assemble_choices(
+        self,
+        card_ids: List[str],
+        deck: Dict[str, int],
+        current_turn: int,
+        player_class: str,
+        context: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """
+        Evaluates all 4 Assemble replacement boxes (Left-Top, Left-Bottom, Right-Top, Right-Bottom)
+        by scoring the ACTUAL resulting combined card (Trigger × Effect + Deck Synergy).
+        """
+        base_cid = context.get("assemble_base_cid", "")
+        base_info = self._resolve_card(base_cid) if base_cid else None
+        base_trigger, base_effect = self._split_assemble_halves((base_info or {}).get("text", ""))
+        slots = context.get("assemble_slots") or []
+
+        # Profile player's deck (spell-heavy vs minion-heavy vs deathrattle)
+        spell_cnt = 0
+        minion_cnt = 0
+        dr_cnt = 0
+        for dcid, cnt in (deck or {}).items():
+            di = self._resolve_card(dcid)
+            if not di:
+                continue
+            dt = (di.get("type") or "").upper()
+            n = int(cnt or 1)
+            if dt == "SPELL":
+                spell_cnt += n
+            elif dt == "MINION":
+                minion_cnt += n
+            if "deathrattle" in (di.get("text") or "").lower():
+                dr_cnt += n
+        spell_heavy = spell_cnt >= 12 or player_class.upper() in ("MAGE", "ROGUE")
+
+        def _score_trigger(trig: str) -> Tuple[float, str, bool]:
+            tl = (trig or "").lower()
+            if "whenever you cast a spell" in tl or "after you cast a spell" in tl:
+                return (28.0 if spell_heavy else 12.0, "Repeatable Spell", True)
+            if "at the end of your turn" in tl:
+                return (24.0, "End-of-Turn Repeat", True)
+            if "battlecry" in tl:
+                return (22.0, "Instant Battlecry", False)
+            if "at the start of your turn" in tl:
+                return (14.0, "Start-of-Turn", True)
+            if "whenever" in tl or "after you" in tl or "each time" in tl:
+                return (19.0, "Repeatable Trigger", True)
+            if "deathrattle" in tl:
+                return (12.0 if dr_cnt >= 5 else 6.0, "Slow 1x Deathrattle", False)
+            return (12.0, "Trigger", False)
+
+        def _score_effect(eff: str) -> Tuple[float, str, bool]:
+            el = (eff or "").lower()
+            is_static_debuff = ("set the attack" in el and "to 1" in el) or ("freeze" in el and "deal" not in el)
+            if "summon two" in el or "summon three" in el or re.search(r"summon\s+(?:a|an|\d+)\s+\d+", el):
+                return (29.0, "Huge Board Summon", is_static_debuff)
+            if "summon" in el:
+                return (22.0, "Board Summon", is_static_debuff)
+            if "fireball" in el or "pyroblast" in el or re.search(r"deal\s+\$?\d+\s+damage", el):
+                return (23.0, "Burn / Damage", is_static_debuff)
+            if "destroy" in el or "clear" in el:
+                return (21.0, "Removal", is_static_debuff)
+            if is_static_debuff:
+                return (17.0, "Enemy Debuff", True)
+            if "draw" in el or "discover" in el or "add " in el or "get " in el:
+                return (18.0, "Card Value", is_static_debuff)
+            if "restore" in el or "armor" in el or "gain +" in el:
+                return (14.0, "Stats / Sustain", is_static_debuff)
+            return (14.0, "Effect", is_static_debuff)
+
+        evaluated = []
+        for orig_idx, cid in enumerate(card_ids):
+            slot_meta = slots[orig_idx] if orig_idx < len(slots) else {}
+            slot_pos = slot_meta.get("slot", "TOP" if (orig_idx % 2 == 0) else "BOTTOM")
+            slot_side = slot_meta.get("side", "LEFT" if orig_idx < 2 else "RIGHT")
+
+            opt_info = self._resolve_card(cid)
+            opt_name = opt_info.get("name", cid) if opt_info else cid
+            opt_trig, opt_eff = self._split_assemble_halves((opt_info or {}).get("text", ""))
+
+            if slot_pos == "TOP":
+                res_trig = opt_trig or base_trigger
+                res_eff = base_effect or opt_eff
+            else:
+                res_trig = base_trigger or opt_trig
+                res_eff = opt_eff or base_effect
+
+            t_score, t_tag, t_repeat = _score_trigger(res_trig)
+            e_score, e_tag, e_static = _score_effect(res_eff)
+            combo = t_score + e_score
+
+            tags: List[str] = []
+            # Trigger × Effect synergy multiplier
+            if t_repeat and not e_static and e_score >= 21.0:
+                combo += 18.0
+                tags.append(f"🔥 {t_tag}")
+                tags.append(e_tag)
+            elif t_repeat and e_static:
+                combo -= 10.0
+                tags.append("Redundant Repeat")
+                tags.append(e_tag)
+            elif not t_repeat and "deathrattle" in res_trig.lower() and e_score <= 23.0:
+                combo -= 10.0
+                tags.append("Slow 1x Trigger")
+                tags.append(e_tag)
+            else:
+                tags.append(t_tag)
+                tags.append(e_tag)
+
+            evaluated.append({
+                "orig_idx": orig_idx,
+                "card_id": cid,
+                "name": opt_name,
+                "cost": int((base_info or opt_info or {}).get("cost", 0) or 0),
+                "rarity": (opt_info or {}).get("rarity", "COMMON"),
+                "raw_score": combo,
+                "tags": tags,
+                "assemble_side": slot_side,
+                "assemble_pos": slot_pos,
+            })
+
+        evaluated.sort(key=lambda x: x["raw_score"], reverse=True)
+        base_pcts = [92, 74, 56, 38]
+        results = []
+        for rank, item in enumerate(evaluated):
+            pos_arrow = "▲ TOP" if item["assemble_pos"] == "TOP" else "▼ BOT"
+            pct = base_pcts[min(rank, len(base_pcts) - 1)]
+            if rank == 0:
+                pct = max(84, min(96, pct + int((item["raw_score"] - 65) * 0.15)))
+                lbl = f"★ {pos_arrow} BEST"
+                col, bcol = "#10b981", "#34d399"
+            elif rank == 1:
+                pct = max(62, min(80, pct + int((item["raw_score"] - 50) * 0.12)))
+                lbl = f"{pos_arrow} STRONG"
+                col, bcol = "#38bdf8", "#7dd3fc"
+            elif rank == 2:
+                pct = max(44, min(60, pct + int((item["raw_score"] - 40) * 0.10)))
+                lbl = f"{pos_arrow} OK"
+                col, bcol = "#fbbf24", "#fcd34d"
+            else:
+                pct = max(24, min(42, pct + int((item["raw_score"] - 30) * 0.10)))
+                lbl = f"{pos_arrow} WEAK"
+                col, bcol = "#94a3b8", "#64748b"
+
+            impact_val = round((pct - 50.0) * 0.1, 2)
+            results.append({
+                "orig_idx": item["orig_idx"],
+                "card_id": item["card_id"],
+                "name": item["name"],
+                "cost": item["cost"],
+                "rarity": item["rarity"],
+                "percentage": pct,
+                "percentage_str": f"{pct}%",
+                "impact_str": f"+{impact_val:.2f}" if impact_val >= 0 else f"{impact_val:.2f}",
+                "label": lbl,
+                "color": col,
+                "border_color": bcol,
+                "tags": item["tags"][:2],
+                "layout_mode": "assemble",
+                "assemble_side": item["assemble_side"],
+                "assemble_pos": item["assemble_pos"],
+            })
+
         results.sort(key=lambda r: r["orig_idx"])
         return results
 
