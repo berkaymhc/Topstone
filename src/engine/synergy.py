@@ -109,34 +109,35 @@ class CardSynergyDetector:
         is_discover_deck = "discover" in stext and ("deck" in stext or "from your deck" in stext or "in your deck" in stext)
         is_dredge = "dredge" in stext
         
-        # Büyü Discover / Tutor
-        discover_spell = (is_discover_deck and "spell" in stext) or ("discover a spell" in stext) or ("discover a copy of a spell" in stext)
+        # Büyü Discover / Tutor (yalnızca desteden çekme/keşfetme yapan kartlar)
+        discover_spell = is_discover_deck and "spell" in stext
         tutor_spell = discover_spell or ("spell" in stext and any(p in stext for p in [
-            "draw a spell", "draw 2 spells", "draw 3 spells", 
+            "draw a spell", "draw 2 spells", "draw 3 spells", "draw two spells", "draw three spells",
             "cast a spell from your deck", "cast all spells in your deck",
             "move all spells in your deck to the top", "spells from your deck"
         ]))
 
-        # Minyon Discover / Tutor
-        discover_minion = (is_discover_deck and "minion" in stext) or ("discover a minion" in stext) or ("discover a copy of a minion" in stext)
+        # Minyon Discover / Tutor (yalnızca desteden çekme/keşfetme yapan kartlar)
+        discover_minion = is_discover_deck and "minion" in stext
         tutor_minion = discover_minion or ("minion" in stext and any(p in stext for p in [
-            "draw a minion", "draw 2 minions", "draw 3 minions",
+            "draw a minion", "draw 2 minions", "draw 3 minions", "draw two minions", "draw three minions",
             "summon a minion from your deck", "recruit a minion", "minions from your deck"
         ]))
 
         # Silah Discover / Tutor
-        tutor_weapon = "draw a weapon" in stext or "equip a weapon" in stext or (is_discover_deck and "weapon" in stext)
+        tutor_weapon = "draw a weapon" in stext or ("equip a weapon" in stext and "deck" in stext) or (is_discover_deck and "weapon" in stext)
         
         # Secret Discover / Tutor
-        tutor_secret = "draw a secret" in stext or "cast a secret" in stext or (is_discover_deck and "secret" in stext)
+        tutor_secret = "draw a secret" in stext or ("cast a secret" in stext and "deck" in stext) or (is_discover_deck and "secret" in stext)
         
         # Deathrattle Discover / Tutor
-        tutor_deathrattle = ("deathrattle" in stext and any(p in stext for p in [
-            "draw a deathrattle", "trigger a deathrattle", "discover a deathrattle", "deathrattle card from your deck"
-        ]))
+        tutor_deathrattle = "deathrattle" in stext and (
+            any(p in stext for p in ["draw a deathrattle", "trigger a deathrattle", "deathrattle card from your deck"])
+            or (is_discover_deck and "deathrattle" in stext)
+        )
         
         # Taunt Discover / Tutor
-        tutor_taunt = ("taunt" in stext and any(p in stext for p in ["draw a taunt", "discover a taunt"]))
+        tutor_taunt = "taunt" in stext and ("draw a taunt" in stext or (is_discover_deck and "taunt" in stext))
 
         # Attack Tutor (Örn: Holy Eggbearer DINO_411 - "Draw a 0-Attack minion")
         target_attack = None

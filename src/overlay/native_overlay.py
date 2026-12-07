@@ -5105,13 +5105,19 @@ class PlayerDeckOverlay(ResizableOverlay):
         ]
         candidate_cids = [it.card_id for it in deck_items]
         is_tutor = self.synergy_detector.is_explicit_deck_tutor(source_cid)
-        synergy_cids = self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False)
-        impact_payload = self.synergy_detector.build_discover_deck_impact(source_cid, in_deck_cards)
+        synergy_cids = (
+            self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False)
+            if is_tutor else set()
+        )
+        impact_payload = (
+            self.synergy_detector.build_discover_deck_impact(source_cid, in_deck_cards)
+            if is_tutor else None
+        )
         if not impact_payload:
             impact_payload = self.impact_detector.detect_impact(source_cid, state_dict, is_friendly=True)
 
-        # Only light up if this hand card actually interacts with / draws / discovers from your deck
-        if not synergy_cids and not is_tutor and not impact_payload:
+        # Only light up when the hovered hand card explicitly pulls/discovers/draws/buffs from YOUR DECK (or graveyard pool)
+        if not is_tutor and not impact_payload:
             self.clear_hand_hover()
             return
 
