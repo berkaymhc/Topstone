@@ -4967,6 +4967,7 @@ class PlayerDeckOverlay(ResizableOverlay):
         threading.Thread(target=_bg_switch, daemon=True).start()
 
     def on_card_hovered(self, source_cid: str):
+        self._hand_hover_cid = ""
         cfg = get_config().get("overlay", {})
         if not source_cid or not self.card_items:
             return
@@ -4983,8 +4984,12 @@ class PlayerDeckOverlay(ResizableOverlay):
                     item.set_synergy(False)
                     item.set_dimmed(has_synergy)
 
-        # Firestone Stili Kart Etki (Reborn, Resurrect, Mezarlık ve Büyü Havuzu)
-        impact_data = self.impact_detector.detect_impact(source_cid, self.game_state.to_dict())
+        # Firestone Stili Kart Etki (Reborn, Resurrect, Mezarlık ve Büyü Havuzu + Desteden Çekme/Discover Havuzu)
+        state_dict = self.game_state.to_dict()
+        impact_data = self.impact_detector.detect_impact(source_cid, state_dict)
+        if not impact_data:
+            in_deck_cards = state_dict.get("player", {}).get("in_deck", [])
+            impact_data = self.synergy_detector.build_discover_deck_impact(source_cid, in_deck_cards)
         if impact_data:
             preview = get_shared_preview_popup()
             get_shared_impact_popup().show_impact(impact_data, QCursor.pos(), preview.x(), preview.width(), preview.y())
@@ -4992,6 +4997,7 @@ class PlayerDeckOverlay(ResizableOverlay):
             get_shared_impact_popup().hide_impact()
 
     def on_card_unhovered(self):
+        self._hand_hover_cid = ""
         for item in self.card_items:
             item.set_synergy(False)
             item.set_dimmed(False)
@@ -5039,6 +5045,68 @@ class PlayerDeckOverlay(ResizableOverlay):
         if not getattr(self, "_discover_hover_cid", ""):
             return
         self._discover_hover_cid = ""
+        for item in self.card_items:
+            item.set_synergy(False)
+            item.set_dimmed(False)
+        get_shared_impact_popup().hide_impact()
+
+    def highlight_hand_hover(self, source_cid: str):
+        """Highlights remaining IN DECK targets & shows pool popup when hovering a card in Hearthstone's bottom hand."""
+        if not source_cid:
+            self.clear_hand_hover()
+            return
+        if getattr(self, "_hand_hover_cid", "") == source_cid:
+            return
+        cfg = get_config().get("overlay", {})
+        if not cfg.get("show_synergies", True):
+            self.clear_hand_hover()
+            return
+
+        state_dict = self.game_state.to_dict()
+        in_deck_cards = state_dict.get("player", {}).get("in_deck", [])
+        deck_items = [
+            it for it in self.card_items
+            if getattr(it, "_section_kind", "") == "in_deck" and it.card_id and not it.is_drawn
+        ]
+        candidate_cids = [it.card_id for it in deck_items]
+        is_tutor = self.synergy_detector.is_explicit_deck_tutor(source_cid)
+        synergy_cids = self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False)
+        impact_payload = self.synergy_detector.build_discover_deck_impact(source_cid, in_deck_cards)
+        if not impact_payload:
+            impact_payload = self.impact_detector.detect_impact(source_cid, state_dict, is_friendly=True)
+
+        # Only light up if this hand card actually interacts with / draws / discovers from your deck
+        if not synergy_cids and not is_tutor and not impact_payload:
+            self.clear_hand_hover()
+            return
+
+        self._hand_hover_cid = source_cid
+        has_synergy = bool(synergy_cids)
+        for item in self.card_items:
+            if getattr(item, "_section_kind", "") == "in_deck" and not item.is_drawn and item.card_id in synergy_cids:
+                item.set_synergy(True)
+                item.set_dimmed(False)
+            else:
+                item.set_synergy(False)
+                item.set_dimmed(has_synergy and getattr(item, "_section_kind", "") == "in_deck")
+
+        if impact_payload and self.isVisible():
+            ov_geo = self.geometry()
+            anchor_pt = QPoint(ov_geo.left(), ov_geo.top() + 80)
+            get_shared_impact_popup().show_impact(
+                impact_payload,
+                anchor_pt,
+                ov_geo.left(),
+                ov_geo.width(),
+                ov_geo.top() + 70,
+            )
+        else:
+            get_shared_impact_popup().hide_impact()
+
+    def clear_hand_hover(self):
+        if not getattr(self, "_hand_hover_cid", ""):
+            return
+        self._hand_hover_cid = ""
         for item in self.card_items:
             item.set_synergy(False)
             item.set_dimmed(False)
@@ -5879,6 +5947,107 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     discover_hover_timer = QTimer(player_overlay)
     discover_hover_timer.timeout.connect(on_discover_hover_tick)
     player_overlay.discover_hover_timer = discover_hover_timer
+
+    _hand_hover_state = {"idx": -1, "cid": ""}
+
+    def _detect_hovered_player_hand_card(cursor_pos: QPoint, hs_rect, hand_cards: List[Dict[str, Any]], last_idx: int = -1):
+        if not hand_cards or not hs_rect:
+            return None
+        wx, wy, ww, wh = hs_rect
+        target_ratio = 16.0 / 9.0
+        current_ratio = ww / max(1, wh)
+        if current_ratio > target_ratio:
+            game_w = wh * target_ratio
+            game_h = wh
+            game_x = wx + (ww - game_w) / 2.0
+            game_y = wy
+        else:
+            game_w = ww
+            game_h = ww / target_ratio
+            game_x = wx
+            game_y = wy + (wh - game_h) / 2.0
+
+        cx_pos = cursor_pos.x()
+        cy_pos = cursor_pos.y()
+        # Bottom hand zone (plus enlarged hovered-card hysteresis zone when already locked onto a card)
+        min_y = game_y + game_h * (0.54 if last_idx >= 0 else 0.79)
+        if cy_pos < min_y or cy_pos > game_y + game_h * 1.01:
+            return None
+
+        ordered = sorted(hand_cards, key=lambda c: (int(c.get("pos", 99) or 99), int(c.get("entity_id", 0) or 0)))
+        n = len(ordered)
+        scale = game_h / 1080.0
+        hand_cx = game_x + game_w * 0.468
+        spacing_table = {
+            1: 0.0, 2: 118.0, 3: 112.0, 4: 105.0, 5: 96.0,
+            6: 86.0, 7: 76.0, 8: 67.0, 9: 60.0, 10: 54.0,
+        }
+        spacing = spacing_table.get(n, max(46.0, 540.0 / max(n, 1))) * scale
+        start_x = hand_cx - ((n - 1) * spacing) / 2.0
+
+        # If cursor moved up into the enlarged card preview (0.54..0.79), keep locked only within its column
+        if cy_pos < game_y + game_h * 0.79:
+            if 0 <= last_idx < n:
+                slot_x = start_x + last_idx * spacing
+                if abs(cx_pos - slot_x) <= 95.0 * scale:
+                    return {"idx": last_idx, "card_id": ordered[last_idx].get("card_id", "")}
+            return None
+
+        best_idx = -1
+        best_dist = 1e9
+        half_hit = max(spacing * 0.56, 56.0 * scale)
+        for i in range(n):
+            slot_x = start_x + i * spacing
+            d = abs(cx_pos - slot_x)
+            if d <= half_hit and d < best_dist:
+                best_dist = d
+                best_idx = i
+        if best_idx >= 0:
+            return {"idx": best_idx, "card_id": ordered[best_idx].get("card_id", "")}
+        return None
+
+    def on_hand_hover_tick():
+        if discover_overlay.isVisible() or not player_overlay.isVisible():
+            if _hand_hover_state["cid"]:
+                _hand_hover_state["idx"] = -1
+                _hand_hover_state["cid"] = ""
+                player_overlay.clear_hand_hover()
+            return
+        if not is_hearthstone_active(only_when_focused=True):
+            if _hand_hover_state["cid"]:
+                _hand_hover_state["idx"] = -1
+                _hand_hover_state["cid"] = ""
+                player_overlay.clear_hand_hover()
+            return
+        cur = QCursor.pos()
+        # Never override hover when the user is mousing over the deck or opponent overlay itself
+        if player_overlay.geometry().contains(cur) or (opponent_overlay.isVisible() and opponent_overlay.geometry().contains(cur)):
+            return
+        state = game_state.to_dict()
+        if state.get("status") != "IN_GAME" or state.get("mulligan_active"):
+            if _hand_hover_state["cid"]:
+                _hand_hover_state["idx"] = -1
+                _hand_hover_state["cid"] = ""
+                player_overlay.clear_hand_hover()
+            return
+        hs_rect = get_hearthstone_window_rect()
+        hand_cards = state.get("player", {}).get("hand_cards", [])
+        hov = _detect_hovered_player_hand_card(cur, hs_rect, hand_cards, last_idx=_hand_hover_state["idx"])
+        if hov and hov.get("card_id"):
+            _hand_hover_state["idx"] = hov["idx"]
+            if hov["card_id"] != _hand_hover_state["cid"]:
+                _hand_hover_state["cid"] = hov["card_id"]
+                player_overlay.highlight_hand_hover(hov["card_id"])
+        else:
+            if _hand_hover_state["cid"] or _hand_hover_state["idx"] != -1:
+                _hand_hover_state["idx"] = -1
+                _hand_hover_state["cid"] = ""
+                player_overlay.clear_hand_hover()
+
+    hand_hover_timer = QTimer(player_overlay)
+    hand_hover_timer.timeout.connect(on_hand_hover_tick)
+    hand_hover_timer.start(85)
+    player_overlay.hand_hover_timer = hand_hover_timer
 
     on_tick()
 
