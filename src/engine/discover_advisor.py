@@ -163,15 +163,43 @@ class DiscoverAdvisor:
                     score += 20.0
                     tags.append(t("discover.combo_enabler"))
 
-            # 6. Card Advantage (Draw / Discover)
+            # 6. Card Advantage (Draw / Discover / Copy / Deck Tutor)
             if "draw" in lower_text or "discover" in lower_text:
                 score += 18.0
                 tags.append(t("discover.card_advantage"))
+            elif ("add a copy" in lower_text or "get a copy" in lower_text or ("add " in lower_text and "to your hand" in lower_text)):
+                if "7, 8, 9" in lower_text and deck:
+                    # e.g. Arcane Brilliance: count distinct 7/8/9/10-Cost spells in deck
+                    hit_costs = set()
+                    for d_cid, d_cnt in deck.items():
+                        if d_cnt <= 0:
+                            continue
+                        d_info = self.card_db.get_by_id(d_cid)
+                        if d_info and str(d_info.get("type", "")).upper() == "SPELL":
+                            d_cost = int(d_info.get("cost", 0) or 0)
+                            if d_cost in (7, 8, 9, 10):
+                                hit_costs.add(d_cost)
+                    if hit_costs:
+                        score += min(30.0, 9.0 * len(hit_costs))
+                        tags.append(t("discover.card_advantage"))
+                    else:
+                        score -= 10.0
+                else:
+                    score += 14.0
+                    tags.append(t("discover.card_advantage"))
 
-            # 7. Removal / Control
+            # 7. Removal / Control / Transform / Secret
             if "damage to all" in lower_text or "destroy all" in lower_text or "silence" in lower_text or "destroy a" in lower_text:
                 score += 22.0
                 tags.append(t("discover.aoe_removal"))
+            elif "transform" in lower_text:
+                score += 16.0
+                tags.append(t("discover.aoe_removal"))
+            elif "deal " in lower_text and "damage" in lower_text:
+                score += 10.0
+            elif "secret:" in lower_text or "SECRET" in [str(m).upper() for m in ((cinfo.get("mechanics") if cinfo else None) or [])]:
+                score += 7.0
+                tags.append("Secret")
 
             # 8. Assemble Synergy
             source_cid = (context or {}).get("source_cid", "")
@@ -252,19 +280,27 @@ class DiscoverAdvisor:
 
         evaluated.sort(key=lambda x: x["raw_score"], reverse=True)
 
-        # If every option received effectively the same score (zero differentiation signal),
-        # do not fabricate fake [86%, 68%, 48%] rankings — return empty so overlay stays hidden.
+        # If every option is an unresolvable unknown dummy card with zero differentiation, stay hidden.
+        # For real cards with very close scores, still show the overlay with honest close ratings!
+        is_close_tie = False
         if len(evaluated) >= 2:
             raw_scores = [x["raw_score"] for x in evaluated]
             if (max(raw_scores) - min(raw_scores)) < 1.0:
-                return []
+                if all(x["name"] == x["card_id"] for x in evaluated):
+                    return []
+                is_close_tie = True
 
         results = []
         base_percentages = [86, 68, 48, 36]
         
         for idx, item in enumerate(evaluated):
             target_pct = base_percentages[min(idx, len(base_percentages) - 1)]
-            if idx == 0:
+            if is_close_tie:
+                pct = max(58, min(74, 70 - idx * 2))
+                label = t("discover.alternative")
+                color = "#38bdf8"
+                border_color = "#7dd3fc"
+            elif idx == 0:
                 pct = min(94, target_pct + int((item["raw_score"] - 70) * 0.2))
                 pct = max(76, pct)
                 label = t("discover.best_pick")

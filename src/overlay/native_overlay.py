@@ -4168,51 +4168,11 @@ class SettingsDialog(QDialog):
         self.slider_op.valueChanged.connect(self._on_opacity_slider_changed)
         layout.addWidget(self.slider_op)
         
-        # Live Monitoring & Diagnostics Box (Topstone Watchdog)
-        diag_box = QFrame()
-        diag_box.setStyleSheet("""
-            QFrame {
-                background: rgba(15, 23, 42, 0.75);
-                border: 1px solid rgba(56, 189, 248, 0.28);
-                border-radius: 5px;
-                padding: 4px;
-            }
-        """)
-        d_layout = QVBoxLayout(diag_box)
-        d_layout.setContentsMargins(6, 4, 6, 4)
-        d_layout.setSpacing(2)
-        
-        d_title = QLabel(t("settings.watchdog_header"))
-        d_title.setStyleSheet("color: #38bdf8; font-size: 8.5px; font-weight: 800; border: none; background: transparent;")
-        d_layout.addWidget(d_title)
-        
-        diag_text = t("settings.watchdog_default")
-        try:
-            diag_file = get_writable_data_path("diagnostics_summary.json", seed_from_bundle=False)
-            if os.path.exists(diag_file):
-                with open(diag_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    hst = data.get("health_status", "EXCELLENT")
-                    raw_lat = data.get("log_health", {}).get("latency_ms", 12)
-                    try:
-                        lat_disp = f"{int(raw_lat)}ms" if int(raw_lat) < 10000 else "Idle"
-                    except Exception:
-                        lat_disp = str(raw_lat)
-                    sync = data.get("stats", {}).get("deck_sync_pct", 100.0)
-                    win = str(data.get("stats", {}).get("hs_window_info", "1920x1080")).replace("Ekran:", "Screen:")
-                    diag_text = f"Status: {hst} | Latency: {lat_disp} | Sync: {sync}% | {win}"
-        except Exception:
-            pass
-            
-        self.lbl_diag_info = QLabel(diag_text)
-        self.lbl_diag_info.setWordWrap(True)
-        self.lbl_diag_info.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 600; border: none; background: transparent;")
-        d_layout.addWidget(self.lbl_diag_info)
-
+        # Compact Version & Update Box (no developer/watchdog debug clutter)
         self.upd_frame = QFrame()
         self.upd_frame.setObjectName("UpdateBannerFrame")
         upd_row = QHBoxLayout(self.upd_frame)
-        upd_row.setContentsMargins(6, 4, 6, 4)
+        upd_row.setContentsMargins(8, 6, 8, 6)
         upd_row.setSpacing(6)
         self._updater = get_shared_updater()
         self.lbl_update_status = QLabel("")
@@ -4223,13 +4183,12 @@ class SettingsDialog(QDialog):
         self.btn_check_update.setCursor(Qt.PointingHandCursor)
         self.btn_check_update.clicked.connect(self._on_update_clicked)
         upd_row.addWidget(self.btn_check_update)
-        d_layout.addWidget(self.upd_frame)
 
         self._refresh_update_ui()
         if not self._updater.update_available:
             self._auto_check_updates_silently()
 
-        layout.addWidget(diag_box)
+        layout.addWidget(self.upd_frame)
         layout.addStretch()
         
         save_btn = QPushButton(_qt_esc(t("settings.save_apply")))
