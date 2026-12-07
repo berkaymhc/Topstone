@@ -2329,16 +2329,18 @@ class OpponentCardBadge(QFrame):
     """
     Tek bir rakip el kartı üzerindeki dairesel Firestone rozeti (Coin, Açığa Çıkan Kart veya Tur).
     """
-    def __init__(self, card_data: Dict[str, Any], card_db, parent=None, badge_size: int = 28):
+    def __init__(self, card_data: Dict[str, Any], card_db, parent=None, badge_size: int = 28, game_state=None):
         super().__init__(parent)
         self.card_data = card_data
         self.card_db = card_db
+        self.game_state = game_state
         self.setFixedSize(badge_size, badge_size)
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         
         self.is_coin = card_data.get("is_coin", False)
         self.is_overdrawn = card_data.get("is_overdrawn", False)
+        self.is_shattered = bool(card_data.get("is_shattered", False))
         self.card_id = card_data.get("card_id", "")
         self.is_created = card_data.get("is_created", False)
         self.creator_cid = card_data.get("creator_cid", "")
@@ -2373,8 +2375,8 @@ class OpponentCardBadge(QFrame):
             if not cim.has_render(art_cid):
                 cim.get_render(art_cid)
 
-        # Avoid double overlapping Qt text tooltips when the rich CardPreviewPopup already displays card + banner
-        if not art_cid:
+        # Avoid double overlapping Qt text tooltips when the rich CardPreviewPopup/ImpactPopup already displays card + banner
+        if not art_cid and not self.is_shattered:
             if self.is_overdrawn:
                 self.setToolTip(t("opponent.overdrawn_returned_short"))
             elif self.is_created:
@@ -2408,6 +2410,9 @@ class OpponentCardBadge(QFrame):
                 extra = f" • {dg_name}" if dg_name else ""
                 header_badge = f"✦ UNKNOWN CARD IN HAND ({turn_tag})\nCreated by: {cr_name}{extra}"
                 header_accent = "#f59e0b"
+            elif self.is_shattered and self.card_id:
+                header_badge = "💥 SHATTERED HALF (REVEALED)"
+                header_accent = "#c084fc"
             elif self.is_overdrawn:
                 header_badge = "🟣 OVERDRAWN / REVEALED CARD"
                 header_accent = "#a855f7"
@@ -2429,7 +2434,16 @@ class OpponentCardBadge(QFrame):
         if not shown_card_preview:
             turn = self.card_data.get("turn", 0)
             turn_str = t("replay.mulligan") if turn == 0 else t("replay.turn", turn=turn)
-            if self.is_coin:
+            if self.is_shattered and not self.card_id:
+                sh_pool = self.game_state.get_shatter_pool() if (self.game_state and hasattr(self.game_state, "get_shatter_pool")) else []
+                info_payload = {
+                    "type": "SHATTER_POOL",
+                    "title": "💥 SHATTERED HALF",
+                    "subtitle": f"{turn_str} • Possible Shatter Cards",
+                    "total_count": len(sh_pool),
+                    "cards": sh_pool,
+                }
+            elif self.is_coin:
                 info_payload = {
                     "title": "🪙 " + (self.name or "The Coin"),
                     "subtitle": turn_str,
@@ -2577,8 +2591,12 @@ class OpponentCardBadge(QFrame):
                     painter.drawText(badge_rect, Qt.AlignCenter, "✦")
                     return
 
-            # 4. FALLBACK CREATED / TURN BADGE
-            if self.is_overdrawn:
+            # 4. FALLBACK CREATED / SHATTERED / TURN BADGE
+            if self.is_shattered:
+                bg_color = QColor(147, 51, 234, 240)
+                border_color = QColor("#e879f9")
+                text_color = QColor("#ffffff")
+            elif self.is_overdrawn:
                 bg_color = QColor(124, 58, 237, 235)
                 border_color = QColor("#f59e0b")
                 text_color = QColor("#ffffff")
@@ -2596,13 +2614,14 @@ class OpponentCardBadge(QFrame):
                 text_color = QColor("#ffffff")
 
             painter.setBrush(QBrush(bg_color))
-            painter.setPen(QPen(border_color, 1.2))
+            painter.setPen(QPen(border_color, 1.4 if self.is_shattered else 1.2))
             painter.drawEllipse(rect)
 
             painter.setPen(text_color)
             f = QFont("Segoe UI", 8.5, QFont.Bold)
             painter.setFont(f)
-            painter.drawText(rect, Qt.AlignCenter, "🎁" if self.is_created else self.label)
+            glyph = "✦" if self.is_shattered else ("🎁" if self.is_created else self.label)
+            painter.drawText(rect, Qt.AlignCenter, glyph)
         finally:
             painter.end()
 
@@ -2687,6 +2706,7 @@ class OpponentHandScreenOverlay(QWidget):
                     c.get("card_id"),
                     c.get("is_coin"),
                     c.get("is_created"),
+                    c.get("is_shattered"),
                     c.get("creator_cid"),
                     c.get("creator_name"),
                     c.get("label"),
@@ -2734,9 +2754,10 @@ class OpponentHandScreenOverlay(QWidget):
             is_coin = card.get("is_coin", False)
             cid = card.get("card_id", "")
             is_created = card.get("is_created", False)
+            is_shattered = bool(card.get("is_shattered", False))
 
-            # Show badges for The Coin, known/revealed cards, and created cards (with creator thumbnail)
-            if not is_coin and not cid and not is_created:
+            # Show badges for The Coin, known/revealed cards, shattered halves, and created cards
+            if not is_coin and not cid and not is_created and not is_shattered:
                 continue
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
@@ -2746,7 +2767,7 @@ class OpponentHandScreenOverlay(QWidget):
             by = int(42.0 * scale) - arc_lift
             by = max(4, min(overlay_h - badge_size - 2, by))
 
-            badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size)
+            badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size, game_state=self.game_state)
             badge.setGeometry(bx, by, badge_size, badge_size)
             badge.show()
             self.badge_widgets.append(badge)

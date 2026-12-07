@@ -67,6 +67,7 @@ class PowerParser:
         self.player_timeouts: Dict[int, int] = {}
         self.opponent_coin_eid: Optional[int] = None
         self.block_source_stack: Dict[str, List[Dict[str, Any]]] = {"GS": [], "PTL": []}
+        self.shatter_groups: Dict[int, set] = {}
 
     def _extract_id(self, entity_str: str) -> Optional[int]:
         s = entity_str.strip()
@@ -731,6 +732,7 @@ class PowerParser:
             self.seen_friendly_cards.clear()
             self.mulligan_eids.clear()
             self.opponent_coin_eid = None
+            self.shatter_groups.clear()
             if hasattr(self, "mulligan_ordered_eids"):
                 self.mulligan_ordered_eids.clear()
             self.player_timeouts.clear()
@@ -853,6 +855,7 @@ class PowerParser:
                                 b_name = rinfo["name"]
                 b_info["cid"] = b_cid
                 b_info["name"] = b_name
+                b_info["eid"] = b_eid or 0
                 if _stream == "GS":
                     b_type = b_info["type"]
                     b_ctrl = None
@@ -1166,6 +1169,21 @@ class PowerParser:
                             self.opponent_weapon_eid = w_eid if w_eid > 0 else None
                     except Exception:
                         pass
+                elif stag == "SHATTERED":
+                    if sval in ("1", 1, True, "True"):
+                        ent["is_shattered"] = True
+                        ent["is_created"] = True
+                        _grp = int(ent.get("shatter_group_id", 0) or 0)
+                        if not _grp:
+                            for _blk in reversed(self.block_source_stack.get(_stream, [])):
+                                if _blk.get("eid"):
+                                    _grp = int(_blk["eid"])
+                                    break
+                        if _grp and self.current_entity_id:
+                            ent["shatter_group_id"] = _grp
+                            self.shatter_groups.setdefault(_grp, set()).add(self.current_entity_id)
+                        if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
+                            self._sync_opponent_hand_now()
                 elif stag == "CLASS":
                     ent["card_class"] = sval
                     if ent.get("zone") == "SECRET" and ent.get("controller") == self.state.opponent_id and self.current_entity_id:
@@ -1231,6 +1249,8 @@ class PowerParser:
                                 card_id=cid_val,
                                 creator_name=ent.get("creator_name", ""),
                                 creator_cid=ent.get("creator_cid", ""),
+                                is_shattered=bool(ent.get("is_shattered", False)),
+                                shatter_group_id=int(ent.get("shatter_group_id", 0) or 0),
                             )
                             if old_zone == "DECK":
                                 self.state.remove_opponent_deck_card(self.current_entity_id)
@@ -1459,6 +1479,38 @@ class PowerParser:
                         self.current_discover_cids.append(cid)
                         ctx = self._build_discover_context()
                         self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+
+                # Shatter sibling reveal: when opponent reveals/plays one Shattered half (e.g. CATA_134t),
+                # immediately reveal the matching sibling half (CATA_134t2) still sitting in opponent's hand!
+                if cid and plr == self.state.opponent_id and hasattr(self.state, "get_shatter_sibling_cid"):
+                    sib_cid = self.state.get_shatter_sibling_cid(cid)
+                    if sib_cid:
+                        _grp = int(ent.get("shatter_group_id", 0) or ent.get("creator_eid", 0) or 0)
+                        cand_eids = list(self.shatter_groups.get(_grp, set())) if _grp else []
+                        if not cand_eids:
+                            # Fallback: find any unrevealed shattered half currently in opponent's hand
+                            cand_eids = [
+                                oeid for oeid, oent in self.entities.items()
+                                if oeid != eid
+                                and oent.get("controller") == self.state.opponent_id
+                                and oent.get("zone") == "HAND"
+                                and oent.get("is_shattered")
+                                and not oent.get("card_id")
+                            ]
+                        for sib_eid in cand_eids:
+                            if sib_eid == eid:
+                                continue
+                            sib_ent = self.entities.get(sib_eid)
+                            if sib_ent and sib_ent.get("zone") == "HAND" and not sib_ent.get("card_id"):
+                                sib_ent["card_id"] = sib_cid
+                                sib_ent["is_shattered"] = True
+                                sib_info = self.card_db.get_by_id(sib_cid) if self.card_db else None
+                                if sib_info:
+                                    sib_ent["name"] = sib_info.get("name", sib_cid)
+                                    sib_ent["cost"] = sib_info.get("cost", 0)
+                                self.state.reveal_opponent_shatter_sibling(sib_eid, sib_cid)
+                                self._sync_opponent_hand_now()
+                                break
                 
             if cid.startswith("HERO_"):
                 cinfo = self.card_db.get_by_id(cid)
@@ -1520,6 +1572,38 @@ class PowerParser:
                         self.current_discover_cids.append(cid)
                         ctx = self._build_discover_context()
                         self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+
+                # Shatter sibling reveal: when opponent reveals/plays one Shattered half (e.g. CATA_134t),
+                # immediately reveal the matching sibling half (CATA_134t2) still sitting in opponent's hand!
+                if cid and plr == self.state.opponent_id and hasattr(self.state, "get_shatter_sibling_cid"):
+                    sib_cid = self.state.get_shatter_sibling_cid(cid)
+                    if sib_cid:
+                        _grp = int(ent.get("shatter_group_id", 0) or ent.get("creator_eid", 0) or 0)
+                        cand_eids = list(self.shatter_groups.get(_grp, set())) if _grp else []
+                        if not cand_eids:
+                            # Fallback: find any unrevealed shattered half currently in opponent's hand
+                            cand_eids = [
+                                oeid for oeid, oent in self.entities.items()
+                                if oeid != eid
+                                and oent.get("controller") == self.state.opponent_id
+                                and oent.get("zone") == "HAND"
+                                and oent.get("is_shattered")
+                                and not oent.get("card_id")
+                            ]
+                        for sib_eid in cand_eids:
+                            if sib_eid == eid:
+                                continue
+                            sib_ent = self.entities.get(sib_eid)
+                            if sib_ent and sib_ent.get("zone") == "HAND" and not sib_ent.get("card_id"):
+                                sib_ent["card_id"] = sib_cid
+                                sib_ent["is_shattered"] = True
+                                sib_info = self.card_db.get_by_id(sib_cid) if self.card_db else None
+                                if sib_info:
+                                    sib_ent["name"] = sib_info.get("name", sib_cid)
+                                    sib_ent["cost"] = sib_info.get("cost", 0)
+                                self.state.reveal_opponent_shatter_sibling(sib_eid, sib_cid)
+                                self._sync_opponent_hand_now()
+                                break
 
             cinfo = self.card_db.get_by_id(cid)
             is_skin = cid.startswith("HERO_") and (
@@ -2113,6 +2197,21 @@ class PowerParser:
                 ent["taunt"] = (val in ("1", 1, True, "True"))
             elif tag == "DIVINE_SHIELD" and ent:
                 ent["divine_shield"] = (val in ("1", 1, True, "True"))
+            elif tag == "SHATTERED" and ent:
+                if val in ("1", 1, True, "True"):
+                    ent["is_shattered"] = True
+                    ent["is_created"] = True
+                    _grp = int(ent.get("shatter_group_id", 0) or 0)
+                    if not _grp:
+                        for _blk in reversed(self.block_source_stack.get(_stream, [])):
+                            if _blk.get("eid"):
+                                _grp = int(_blk["eid"])
+                                break
+                    if _grp and eid:
+                        ent["shatter_group_id"] = _grp
+                        self.shatter_groups.setdefault(_grp, set()).add(eid)
+                    if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
+                        self._sync_opponent_hand_now()
             elif tag == "CLASS" and ent:
                 ent["card_class"] = val
                 if ent.get("zone") == "SECRET" and ent.get("controller") == self.state.opponent_id and eid:

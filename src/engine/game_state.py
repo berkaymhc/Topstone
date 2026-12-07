@@ -781,7 +781,80 @@ class GameState:
         cache[key] = result
         return result
 
-    def opponent_card_added_to_hand(self, entity_id: int, turn: int, is_created: bool = False, is_coin: bool = False, card_id: str = "", creator_name: str = "", is_overdrawn: bool = False, creator_cid: str = ""):
+    def _ensure_shatter_index(self):
+        if getattr(self, "_shatter_index_built", False):
+            return
+        self._shatter_index_built = True
+        self._shatter_sibling_map: Dict[str, str] = {}
+        self._shatter_base_cards: List[Dict[str, Any]] = []
+        if not self.card_db:
+            return
+        # Group non-collectible "Shattered" half tokens by their base card prefix (e.g. CATA_134t + CATA_134t2 -> CATA_134)
+        halves_by_base: Dict[str, List[str]] = {}
+        for cid, c in (getattr(self.card_db, "cards_by_id", {}) or {}).items():
+            if not c:
+                continue
+            txt = (c.get("text") or "").lower()
+            if c.get("collectible"):
+                mechs = [str(m).upper() for m in (c.get("mechanics") or [])]
+                if ("SHATTER" in mechs or "<b>shatter</b>" in txt) and "get a random" not in txt and "whenever you" not in txt:
+                    self._shatter_base_cards.append({
+                        "card_id": cid,
+                        "name": c.get("name", cid),
+                        "cost": int(c.get("cost", 0) or 0),
+                        "class": str(c.get("cardClass") or "").upper(),
+                    })
+            elif "<b>shattered</b>" in txt or "shattered" in txt:
+                m_base = re.match(r'^([A-Za-z0-9]+_\d+)t\d*$', cid)
+                if m_base:
+                    base_id = m_base.group(1)
+                    halves_by_base.setdefault(base_id, []).append(cid)
+        for base_id, h_list in halves_by_base.items():
+            h_sorted = sorted(set(h_list))
+            if len(h_sorted) == 2:
+                self._shatter_sibling_map[h_sorted[0]] = h_sorted[1]
+                self._shatter_sibling_map[h_sorted[1]] = h_sorted[0]
+        self._shatter_base_cards.sort(key=lambda x: (x["cost"], x["name"]))
+
+    def get_shatter_sibling_cid(self, card_id: str) -> str:
+        """Given one half of a Shatter card (e.g. CATA_134t), returns the other half (CATA_134t2)."""
+        if not card_id:
+            return ""
+        self._ensure_shatter_index()
+        return self._shatter_sibling_map.get(card_id, "")
+
+    def get_shatter_pool(self, opp_class: str = "") -> List[Dict[str, Any]]:
+        """Returns possible Shatter cards with probability % for an unrevealed opponent Shattered half."""
+        self._ensure_shatter_index()
+        cls_u = str(opp_class or self.opponent_hero.get("class") or "").upper()
+        class_matches = [c for c in self._shatter_base_cards if c["class"] == cls_u]
+        pool = class_matches if class_matches else list(self._shatter_base_cards)
+        n = max(1, len(pool))
+        pct = round(100.0 / n, 1)
+        return [{**c, "count": 1, "prob": pct} for c in pool]
+
+    def reveal_opponent_shatter_sibling(self, sibling_eid: int, sibling_cid: str) -> bool:
+        """Reveals the remaining Shattered half in the opponent's hand once the other half is played."""
+        if not sibling_eid or not sibling_cid:
+            return False
+        updated = False
+        with self.lock:
+            cinfo = self.card_db.get_by_id(sibling_cid) if self.card_db else None
+            name = cinfo.get("name", sibling_cid) if cinfo else sibling_cid
+            cost = int(cinfo.get("cost", 0) or 0) if cinfo else 0
+            for c in self.opponent_hand_cards:
+                if c.get("entity_id") == sibling_eid:
+                    c["card_id"] = sibling_cid
+                    c["name"] = name
+                    c["cost"] = cost
+                    c["is_shattered"] = True
+                    updated = True
+                    break
+        if updated:
+            self.notify()
+        return updated
+
+    def opponent_card_added_to_hand(self, entity_id: int, turn: int, is_created: bool = False, is_coin: bool = False, card_id: str = "", creator_name: str = "", is_overdrawn: bool = False, creator_cid: str = "", is_shattered: bool = False, shatter_group_id: int = 0):
         """Rakibin eline kart geldiğinde (çekildiğinde veya oluşturulduğunda) takip eder (Firestone)."""
         with self.lock:
             eff_creator_cid = self._resolve_creator_cid(creator_cid, creator_name)
@@ -824,6 +897,10 @@ class GameState:
                         c["creator_name"] = creator_name
                     if eff_creator_cid and not c.get("creator_cid"):
                         c["creator_cid"] = eff_creator_cid
+                    if is_shattered:
+                        c["is_shattered"] = True
+                    if shatter_group_id:
+                        c["shatter_group_id"] = shatter_group_id
                     return
             label = "Coin" if is_coin else ("OD" if is_overdrawn else ("M" if turn == 0 else f"T{turn}"))
             if is_created and not is_coin and not is_overdrawn:
@@ -845,6 +922,8 @@ class GameState:
                 "label": label,
                 "creator_name": creator_name,
                 "creator_cid": eff_creator_cid,
+                "is_shattered": is_shattered,
+                "shatter_group_id": shatter_group_id,
             })
             self.opponent_hand_count = len(self.opponent_hand_cards)
         self.notify()
@@ -883,6 +962,8 @@ class GameState:
                         if inferred_coin:
                             is_c = True
                 is_overdrawn = ent_data.get("is_overdrawn", False)
+                is_shattered = bool(ent_data.get("is_shattered", False))
+                shatter_group_id = int(ent_data.get("shatter_group_id", 0) or 0)
                 if is_c:
                     cid = cid or "GAME_005"
                     name = "The Coin"
@@ -914,13 +995,19 @@ class GameState:
                         "creator_name": creator_name,
                         "creator_cid": creator_cid,
                         "dark_gift_name": dark_gift_name,
-                        "dark_gift_cid": dark_gift_cid
+                        "dark_gift_cid": dark_gift_cid,
+                        "is_shattered": is_shattered,
+                        "shatter_group_id": shatter_group_id,
                     })
                 else:
                     for c in new_list:
                         if c["entity_id"] == eid:
                             if pos < 999:
                                 c["pos"] = pos
+                            if is_shattered:
+                                c["is_shattered"] = True
+                            if shatter_group_id:
+                                c["shatter_group_id"] = shatter_group_id
                             if cid:
                                 c["card_id"] = cid
                             if name:
