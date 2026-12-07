@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import zipfile
@@ -128,13 +129,42 @@ def perform_install(
             on_progress(pct, msg)
 
     report(5, "Closing any running Topstone instance...")
-    subprocess.run(
-        ["taskkill", "/F", "/IM", "Topstone.exe"],
-        creationflags=0x08000000,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    def _kill_topstone():
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/IM", "Topstone.exe"],
+            creationflags=0x08000000,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+    _kill_topstone()
+
+    # Wait for Windows kernel / AV to release file locks on Topstone.exe before extracting
+    existing_exe = os.path.join(install_dir, "Topstone.exe")
+    if os.path.exists(existing_exe):
+        for attempt in range(32):
+            try:
+                with open(existing_exe, "r+b"):
+                    break
+            except PermissionError:
+                if attempt in (6, 14):
+                    _kill_topstone()
+                time.sleep(0.25)
+            except OSError:
+                break
+    else:
+        time.sleep(0.4)
+
+    # Remove any leftover .old files from a previous rename-aside update
+    if os.path.isdir(install_dir):
+        for root_d, _dirs, files in os.walk(install_dir):
+            for fn in files:
+                if fn.endswith(".old"):
+                    try:
+                        os.remove(os.path.join(root_d, fn))
+                    except OSError:
+                        pass
 
     res_dir = _resource_dir()
     payload_zip = os.path.join(res_dir, "Topstone_payload.zip")
@@ -147,7 +177,30 @@ def perform_install(
         members = zf.infolist()
         total = max(1, len(members))
         for idx, member in enumerate(members):
-            zf.extract(member, install_dir)
+            dest_path = os.path.join(install_dir, member.filename)
+            last_err = None
+            for retry in range(12):
+                try:
+                    zf.extract(member, install_dir)
+                    last_err = None
+                    break
+                except PermissionError as pe:
+                    last_err = pe
+                    if retry == 2:
+                        _kill_topstone()
+                    # Windows allows renaming a running/locked exe or dll out of the way
+                    if retry >= 4 and not member.is_dir() and os.path.exists(dest_path):
+                        old_path = f"{dest_path}.{int(time.time())}.old"
+                        try:
+                            os.replace(dest_path, old_path)
+                            zf.extract(member, install_dir)
+                            last_err = None
+                            break
+                        except OSError:
+                            pass
+                    time.sleep(0.25)
+            if last_err is not None:
+                raise last_err
             if idx % 20 == 0 or idx == total - 1:
                 pct = 15 + int((idx + 1) * 60 / total)
                 report(pct, f"Extracting files... ({idx + 1}/{total})")
