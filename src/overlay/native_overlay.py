@@ -5482,7 +5482,11 @@ class PlayerDeckOverlay(ResizableOverlay):
         get_shared_impact_popup().hide_impact()
 
     def highlight_hand_hover(self, source_cid: str):
-        """Highlights remaining IN DECK targets when hovering a deck-tutor card in Hearthstone's bottom hand."""
+        """
+        Hovering a card in Hearthstone's bottom hand:
+        - Explicit deck tutors (draw/discover from your deck): glow matching cards directly in IN DECK (no side popup).
+        - Non-deck pools (Deathrattle graveyard, Resurrect, Cast Spells, etc. like Undeath Sentence): show ImpactPopup with exact %.
+        """
         if not source_cid:
             self.clear_hand_hover()
             return
@@ -5504,19 +5508,42 @@ class PlayerDeckOverlay(ResizableOverlay):
             if is_tutor else set()
         )
 
-        # Only light up when the hovered hand card explicitly pulls/discovers/draws/buffs from YOUR DECK
-        if not is_tutor or not synergy_cids:
+        # For non-deck pools (e.g. Undeath Sentence Deathrattle pool, Resurrect, Cast Spells), compute graveyard/pool probabilities
+        pool_impact = None
+        if not is_tutor:
+            state_dict = self.game_state.to_dict()
+            cand_impact = self.impact_detector.detect_impact(source_cid, state_dict, is_friendly=True)
+            if cand_impact and cand_impact.get("type") not in ("DECK_DRAW", "DECK_SYNERGY"):
+                pool_impact = cand_impact
+
+        if not (is_tutor and synergy_cids) and not pool_impact:
             self.clear_hand_hover()
             return
 
         self._hand_hover_cid = source_cid
+        has_synergy = bool(is_tutor and synergy_cids)
         for item in self.card_items:
-            if getattr(item, "_section_kind", "") == "in_deck" and not item.is_drawn and item.card_id in synergy_cids:
+            if has_synergy and getattr(item, "_section_kind", "") == "in_deck" and not item.is_drawn and item.card_id in synergy_cids:
                 item.set_synergy(True)
                 item.set_dimmed(False)
             else:
                 item.set_synergy(False)
-                item.set_dimmed(getattr(item, "_section_kind", "") == "in_deck")
+                item.set_dimmed(has_synergy and getattr(item, "_section_kind", "") == "in_deck")
+
+        if pool_impact and self.isVisible():
+            self._hand_hover_showed_impact = True
+            ov_geo = self.geometry()
+            anchor_pt = QPoint(ov_geo.left(), ov_geo.top() + 80)
+            get_shared_impact_popup().show_impact(
+                pool_impact,
+                anchor_pt,
+                ov_geo.left(),
+                ov_geo.width(),
+                ov_geo.top() + 70,
+            )
+        elif getattr(self, "_hand_hover_showed_impact", False):
+            self._hand_hover_showed_impact = False
+            get_shared_impact_popup().hide_impact()
 
     def clear_hand_hover(self):
         if not getattr(self, "_hand_hover_cid", ""):
@@ -5525,6 +5552,9 @@ class PlayerDeckOverlay(ResizableOverlay):
         for item in self.card_items:
             item.set_synergy(False)
             item.set_dimmed(False)
+        if getattr(self, "_hand_hover_showed_impact", False):
+            self._hand_hover_showed_impact = False
+            get_shared_impact_popup().hide_impact()
 
     def update_ui(self):
         state = self.game_state.to_dict()
