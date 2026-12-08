@@ -4,25 +4,28 @@
 
 Topstone is an open-source, **Memory-Injection-Free / Zero-Overwolf** Hearthstone companion powered purely by Blizzard's official local game logs (`Power.log`, `Decks.log`, `LoadingScreen.log`). It combines a **Direct-to-Game Transparent HUD**, **Interactive Match Replay Viewer**, **Personal Analytics & Meta Explorer**, **Collection & Arcane Dust Craft Advisor**, and **OBS Streamer Studio** in one lightweight Windows app.
 
-> **Quick Install & Automatic Updates:** Download **`Topstone-Setup-v1.3.3.exe`** (1-Click Installer) or **`Topstone-v1.3.3-win64-portable.zip`** from [GitHub Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) — no Python or third-party launcher required. New Hearthstone cards & balance patches (`HearthstoneJSON`), live meta archetypes (`GitHub Raw`), and app updates (`AutoUpdater`) sync automatically from inside the app.
+> **Quick Install & Automatic Updates:** Download **`Topstone-Setup-v1.4.2.exe`** (1-Click Installer) or **`Topstone-v1.4.2-win64-portable.zip`** from [GitHub Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) — no Python or third-party launcher required. New Hearthstone cards & balance patches (`HearthstoneJSON`), live meta archetypes (`GitHub Raw`), and app updates (`AutoUpdater`) sync automatically from inside the app.
 
 ---
 
 ## 🌟 Key Features
 
 ### 1. Direct-to-Game Transparent HUD
-- **On-Screen Mulligan & Discover Assistant:** Displays live `Kept%` and `Impact` badges directly above opening-hand cards (including playable Hero Cards), a full `Deck mulligan overview` sidebar, and dynamic Discover / Choose One scoring with live **hover-to-deck synergy & draw-pool previews** (hover any Discover option to highlight every affected/drawn card in your remaining deck).
-- **Opponent Hand & Created Card Tracking:**
+- **On-Screen Mulligan & Discover Assistant:** Displays live `Kept%` and `Impact` badges directly above opening-hand cards (including playable Hero Cards), a full `Deck mulligan overview` sidebar, and dynamic Discover / Choose One scoring with live **hover-to-deck synergy & draw-pool previews** + **`CTRL`-Lock Pool Inspection** (hold `CTRL` to inspect individual cards inside any draw/resurrect/deathrattle pool).
+- **Interactive Opponent Secret Helper (`?` Badge):** Automatically tracks active opponent Secrets (filtering out Paladin Auras, Quests, Sigils, and Objectives), eliminates ruled-out secrets as you play, and lets you hover for full card art or click to manually cross out candidates.
+- **Opponent Hand, Shatter & Quest Reward Tracking:**
   - **The Coin (`🪙`):** Tracks the opponent's Coin slot directly on their hand.
-  - **Known Created Cards & Creator Thumbnails:** Deterministically generated cards (e.g., *Arcane Missiles*, *Second Flame*, *The Coin*, *Eternal Firebolt*, *Torch*, *Breezling*, *Carnivorous Plant*, *Miniaturize* tokens) display the actual card art, mana cost, and hover preview, while unknown generated cards show their creator's portrait and turn/source info.
-  - **Smart Auto-Hide & System Tray:** Automatically hides in Collection, Shop, Pack Opening, and *Darkmoon Faire Treasures* (`LUCKY_DRAW`) screens, with full one-click control from the Windows System Tray.
+  - **Shatter Split & Re-Combine Tracking:** Tracks opponent Shattered halves, auto-reveals the sibling half when one half is played, and reveals the exact combined base card when two halves re-combine in hand.
+  - **Quest Rewards & Deterministic Created Cards:** Automatically reveals Standard Quest rewards (including *Sol'etos, Cycle's Rebirth*) and deterministically generated cards with real card art, mana cost, and hover previews, while unknown generated cards show their creator's portrait.
+  - **Pack Drop Rates HUD (Optional):** Clean, read-only official Blizzard pack drop probabilities (`Normal` / `Golden` / `Sig. Golden`) on the Open Packs screen (toggleable in Settings).
+  - **Smart Auto-Hide & System Tray:** Automatically hides in Collection, Shop, and *Darkmoon Faire Treasures* (`LUCKY_DRAW`) screens, with full one-click control from the Windows System Tray.
 - **5 Desktop Overlay Themes:** Switch live in Settings between `Midnight Slate`, `Parchment Gold`, `Emerald Dream`, `Crimson Blood`, and `Tournament Minimal`.
 - **Next-Turn Opponent Threat Alerts (`OpponentThreatAdvisor`):** Predicts playable opponent AOE, removal, and burst threats for their upcoming mana turn based on live card costs, predicted archetype, and spent copies.
 
 ### 2. Match Replays, Personal Analytics, Meta & Collection Portal (Web UI)
 Topstone automatically runs a local HTTP/SSE server (`http://127.0.0.1:5878`), accessible directly from the HUD or System Tray:
 - **Interactive Turn-by-Turn Replay Viewer (`/replays`):** Automatically records your last 100 matches with full board/hand/hero/weapon/mana snapshots, `1x/2x/4x` playback, turn-jump scrubber, keyboard shortcuts, and JSON Import/Export for sharing.
-- **Personal Stats & Matchup Matrix (`/stats`):** Overall winrate, current/best win streak, **Going First vs. The Coin** breakdown, 11-class Matchup Matrix, and match history linked directly to replays.
+- **Personal Stats, Rivals/Nemesis & Offline Match Backfill (`/stats`):** Overall winrate, current/best win streak, **Going First vs. The Coin** breakdown, 11-class Matchup Matrix, paginated Match History & Rivals/Nemesis table with **100% local Personal Scout Notes** (shown in-game on rematch), and automatic **Offline Match Backfill** that imports matches played while Topstone was closed.
 - **Live Meta Explorer (`/stats`):** Standard & Wild tier lists synced from GitHub with one-click `🔄 Sync Meta`.
 - **Collection & Arcane Dust Craft Advisor (`/stats` → `💎 Collection & Craft`):** Automatically infers owned cards from your Hearthstone decks (`Decks.log`) plus manual edits, and calculates exact missing cards and **Arcane Dust** craft cost for any Deckstring (`AAEBA...`) or meta archetype.
 
@@ -39,7 +42,7 @@ Topstone automatically runs a local HTTP/SSE server (`http://127.0.0.1:5878`), a
 ## 🚀 Installation
 
 ### Option A — One-Click Windows Installer (Recommended)
-1. Download **`Topstone-Setup-v1.3.3.exe`** from the [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) page and run it.
+1. Download **`Topstone-Setup-v1.4.2.exe`** from the [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) page and run it.
 2. Launch **Topstone** from your Desktop or Start Menu — your Hearthstone path, `log.config`, and language are configured automatically.
 3. Use the Windows **System Tray** icon to open Settings, Replays, Stats/Craft, OBS Studio, or check for 1-click in-app updates.
 

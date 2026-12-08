@@ -641,6 +641,16 @@ class GameState:
         "TLC_817t2": ("TLC_817t4", False),        # Corrupt the Light -> Sol'etos, Death's Touch
         "TLC_817t3": ("TLC_817t5", False),        # Sol'etos, Life's Breath (combine) -> Sol'etos, Cycle's Rebirth
         "TLC_817t4": ("TLC_817t5", False),        # Sol'etos, Death's Touch (combine) -> Sol'etos, Cycle's Rebirth
+        "END_017": ("END_017t", False),           # Battle at the End Time -> Tick and Tock
+        "TLC_229": ("TLC_229t14", False),         # Spirit of the Mountain -> Ashalon, Ridge Guardian
+        "TLC_239": ("TLC_239t", False),           # Restore the Wild -> The Everbloom
+        "TLC_433": ("TLC_433t", False),           # Reanimate the Terror -> Tyrax, Bone Terror
+        "TLC_446": ("TLC_446t", False),           # Escape the Underfel -> Underfel Rift
+        "TLC_460": ("TLC_460t", False),           # The Forbidden Sequence -> The Origin Stone
+        "TLC_513": ("TLC_513t", False),           # Lie in Wait -> Master Dusk
+        "TLC_602": ("TLC_602t", False),           # Enter the Lost City -> Latorvius, Gaze of the City
+        "TLC_631": ("TLC_631t", False),           # Unleash the Colossus -> Gorishi Colossus
+        "TLC_830": ("TLC_830t", False),           # The Food Chain -> Shokk, Jungle Tyrant
     }
 
     _NON_DETERMINISTIC_TERMS = (
