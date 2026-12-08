@@ -1227,9 +1227,23 @@ class PowerParser:
                             ent["is_created"] = is_created
                             if cid_val:
                                 self.state.friendly_card_added_to_hand(self.current_entity_id, cid_val, is_created=is_created)
-                                if old_zone == "DECK" and not self.state.mulligan_active and not is_created:
+                                if old_zone == "DECK" and not self.state.mulligan_active:
                                     self._mark_card_drawn(self.current_entity_id, cid_val)
                             self._sync_friendly_hand_now()
+                        elif sval == "DECK" and old_zone != "DECK":
+                            if self.current_entity_id:
+                                self.seen_friendly_draw_entities.discard(self.current_entity_id)
+                            if old_zone == "HAND":
+                                self.state.friendly_card_removed_from_hand(self.current_entity_id, sval, cid_val)
+                                if cid_val:
+                                    self.state.card_returned_to_deck(cid_val)
+                                self._sync_friendly_hand_now()
+                            elif cid_val and self.state.turn > 0 and not self.state.mulligan_active:
+                                cinfo_dk = self.card_db.get_by_id(cid_val) if self.card_db else None
+                                dk_type = ((cinfo_dk.get("type") if cinfo_dk else "") or ent.get("card_type") or "").upper()
+                                if dk_type not in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID"):
+                                    self.state.friendly_card_shuffled_to_deck(self.current_entity_id, cid_val, is_created=True)
+                            self._sync_deck_counts_now()
                         elif old_zone == "HAND" and sval != "HAND":
                             self.state.friendly_card_removed_from_hand(self.current_entity_id, sval, cid_val)
                             self._sync_friendly_hand_now()
@@ -1788,21 +1802,40 @@ class PowerParser:
                         self._record_opponent_play_replay(eid, cid, cinfo)
             return
 
-        # 6.5 HIDE_ENTITY (Mulligan veya desteye dönen kartlar)
+        # 6.5 HIDE_ENTITY (Mulligan, Tradeable, Typhoon veya desteye dönen kartlar)
         if "HIDE_ENTITY" in line:
             m_hid_eid = re.search(r'\bid=(\d+)\b', line)
             m_hid_zone = re.search(r'tag=ZONE\s+value=(\w+)', line)
             if m_hid_eid:
                 h_eid = int(m_hid_eid.group(1))
                 h_ent = self._get_entity(h_eid)
-                if m_hid_zone:
-                    h_ent["zone"] = m_hid_zone.group(1)
-                else:
-                    h_ent["zone"] = "DECK"
-                if h_ent.get("controller") == self.state.friendly_id:
+                h_old_zone = h_ent.get("zone")
+                h_new_zone = m_hid_zone.group(1) if m_hid_zone else "DECK"
+                h_cid = self._extract_card_id(line) or h_ent.get("card_id", "")
+                if h_cid and not h_ent.get("card_id"):
+                    h_ent["card_id"] = h_cid
+                h_ctrl = h_ent.get("controller") or self._extract_player(line)
+                h_ent["zone"] = h_new_zone
+
+                if h_ctrl == self.state.friendly_id:
+                    if h_new_zone == "DECK" and h_old_zone != "DECK":
+                        self.seen_friendly_draw_entities.discard(h_eid)
+                        if h_old_zone == "HAND":
+                            self.state.friendly_card_removed_from_hand(h_eid, "DECK", h_cid)
+                            if h_cid:
+                                self.state.card_returned_to_deck(h_cid)
+                        elif h_cid and not self.state.mulligan_active:
+                            cinfo_h = self.card_db.get_by_id(h_cid) if self.card_db else None
+                            htype = ((cinfo_h.get("type") if cinfo_h else "") or h_ent.get("card_type") or "").upper()
+                            if htype not in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID"):
+                                self.state.friendly_card_shuffled_to_deck(h_eid, h_cid, is_created=True)
                     self._sync_friendly_hand_now()
-                elif h_ent.get("controller") == self.state.opponent_id:
+                    self._sync_deck_counts_now()
+                elif h_ctrl == self.state.opponent_id:
+                    if h_new_zone == "DECK" and h_old_zone != "DECK" and h_cid:
+                        self.state.record_opponent_deck_card(h_eid, h_cid, creator_name=h_ent.get("creator_name", ""))
                     self._sync_opponent_hand_now()
+                    self._sync_deck_counts_now()
             return
 
         # 7. TAG_CHANGE
@@ -2264,7 +2297,7 @@ class PowerParser:
                 if ctrl == self.state.friendly_id:
                     # Kart DECK bölgesinden ayrıldıysa (Elden çekildi, mezara yakıldı/milled, tahtaya çağrıldı veya secret oldu)
                     if old_zone == "DECK" and val != "DECK" and not self.state.mulligan_active:
-                        if cid and not ent.get("is_created", False):
+                        if cid:
                             self._mark_card_drawn(eid, cid)
                         if val == "GRAVEYARD" and cid:
                             self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
@@ -2380,6 +2413,7 @@ class PowerParser:
                                     is_ranked=(self.state.game_format != "CASUAL")
                                 )
                     elif val == "DECK" and old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN", "PLAY"):
+                        self.seen_friendly_draw_entities.discard(eid)
                         if cid:
                             self.state.friendly_card_shuffled_to_deck(eid, cid, is_created=True)
 

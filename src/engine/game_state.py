@@ -474,7 +474,9 @@ class GameState:
         return None
 
     def card_returned_to_deck(self, card_id: str):
-        """Mulligan sırasında veya kart desteye geri karıştırıldığında kalan sayıyı artırır."""
+        """Mulligan sırasında veya Tradeable/Shuffle ile kart desteye geri döndüğünde kalan sayıyı artırır."""
+        if not card_id:
+            return
         with self.lock:
             matched = self._find_matching_deck_cid(card_id)
             if matched:
@@ -482,6 +484,11 @@ class GameState:
                 current_count = self.remaining_deck.get(matched, 0)
                 if current_count < max_count:
                     self.remaining_deck[matched] = current_count + 1
+                    self.notify()
+                    return
+            # Orijinal destede olmayan (Discover/Created Tradeable vb.) veya ek kopya ise deck_created_cards'a ekle
+            if not self.mulligan_active:
+                self.deck_created_cards[card_id] = self.deck_created_cards.get(card_id, 0) + 1
         self.notify()
 
     def record_opponent_start_of_game(self, card_id: str, card_name: str = ""):
