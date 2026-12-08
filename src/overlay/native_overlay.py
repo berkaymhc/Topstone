@@ -4317,6 +4317,11 @@ class SettingsDialog(QDialog):
         self.cb_secret_helper.setStyleSheet(cb_style)
         layout.addWidget(self.cb_secret_helper)
 
+        self.cb_rematch = QCheckBox("Show Rematch / Nemesis banner")
+        self.cb_rematch.setChecked(ov_cfg.get("show_rematch_banner", True))
+        self.cb_rematch.setStyleSheet(cb_style)
+        layout.addWidget(self.cb_rematch)
+
         try:
             from src.utils.autostart import is_auto_launch_with_hs_enabled
             _auto_hs_on = is_auto_launch_with_hs_enabled()
@@ -4530,6 +4535,7 @@ class SettingsDialog(QDialog):
         ov["show_probabilities"] = self.cb_probs.isChecked()
         ov["show_synergies"] = self.cb_synergy.isChecked()
         ov["show_secret_helper"] = self.cb_secret_helper.isChecked()
+        ov["show_rematch_banner"] = self.cb_rematch.isChecked()
         ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
         save_config(self.cfg)
@@ -5945,6 +5951,30 @@ class OpponentDeckOverlay(ResizableOverlay):
         self.hero_lbl.setStyleSheet("color: #f1f5f9; font-size: 12px; font-weight: 700; border: none; background: transparent; padding: 1px 0;")
         self.hero_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         c_layout.addWidget(self.hero_lbl)
+
+        # Yerel Rematch / Nemesis & Kişisel Not Şeridi (Sadece daha önce karşılaşılan veya notlu rakiplerde görünür)
+        self.rematch_box = QFrame()
+        self.rematch_box.setVisible(False)
+        rm_lay = QVBoxLayout(self.rematch_box)
+        rm_lay.setContentsMargins(6, 4, 6, 4)
+        rm_lay.setSpacing(2)
+        self.rematch_title = QLabel("")
+        self.rematch_title.setStyleSheet("color: #f8fafc; font-size: 9.5px; font-weight: 800; border: none; background: transparent;")
+        self.rematch_title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.rematch_sub = QLabel("")
+        self.rematch_sub.setWordWrap(True)
+        self.rematch_sub.setStyleSheet("color: #cbd5e1; font-size: 8.5px; font-weight: 600; border: none; background: transparent;")
+        self.rematch_sub.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.rematch_note = QLabel("")
+        self.rematch_note.setWordWrap(True)
+        self.rematch_note.setStyleSheet("color: #fde68a; font-size: 8.5px; font-weight: 600; font-style: italic; border: none; background: transparent;")
+        self.rematch_note.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.rematch_note.setVisible(False)
+        rm_lay.addWidget(self.rematch_title)
+        rm_lay.addWidget(self.rematch_sub)
+        rm_lay.addWidget(self.rematch_note)
+        c_layout.addWidget(self.rematch_box)
+        self._last_rematch_key = None
         
         # Firestone Stili Rakip El Göstergesi (Tur rozetleri varsayılan olarak kapalı)
         self.hand_pills_container = QWidget()
@@ -6098,6 +6128,79 @@ class OpponentDeckOverlay(ResizableOverlay):
         
         # Kullanıcı isteğiyle T1, T2 gibi kafa karıştıran kutucuklar tamamen gizlenir (varsayılan False)
         cfg = get_config().get("overlay", {})
+
+        # Yerel Rematch / Nemesis Şeridi Güncellemesi
+        rivalry = opp.get("rivalry")
+        show_rematch = cfg.get("show_rematch_banner", True) and bool(rivalry) and (state.get("status") == "IN_GAME" or state.get("mulligan_active"))
+        if show_rematch:
+            r_games = int(rivalry.get("games", 0) or 0)
+            r_wins = int(rivalry.get("wins", 0) or 0)
+            r_losses = int(rivalry.get("losses", 0) or 0)
+            r_wr = rivalry.get("winrate", 0.0)
+            r_last_ts = int(rivalry.get("last_seen_ts", 0) or 0)
+            r_last_cls = str(rivalry.get("last_class") or "").title()
+            r_last_arch = str(rivalry.get("last_archetype") or "").strip()
+            r_cards = tuple(rivalry.get("last_key_cards") or [])
+            r_note = str(rivalry.get("note") or "").strip()
+            rm_key = (rivalry.get("opponent_name"), r_games, r_wins, r_losses, r_last_ts, r_last_cls, r_last_arch, r_cards, r_note)
+            if rm_key != self._last_rematch_key or not self.rematch_box.isVisible():
+                self._last_rematch_key = rm_key
+                if r_games == 0 and r_note:
+                    bg_rgba, bd_rgba, title_col = "rgba(245, 158, 11, 0.14)", "rgba(251, 191, 36, 0.55)", "#fde68a"
+                    title_txt = "📝 SCOUT NOTE"
+                elif r_losses > r_wins:
+                    bg_rgba, bd_rgba, title_col = "rgba(239, 68, 68, 0.16)", "rgba(248, 113, 113, 0.62)", "#fca5a5"
+                    tag_lbl = "🔥 NEMESIS" if r_losses >= 2 else "⚔️ REMATCH"
+                    title_txt = f"{tag_lbl} • {r_wins}W - {r_losses}L ({int(round(r_wr))}%)"
+                elif r_wins > r_losses:
+                    bg_rgba, bd_rgba, title_col = "rgba(16, 185, 129, 0.15)", "rgba(52, 211, 153, 0.58)", "#6ee7b7"
+                    title_txt = f"⚔️ REMATCH • {r_wins}W - {r_losses}L ({int(round(r_wr))}%)"
+                else:
+                    bg_rgba, bd_rgba, title_col = "rgba(56, 189, 248, 0.14)", "rgba(56, 189, 248, 0.55)", "#7dd3fc"
+                    title_txt = f"⚔️ REMATCH • {r_wins}W - {r_losses}L ({int(round(r_wr))}%)"
+
+                self.rematch_box.setStyleSheet(
+                    f"QFrame {{ background: {bg_rgba}; border: 1px solid {bd_rgba}; border-radius: 5px; }}"
+                )
+                self.rematch_title.setStyleSheet(
+                    f"color: {title_col}; font-size: 9.5px; font-weight: 800; border: none; background: transparent;"
+                )
+                self.rematch_title.setText(title_txt)
+
+                sub_parts = []
+                if r_games > 0:
+                    deck_hint = r_last_arch or r_last_cls or "Unknown"
+                    ago_str = ""
+                    if r_last_ts > 0:
+                        delta = max(0, int(time.time() - r_last_ts))
+                        if delta < 90:
+                            ago_str = "just now"
+                        elif delta < 3600:
+                            ago_str = f"{delta // 60}m ago"
+                        elif delta < 86400:
+                            ago_str = f"{delta // 3600}h ago"
+                        else:
+                            ago_str = f"{delta // 86400}d ago"
+                    sub_parts.append(f"Last: {deck_hint}" + (f" • {ago_str}" if ago_str else ""))
+                if r_cards:
+                    sub_parts.append("Seen: " + ", ".join(r_cards[:3]))
+                if sub_parts:
+                    self.rematch_sub.setText("\n".join(sub_parts))
+                    self.rematch_sub.setVisible(True)
+                else:
+                    self.rematch_sub.setVisible(False)
+
+                if r_note:
+                    self.rematch_note.setText(f"📝 {r_note}")
+                    self.rematch_note.setVisible(True)
+                else:
+                    self.rematch_note.setVisible(False)
+                self.rematch_box.setVisible(True)
+        else:
+            if self.rematch_box.isVisible():
+                self.rematch_box.setVisible(False)
+                self._last_rematch_key = None
+
         show_turn_pills = cfg.get("show_opponent_hand_turns", False)
         self.hand_pills_container.setVisible(show_turn_pills)
         if show_turn_pills:

@@ -19,6 +19,7 @@
     "show_end_turn_timer": true,
     "show_synergies": true,
     "show_secret_helper": true,
+    "show_rematch_banner": true,
     "show_opponent_hand_badges": true,
     "only_when_hearthstone_focused": true,
     "hide_on_main_menu": true,

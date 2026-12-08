@@ -58,6 +58,7 @@ class StatsManager:
         self.logs_dir = logs_dir or detect_hearthstone_logs_path()
         os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
         self.stats: Dict[str, Any] = self._load()
+        self._rivalry_cache: Dict[str, Optional[Dict[str, Any]]] = {}
         self._migrate_and_link_decks()
 
     def _load(self) -> Dict[str, Any]:
@@ -74,6 +75,7 @@ class StatsManager:
             "deck_signatures": {},
             "name_to_sig": {},
             "id_to_sig": {},
+            "opponent_notes": {},
             "history": []
         }
         self._save(initial_data)
@@ -127,13 +129,8 @@ class StatsManager:
             except Exception:
                 pass
 
-        # Tarihçe öncesi temel şablon istatistikleri
-        base_template = {
-            "Thief": {"wins": 9, "losses": 4, "vs": {"PRIEST": {"wins": 3, "losses": 0}, "WARRIOR": {"wins": 2, "losses": 1}, "MAGE": {"wins": 2, "losses": 1}, "WARLOCK": {"wins": 2, "losses": 2}}},
-            "Quest Priest": {"wins": 11, "losses": 5, "vs": {"PRIEST": {"wins": 2, "losses": 1}, "DEATHKNIGHT": {"wins": 4, "losses": 1}, "DRUID": {"wins": 3, "losses": 2}, "PALADIN": {"wins": 2, "losses": 1}}},
-            "Burn Mage": {"wins": 7, "losses": 3, "vs": {"ROGUE": {"wins": 3, "losses": 1}, "SHAMAN": {"wins": 2, "losses": 1}, "WARLOCK": {"wins": 2, "losses": 1}}},
-            "Raza DH": {"wins": 8, "losses": 6, "vs": {"WARRIOR": {"wins": 3, "losses": 2}, "PRIEST": {"wins": 2, "losses": 2}, "MAGE": {"wins": 3, "losses": 2}}}
-        }
+        # Yeni kurulumlar için temiz başlangıç (sahte/örnek istatistik eklenmez)
+        base_template: Dict[str, Any] = {}
 
         # 2. Her bir kayıtlı desteyi imza havuzuna bağla ve temel istatistiklerini kur
         for d in decks_info:
@@ -290,6 +287,171 @@ class StatsManager:
             
         return None, {"wins": 0, "losses": 0, "vs": {}}
 
+    @staticmethod
+    def _normalize_opponent_name(raw_name: str) -> Tuple[str, str]:
+        """Returns (key_lower, display_name) stripped of BattleTag suffix, or ('', '') for placeholders."""
+        s = str(raw_name or "").strip()
+        if "#" in s:
+            s = s.split("#", 1)[0].strip()
+        low = s.lower()
+        if not low or low in ("opponent", "unknown", "unknown human player", "the innkeeper", "waiting for game..."):
+            return "", ""
+        return low, s
+
+    def get_opponent_note(self, opponent_name: str) -> str:
+        key, _ = self._normalize_opponent_name(opponent_name)
+        if not key:
+            return ""
+        notes = self.stats.get("opponent_notes") or {}
+        return str(notes.get(key, "") or "")
+
+    def set_opponent_note(self, opponent_name: str, note: str) -> Dict[str, Any]:
+        key, disp = self._normalize_opponent_name(opponent_name)
+        if not key:
+            return {"opponent_name": "", "note": ""}
+        notes = self.stats.setdefault("opponent_notes", {})
+        clean = str(note or "").strip()[:240]
+        if clean:
+            notes[key] = clean
+        else:
+            notes.pop(key, None)
+        self._rivalry_cache.clear()
+        self._save()
+        return {"opponent_name": disp, "note": clean}
+
+    def get_opponent_rivalry(self, opponent_name: str, replay_recorder=None) -> Optional[Dict[str, Any]]:
+        """
+        100% local rivalry lookup combining match_stats history + local replays + personal notes.
+        Cached per opponent until next match result or note update.
+        """
+        key, disp = self._normalize_opponent_name(opponent_name)
+        if not key:
+            return None
+        if key in self._rivalry_cache:
+            return self._rivalry_cache[key]
+
+        matches: List[Dict[str, Any]] = []
+        for h in self.stats.get("history", []) or []:
+            hk, _ = self._normalize_opponent_name(h.get("opponent_name", ""))
+            if hk != key:
+                continue
+            matches.append({
+                "ts": float(h.get("timestamp", 0) or 0),
+                "won": str(h.get("result", "")).upper() in ("WON", "WIN"),
+                "cls": str(h.get("opponent_class") or "UNKNOWN").upper(),
+                "arch": str(h.get("opponent_archetype") or "").strip(),
+                "cards": list(h.get("opponent_key_cards") or [])[:4],
+            })
+
+        if replay_recorder is not None:
+            try:
+                for r in replay_recorder.list_replays() or []:
+                    opp = r.get("opponent") or {}
+                    rk, _ = self._normalize_opponent_name(opp.get("name", ""))
+                    if rk != key:
+                        continue
+                    rts = float(r.get("created_at", 0) or 0)
+                    # Deduplicate against history entries within 90 seconds
+                    if any(abs(m["ts"] - rts) <= 90.0 for m in matches):
+                        continue
+                    matches.append({
+                        "ts": rts,
+                        "won": str(r.get("result", "")).upper() in ("WON", "WIN"),
+                        "cls": str(opp.get("hero_class") or "UNKNOWN").upper(),
+                        "arch": str(opp.get("archetype") or "").strip(),
+                        "cards": [],
+                    })
+            except Exception:
+                pass
+
+        note = self.get_opponent_note(disp)
+        if not matches and not note:
+            self._rivalry_cache[key] = None
+            return None
+
+        matches.sort(key=lambda x: x["ts"], reverse=True)
+        wins = sum(1 for m in matches if m["won"])
+        losses = len(matches) - wins
+        games = len(matches)
+        last = matches[0] if matches else {}
+        res = {
+            "opponent_name": disp,
+            "games": games,
+            "wins": wins,
+            "losses": losses,
+            "winrate": round((wins / games) * 100.0, 1) if games > 0 else 0.0,
+            "is_rematch": games > 0,
+            "is_nemesis": losses >= 2 and losses > wins,
+            "last_seen_ts": int(last.get("ts", 0) or 0),
+            "last_class": last.get("cls", ""),
+            "last_archetype": last.get("arch", ""),
+            "last_key_cards": list(last.get("cards") or [])[:4],
+            "note": note,
+        }
+        self._rivalry_cache[key] = res
+        return res
+
+    def get_rivals_summary(self, enriched_history: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Aggregates local Nemesis, Favorite Prey, Most Frequent Rival, and Top Rivals for /stats."""
+        agg: Dict[str, Dict[str, Any]] = {}
+        for h in enriched_history:
+            key, disp = self._normalize_opponent_name(h.get("opponent_name", ""))
+            if not key:
+                continue
+            entry = agg.get(key)
+            if entry is None:
+                entry = {
+                    "opponent_name": disp,
+                    "games": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "last_seen_ts": 0,
+                    "last_class": "",
+                    "last_archetype": "",
+                    "last_key_cards": [],
+                    "note": self.get_opponent_note(disp),
+                }
+                agg[key] = entry
+            entry["games"] += 1
+            if str(h.get("result", "")).upper() in ("WON", "WIN"):
+                entry["wins"] += 1
+            else:
+                entry["losses"] += 1
+            ts = int(h.get("timestamp", 0) or 0)
+            if ts >= entry["last_seen_ts"]:
+                entry["last_seen_ts"] = ts
+                entry["opponent_name"] = disp
+                entry["last_class"] = str(h.get("opponent_class") or "").upper()
+                if h.get("opponent_archetype"):
+                    entry["last_archetype"] = h["opponent_archetype"]
+                if h.get("opponent_key_cards"):
+                    entry["last_key_cards"] = list(h["opponent_key_cards"])[:4]
+
+        rivals_list: List[Dict[str, Any]] = []
+        for e in agg.values():
+            g = e["games"]
+            e["winrate"] = round((e["wins"] / g) * 100.0, 1) if g > 0 else 0.0
+            rivals_list.append(e)
+
+        nemesis_cands = [r for r in rivals_list if r["losses"] >= 2 and r["losses"] > r["wins"]]
+        nemesis = max(nemesis_cands, key=lambda r: (r["losses"] - r["wins"], r["losses"], -r["winrate"])) if nemesis_cands else None
+
+        prey_cands = [r for r in rivals_list if r["wins"] >= 2 and r["wins"] > r["losses"]]
+        favorite_prey = max(prey_cands, key=lambda r: (r["wins"] - r["losses"], r["wins"], r["winrate"])) if prey_cands else None
+
+        freq_cands = [r for r in rivals_list if r["games"] >= 2]
+        most_frequent = max(freq_cands, key=lambda r: (r["games"], r["last_seen_ts"])) if freq_cands else None
+
+        rivals_list.sort(key=lambda r: (r["games"], 1 if r["note"] else 0, r["last_seen_ts"]), reverse=True)
+        return {
+            "total_unique_opponents": len(rivals_list),
+            "rematch_opponents": len(freq_cands),
+            "nemesis": nemesis,
+            "favorite_prey": favorite_prey,
+            "most_frequent": most_frequent,
+            "top_rivals": rivals_list[:25],
+        }
+
     def record_match(
         self, 
         deck_name: str, 
@@ -299,7 +461,10 @@ class StatsManager:
         deck_signature: str = "",
         deck_id: str = "",
         cards: Dict[Any, int] = None,
-        game_mode: str = "TOURNAMENT"
+        game_mode: str = "TOURNAMENT",
+        opponent_name: str = "",
+        opponent_archetype: str = "",
+        opponent_key_cards: Optional[List[str]] = None,
     ):
         """Maç sonucunu içerik imzasına bağlayarak kaydeder (result: 'WON' veya 'LOST')."""
         if not deck_name or deck_name == "Detecting Deck...":
@@ -311,6 +476,12 @@ class StatsManager:
             
         is_win = (result.upper() in ("WON", "WIN"))
 
+        _, clean_opp_name = self._normalize_opponent_name(opponent_name)
+        clean_arch = str(opponent_archetype or "").strip()
+        if clean_arch.lower() in ("unknown", "unknown deck", "detecting...", ""):
+            clean_arch = ""
+        clean_key_cards = [str(c).strip() for c in (opponent_key_cards or []) if str(c).strip()][:4]
+
         # Tavern Brawl veya Battlegrounds ise constructed deste istatistiklerine karıştırma!
         if game_mode in ("TAVERN_BRAWL", "BATTLEGROUNDS") or deck_name in ("Tavern Brawl", "Battlegrounds", "⚔️ Tavern Brawl", "⚔️ Battlegrounds") or str(deck_id) in ("TAVERN_BRAWL", "BATTLEGROUNDS"):
             history = self.stats.setdefault("history", [])
@@ -321,11 +492,15 @@ class StatsManager:
                 "deck_name": deck_name or "Tavern Brawl",
                 "friendly_class": friendly_class,
                 "opponent_class": opp_cls,
+                "opponent_name": clean_opp_name,
+                "opponent_archetype": clean_arch,
+                "opponent_key_cards": clean_key_cards,
                 "result": "WON" if is_win else "LOST",
                 "game_mode": game_mode
             })
-            if len(history) > 200:
-                self.stats["history"] = history[-200:]
+            if len(history) > 500:
+                self.stats["history"] = history[-500:]
+            self._rivalry_cache.clear()
             self._save()
             return
         
@@ -363,10 +538,14 @@ class StatsManager:
             "deck_name": deck_name,
             "friendly_class": friendly_class,
             "opponent_class": opp_cls,
+            "opponent_name": clean_opp_name,
+            "opponent_archetype": clean_arch,
+            "opponent_key_cards": clean_key_cards,
             "result": "WON" if is_win else "LOST"
         })
-        if len(history) > 200:
-            self.stats["history"] = history[-200:]
+        if len(history) > 500:
+            self.stats["history"] = history[-500:]
+        self._rivalry_cache.clear()
             
         self._save()
 
@@ -526,14 +705,18 @@ class StatsManager:
                     matched_r = r
             if matched_r:
                 used_replays.add(matched_r["id"])
+            opp_nm = h.get("opponent_name") or ((matched_r or {}).get("opponent") or {}).get("name", "")
+            opp_arch = h.get("opponent_archetype") or ((matched_r or {}).get("opponent") or {}).get("archetype", "")
             enriched_history.append({
                 "timestamp": int(ts),
                 "deck_signature": h.get("deck_signature", ""),
                 "deck_name": h.get("deck_name", "Custom Deck"),
                 "friendly_class": str(h.get("friendly_class") or "UNKNOWN").upper(),
                 "opponent_class": opp_u,
-                "opponent_name": ((matched_r or {}).get("opponent") or {}).get("name", ""),
-                "opponent_archetype": ((matched_r or {}).get("opponent") or {}).get("archetype", ""),
+                "opponent_name": opp_nm,
+                "opponent_archetype": opp_arch,
+                "opponent_key_cards": list(h.get("opponent_key_cards") or [])[:4],
+                "opponent_note": self.get_opponent_note(opp_nm),
                 "result": res_u,
                 "game_mode": h.get("game_mode", (matched_r or {}).get("game_mode", "TOURNAMENT")),
                 "game_format": (matched_r or {}).get("game_format", "STANDARD"),
@@ -549,14 +732,17 @@ class StatsManager:
                 continue
             p = r.get("player") or {}
             o = r.get("opponent") or {}
+            o_nm = o.get("name", "")
             enriched_history.append({
                 "timestamp": int(r.get("created_at", 0) or 0),
                 "deck_signature": p.get("deck_signature", ""),
                 "deck_name": p.get("deck_name", "Custom Deck"),
                 "friendly_class": str(p.get("hero_class") or "UNKNOWN").upper(),
                 "opponent_class": str(o.get("hero_class") or "UNKNOWN").upper(),
-                "opponent_name": o.get("name", ""),
+                "opponent_name": o_nm,
                 "opponent_archetype": o.get("archetype", ""),
+                "opponent_key_cards": [],
+                "opponent_note": self.get_opponent_note(o_nm),
                 "result": str(r.get("result", "WON")).upper(),
                 "game_mode": r.get("game_mode", "TOURNAMENT"),
                 "game_format": r.get("game_format", "STANDARD"),
@@ -718,6 +904,7 @@ class StatsManager:
             "decks": decks_list,
             "matchup_matrix": matrix,
             "recent_matches": filtered_hist[:250],
+            "rivals": self.get_rivals_summary(filtered_hist),
         }
 
     def reset_all(self):
@@ -726,6 +913,8 @@ class StatsManager:
             "deck_signatures": {},
             "name_to_sig": {},
             "id_to_sig": {},
+            "opponent_notes": {},
             "history": []
         }
+        self._rivalry_cache.clear()
         self._save()

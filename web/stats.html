@@ -606,6 +606,30 @@
         </div>
       </div>
 
+      <div class="section-card" id="rivalsSection">
+        <div class="section-title">
+          <span>⚔️ Rivals, Nemesis &amp; Personal Notes</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:500;">100% local on your PC — notes appear automatically in-game on Rematch</span>
+        </div>
+        <div id="rivalsHighlights" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:12px;"></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Opponent</th>
+                <th>Games</th>
+                <th>W - L</th>
+                <th>Winrate</th>
+                <th>Last Seen Deck</th>
+                <th>Last Match</th>
+                <th>Personal Note</th>
+              </tr>
+            </thead>
+            <tbody id="rivalsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="section-card" style="padding:11px 16px;">
         <div class="section-title" style="font-size:12px;">
           <div>
@@ -1375,6 +1399,87 @@
           </tr>
         `;
       }).join("");
+
+      renderRivals();
+    }
+
+    function renderRivals() {
+      const rv = (statsData && statsData.rivals) || {};
+      const hlBox = document.getElementById("rivalsHighlights");
+      const tbody = document.getElementById("rivalsTableBody");
+      if (!hlBox || !tbody) return;
+
+      const cardHtml = (label, icon, item, accent, emptyTxt) => {
+        if (!item) {
+          return `<div class="kpi-card" style="padding:10px 12px;"><div class="kpi-label">${icon} ${label}</div><div class="kpi-sub" style="margin-top:6px;">${emptyTxt}</div></div>`;
+        }
+        const clsLbl = item.last_archetype || CLASS_DISPLAY[item.last_class] || item.last_class || "";
+        return `
+          <div class="kpi-card" style="padding:10px 12px;border-color:${accent};">
+            <div class="kpi-label">${icon} ${label}</div>
+            <div class="kpi-val" style="font-size:17px;margin-top:2px;">${esc(item.opponent_name)}</div>
+            <div class="kpi-sub">${item.wins}W - ${item.losses}L (${item.winrate}%)${clsLbl ? " • " + esc(clsLbl) : ""}</div>
+          </div>
+        `;
+      };
+
+      hlBox.innerHTML =
+        cardHtml("Biggest Nemesis", "🔥", rv.nemesis, "rgba(248,113,113,0.45)", "No nemesis yet (2+ losses vs same rival)") +
+        cardHtml("Favorite Matchup Rival", "🏆", rv.favorite_prey, "rgba(52,211,153,0.45)", "No dominated rival yet (2+ wins)") +
+        cardHtml("Most Frequent Rival", "⚔️", rv.most_frequent, "rgba(56,189,248,0.45)", "No repeat opponents yet");
+
+      const list = rv.top_rivals || [];
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">Play matches to build your local Rivals &amp; Nemesis log.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = list.map(r => {
+        const deckTxt = r.last_archetype || CLASS_DISPLAY[r.last_class] || r.last_class || "—";
+        const lastTxt = r.last_seen_ts ? formatDate(r.last_seen_ts) : "—";
+        const isNem = r.losses >= 2 && r.losses > r.wins;
+        const badge = isNem
+          ? `<span class="pill pill-lost" style="margin-left:6px;font-size:10px;">🔥 Nemesis</span>`
+          : (r.games >= 2 ? `<span class="pill" style="margin-left:6px;font-size:10px;background:rgba(56,189,248,0.16);color:#7dd3fc;">⚔️ ×${r.games}</span>` : "");
+        const notePreview = r.note
+          ? `<span style="color:#fde68a;font-size:11.5px;margin-right:6px;">${esc(r.note)}</span>`
+          : `<span style="color:var(--text-muted);font-size:11px;margin-right:6px;">—</span>`;
+        const safeName = JSON.stringify(r.opponent_name || "");
+        const safeNote = JSON.stringify(r.note || "");
+        return `
+          <tr>
+            <td style="font-weight:700;">${esc(r.opponent_name)}${badge}</td>
+            <td>${r.games}</td>
+            <td>${r.wins} - ${r.losses}</td>
+            <td><span class="${wrClass(r.winrate, r.games)}" style="font-weight:800;">${r.winrate}%</span></td>
+            <td style="font-size:12px;">${esc(deckTxt)}</td>
+            <td style="font-size:11px;color:var(--text-muted);">${esc(lastTxt)}</td>
+            <td>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px;" title="${esc(r.note || "")}">${notePreview}</div>
+                <button type="button" class="btn btn-sm" onclick='editOpponentNote(${safeName}, ${safeNote})' title="Add or edit local scout note">📝</button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function editOpponentNote(oppName, currentNote) {
+      if (!oppName) return;
+      const nextNote = window.prompt(`Personal scout note for ${oppName} (100% local, shown in-game on Rematch — leave empty to clear):`, currentNote || "");
+      if (nextNote === null) return;
+      try {
+        const resp = await fetch("/api/opponent/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ opponent_name: oppName, note: nextNote }),
+        });
+        if (!resp.ok) throw new Error("Failed to save note");
+        showToast(nextNote.trim() ? `📝 Saved note for ${oppName}` : `🗑️ Cleared note for ${oppName}`);
+        await loadStats();
+      } catch (e) {
+        showToast("⚠️ Could not save note");
+      }
     }
 
     function renderHistory() {
@@ -1441,6 +1546,14 @@
         const isWin = h.result === "WON";
         const oppClsLbl = CLASS_DISPLAY[h.opponent_class] || h.opponent_class || "";
         const oppLabel = [oppClsLbl, h.opponent_name, h.opponent_archetype].filter(Boolean).join(" • ");
+        const safeOpp = h.opponent_name ? JSON.stringify(h.opponent_name) : "";
+        const safeNote = JSON.stringify(h.opponent_note || "");
+        const oppNoteBtn = h.opponent_name
+          ? ` <button type="button" class="btn btn-sm" style="padding:1px 6px;font-size:10px;margin-left:4px;" onclick='editOpponentNote(${safeOpp}, ${safeNote})' title="${h.opponent_note ? esc(h.opponent_note) : "Add local scout note"}">📝</button>`
+          : "";
+        const oppNoteLine = h.opponent_note
+          ? `<div style="font-size:11px;color:#fde68a;font-style:italic;margin-top:2px;">📝 ${esc(h.opponent_note)}</div>`
+          : "";
         const ordHtml = h.play_order === "COIN"
           ? `<span class="pill" style="background:rgba(245,158,11,0.18);color:#fbbf24;">🪙 Coin</span>`
           : (h.play_order === "FIRST"
@@ -1456,7 +1569,7 @@
           <tr>
             <td><span class="pill ${isWin ? "pill-won" : "pill-lost"}">${esc(h.result)}</span></td>
             <td style="font-weight:700;">${esc(h.deck_name)}</td>
-            <td>${esc(oppLabel)}</td>
+            <td><div>${esc(oppLabel)}${oppNoteBtn}</div>${oppNoteLine}</td>
             <td>${ordHtml}</td>
             <td><span class="pill pill-fmt">${esc(h.game_format || h.game_mode || "STANDARD")}</span></td>
             <td style="font-size:12px;color:var(--text-muted);">${esc(turnsTime)}</td>

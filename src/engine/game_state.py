@@ -1708,6 +1708,17 @@ class GameState:
         with self.lock:
             f_cls = self.friendly_hero.get("class", "PRIEST")
             o_cls = self.opponent_hero.get("class", "WARRIOR")
+            opp_arch = (self.prediction or {}).get("archetype", "") if isinstance(self.prediction, dict) else ""
+            opp_key_cards: List[str] = []
+            for cid in list(self.opponent_played_cards.keys()):
+                if not cid or cid == "GAME_005" or "COIN" in cid.upper():
+                    continue
+                ci = self.card_db.get_by_id(cid) if self.card_db else None
+                cname = ci.get("name", "") if ci else ""
+                if cname and cname not in opp_key_cards:
+                    opp_key_cards.append(cname)
+                if len(opp_key_cards) >= 4:
+                    break
             self.stats_mgr.record_match(
                 self.deck_name, 
                 f_cls, 
@@ -1716,7 +1727,10 @@ class GameState:
                 deck_signature=getattr(self, "deck_signature", ""),
                 deck_id=getattr(self, "deck_id", ""),
                 cards=getattr(self, "deck_cards_dict", {}),
-                game_mode=getattr(self, "game_mode", "TOURNAMENT")
+                game_mode=getattr(self, "game_mode", "TOURNAMENT"),
+                opponent_name=self.opponent_name,
+                opponent_archetype=opp_arch,
+                opponent_key_cards=opp_key_cards,
             )
             try:
                 if hasattr(self, "secret_tracker") and self.secret_tracker:
@@ -2327,6 +2341,10 @@ class GameState:
                     "starship": opponent_counters.get("starship") or {},
                     "prediction": self.prediction,
                     "threats": opp_threats,
+                    "rivalry": self.stats_mgr.get_opponent_rivalry(
+                        self.opponent_name,
+                        replay_recorder=getattr(self, "replay_recorder", None),
+                    ) if hasattr(self, "stats_mgr") and self.stats_mgr else None,
                     "secrets": self.secret_tracker.get_view() if hasattr(self, "secret_tracker") and self.secret_tracker else {"active_count": 0, "remaining_count": 0, "classes": [], "candidates": []},
                 }
             }

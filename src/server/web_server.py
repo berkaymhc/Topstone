@@ -656,6 +656,31 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     self.wfile.write(json.dumps({"error": str(e)}, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/opponent/note":
+                data, err = self._read_json_body(max_bytes=64_000)
+                if err:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": err}).encode("utf-8"))
+                    return
+                try:
+                    opp_name = str(data.get("opponent_name", "") or "").strip()
+                    note_txt = str(data.get("note", "") or "")
+                    res = game_state.stats_mgr.set_opponent_note(opp_name, note_txt) if hasattr(game_state, "stats_mgr") and game_state.stats_mgr else {"opponent_name": opp_name, "note": ""}
+                    game_state.notify()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"ok": True, **res}, ensure_ascii=False).encode("utf-8"))
+                except Exception as e:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"error": str(e)}, ensure_ascii=False).encode("utf-8"))
+                return
+
         def log_message(self, format, *args):
             # HTTP erişim loglarının terminali kirletmemesi için susturuyoruz
             pass
