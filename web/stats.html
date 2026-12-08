@@ -607,9 +607,12 @@
       </div>
 
       <div class="section-card" id="rivalsSection">
-        <div class="section-title">
-          <span>⚔️ Rivals, Nemesis &amp; Personal Notes</span>
-          <span style="font-size:11px;color:var(--text-muted);font-weight:500;">100% local on your PC — notes appear automatically in-game on Rematch</span>
+        <div class="section-title" style="flex-wrap:wrap;gap:8px;">
+          <div>
+            <span>⚔️ Rivals, Nemesis &amp; Personal Notes</span>
+            <span style="font-size:11px;color:var(--text-muted);font-weight:500;margin-left:8px;">100% local on your PC — notes appear in-game on Rematch</span>
+          </div>
+          <input id="rivalsSearchInput" class="ctrl-input" type="text" placeholder="Search opponent or note..." style="width:210px;padding:4px 9px;font-size:12px;" />
         </div>
         <div id="rivalsHighlights" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:12px;"></div>
         <div style="overflow-x:auto;">
@@ -628,6 +631,7 @@
             <tbody id="rivalsTableBody"></tbody>
           </table>
         </div>
+        <div id="rivalsPagination" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px;color:var(--text-muted);"></div>
       </div>
 
       <div class="section-card" style="padding:11px 16px;">
@@ -705,6 +709,7 @@
             <tbody id="historyTableBody"></tbody>
           </table>
         </div>
+        <div id="historyPagination" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;font-size:12px;color:var(--text-muted);"></div>
       </div>
     </section>
 
@@ -925,6 +930,33 @@
 
   <img id="hoverPreview" alt="" />
   <div id="toastBanner"></div>
+
+  <!-- PERSONAL SCOUT NOTE MODAL -->
+  <div id="noteBackdrop" class="fb-backdrop" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
+    <div class="fb-modal" style="max-width:460px;">
+      <div class="fb-head">
+        <div>
+          <div id="noteModalTitle" style="font-size:15px;font-weight:800;">📝 Personal Scout Note</div>
+          <div id="noteModalSub" style="font-size:11px;color:var(--text-muted);margin-top:2px;">100% local — displayed automatically in-game on Rematch.</div>
+        </div>
+        <button id="btnCloseNote" type="button" class="btn btn-sm" style="padding:4px 9px;">✕</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <textarea id="noteTextInput" class="ctrl-input" rows="3" maxlength="240" style="resize:vertical;font-family:inherit;line-height:1.45;" placeholder="e.g. Greedy Control Warrior, holds Brawl until turn 7..."></textarea>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);">
+          <span>Press Ctrl+Enter to save</span>
+          <span id="noteCharCount">0 / 240</span>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
+        <button type="button" id="btnClearNote" class="btn btn-sm" style="border-color:rgba(248,113,113,0.45);color:#fca5a5;">🗑️ Clear Note</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="btnCancelNote" class="btn">Cancel</button>
+          <button type="button" id="btnSaveNote" class="btn btn-primary">💾 Save Note</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- REPORT / FEEDBACK MODAL -->
   <div id="feedbackBackdrop" class="fb-backdrop" role="dialog" aria-modal="true" aria-labelledby="fbModalTitle">
@@ -1403,6 +1435,42 @@
       renderRivals();
     }
 
+    let rivalsPage = 1;
+    const RIVALS_PAGE_SIZE = 10;
+    let historyPage = 1;
+    const HISTORY_PAGE_SIZE = 20;
+    let activeNoteOpponent = "";
+
+    function renderPagerHtml(containerId, curPage, totalItems, pageSize, label, onPageFnName) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      if (totalItems <= 0) {
+        el.innerHTML = "";
+        return;
+      }
+      const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+      const start = (curPage - 1) * pageSize + 1;
+      const end = Math.min(totalItems, curPage * pageSize);
+      el.innerHTML = `
+        <span>Showing <strong>${start}–${end}</strong> of <strong>${totalItems}</strong> ${label}</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="btn btn-sm" ${curPage <= 1 ? "disabled" : ""} onclick="${onPageFnName}(${curPage - 1})">◀ Prev</button>
+          <span style="font-weight:700;color:#e2e8f0;padding:0 4px;">Page ${curPage} / ${totalPages}</span>
+          <button type="button" class="btn btn-sm" ${curPage >= totalPages ? "disabled" : ""} onclick="${onPageFnName}(${curPage + 1})">Next ▶</button>
+        </div>
+      `;
+    }
+
+    function setRivalsPage(p) {
+      rivalsPage = Math.max(1, p);
+      renderRivals();
+    }
+
+    function setHistoryPage(p) {
+      historyPage = Math.max(1, p);
+      renderHistory(false);
+    }
+
     function renderRivals() {
       const rv = (statsData && statsData.rivals) || {};
       const hlBox = document.getElementById("rivalsHighlights");
@@ -1428,12 +1496,22 @@
         cardHtml("Favorite Matchup Rival", "🏆", rv.favorite_prey, "rgba(52,211,153,0.45)", "No dominated rival yet (2+ wins)") +
         cardHtml("Most Frequent Rival", "⚔️", rv.most_frequent, "rgba(56,189,248,0.45)", "No repeat opponents yet");
 
-      const list = rv.top_rivals || [];
-      if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">Play matches to build your local Rivals &amp; Nemesis log.</td></tr>`;
+      const rq = ((document.getElementById("rivalsSearchInput") || {}).value || "").trim().toLowerCase();
+      const allList = rv.top_rivals || [];
+      const list = rq
+        ? allList.filter(r => `${r.opponent_name || ""} ${r.last_class || ""} ${r.last_archetype || ""} ${r.note || ""}`.toLowerCase().includes(rq))
+        : allList;
+
+      const totalPages = Math.max(1, Math.ceil(list.length / RIVALS_PAGE_SIZE));
+      if (rivalsPage > totalPages) rivalsPage = totalPages;
+      const pageSlice = list.slice((rivalsPage - 1) * RIVALS_PAGE_SIZE, rivalsPage * RIVALS_PAGE_SIZE);
+
+      if (!pageSlice.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">${rq ? "No rivals match your search." : "Play matches to build your local Rivals &amp; Nemesis log."}</td></tr>`;
+        renderPagerHtml("rivalsPagination", 1, 0, RIVALS_PAGE_SIZE, "rivals", "setRivalsPage");
         return;
       }
-      tbody.innerHTML = list.map(r => {
+      tbody.innerHTML = pageSlice.map(r => {
         const deckTxt = r.last_archetype || CLASS_DISPLAY[r.last_class] || r.last_class || "—";
         const lastTxt = r.last_seen_ts ? formatDate(r.last_seen_ts) : "—";
         const isNem = r.losses >= 2 && r.losses > r.wins;
@@ -1462,27 +1540,79 @@
           </tr>
         `;
       }).join("");
+      renderPagerHtml("rivalsPagination", rivalsPage, list.length, RIVALS_PAGE_SIZE, "rivals", "setRivalsPage");
     }
 
-    async function editOpponentNote(oppName, currentNote) {
+    function editOpponentNote(oppName, currentNote) {
       if (!oppName) return;
-      const nextNote = window.prompt(`Personal scout note for ${oppName} (100% local, shown in-game on Rematch — leave empty to clear):`, currentNote || "");
-      if (nextNote === null) return;
+      activeNoteOpponent = oppName;
+      document.getElementById("noteModalTitle").textContent = `📝 Scout Note — ${oppName}`;
+      const ta = document.getElementById("noteTextInput");
+      ta.value = currentNote || "";
+      document.getElementById("noteCharCount").textContent = `${ta.value.length} / 240`;
+      document.getElementById("btnClearNote").style.display = currentNote ? "inline-flex" : "none";
+      document.getElementById("noteBackdrop").classList.add("open");
+      setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 30);
+    }
+
+    function closeNoteModal() {
+      document.getElementById("noteBackdrop").classList.remove("open");
+      activeNoteOpponent = "";
+    }
+
+    async function saveOpponentNoteValue(noteValue) {
+      const oppName = activeNoteOpponent;
+      if (!oppName) return;
+      const btn = document.getElementById("btnSaveNote");
+      btn.disabled = true;
       try {
         const resp = await fetch("/api/opponent/note", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ opponent_name: oppName, note: nextNote }),
+          body: JSON.stringify({ opponent_name: oppName, note: noteValue }),
         });
         if (!resp.ok) throw new Error("Failed to save note");
-        showToast(nextNote.trim() ? `📝 Saved note for ${oppName}` : `🗑️ Cleared note for ${oppName}`);
+        closeNoteModal();
+        showToast(noteValue.trim() ? `📝 Saved note for ${oppName}` : `🗑️ Cleared note for ${oppName}`);
         await loadStats();
       } catch (e) {
         showToast("⚠️ Could not save note");
+      } finally {
+        btn.disabled = false;
       }
     }
 
-    function renderHistory() {
+    (function initNoteModalAndRivalsSearch() {
+      const ta = document.getElementById("noteTextInput");
+      if (ta) {
+        ta.addEventListener("input", () => {
+          document.getElementById("noteCharCount").textContent = `${ta.value.length} / 240`;
+        });
+        ta.addEventListener("keydown", (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+            e.preventDefault();
+            saveOpponentNoteValue(ta.value);
+          } else if (e.key === "Escape") {
+            closeNoteModal();
+          }
+        });
+      }
+      const btnSave = document.getElementById("btnSaveNote");
+      if (btnSave) btnSave.addEventListener("click", () => saveOpponentNoteValue(ta.value));
+      const btnClear = document.getElementById("btnClearNote");
+      if (btnClear) btnClear.addEventListener("click", () => saveOpponentNoteValue(""));
+      const btnClose = document.getElementById("btnCloseNote");
+      if (btnClose) btnClose.addEventListener("click", closeNoteModal);
+      const btnCancel = document.getElementById("btnCancelNote");
+      if (btnCancel) btnCancel.addEventListener("click", closeNoteModal);
+      const bd = document.getElementById("noteBackdrop");
+      if (bd) bd.addEventListener("click", (e) => { if (e.target === bd) closeNoteModal(); });
+      const rs = document.getElementById("rivalsSearchInput");
+      if (rs) rs.addEventListener("input", () => { rivalsPage = 1; renderRivals(); });
+    })();
+
+    function renderHistory(resetPage = true) {
+      if (resetPage !== false) historyPage = 1;
       const hList = (statsData && statsData.recent_matches) || [];
       const clsSel = document.getElementById("histClassFilter");
       const curCls = clsSel.value || "ALL";
@@ -1540,9 +1670,13 @@
       const tbody = document.getElementById("historyTableBody");
       if (!filtered.length) {
         tbody.innerHTML = `<tr><td colspan="8" style="color:var(--text-muted);text-align:center;">${esc(t("stats.no_matches", "No matches match your filters."))}</td></tr>`;
+        renderPagerHtml("historyPagination", 1, 0, HISTORY_PAGE_SIZE, "matches", "setHistoryPage");
         return;
       }
-      tbody.innerHTML = filtered.map(h => {
+      const totalHistPages = Math.max(1, Math.ceil(filtered.length / HISTORY_PAGE_SIZE));
+      if (historyPage > totalHistPages) historyPage = totalHistPages;
+      const pageRows = filtered.slice((historyPage - 1) * HISTORY_PAGE_SIZE, historyPage * HISTORY_PAGE_SIZE);
+      tbody.innerHTML = pageRows.map(h => {
         const isWin = h.result === "WON";
         const oppClsLbl = CLASS_DISPLAY[h.opponent_class] || h.opponent_class || "";
         const oppLabel = [oppClsLbl, h.opponent_name, h.opponent_archetype].filter(Boolean).join(" • ");
@@ -1578,6 +1712,7 @@
           </tr>
         `;
       }).join("");
+      renderPagerHtml("historyPagination", historyPage, filtered.length, HISTORY_PAGE_SIZE, "matches", "setHistoryPage");
     }
 
     // ==================== LIVE META EXPLORER (HSGURU / FIRESTONE FEED) ====================

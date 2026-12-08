@@ -449,7 +449,7 @@ class StatsManager:
             "nemesis": nemesis,
             "favorite_prey": favorite_prey,
             "most_frequent": most_frequent,
-            "top_rivals": rivals_list[:25],
+            "top_rivals": rivals_list,
         }
 
     def record_match(
@@ -498,8 +498,8 @@ class StatsManager:
                 "result": "WON" if is_win else "LOST",
                 "game_mode": game_mode
             })
-            if len(history) > 500:
-                self.stats["history"] = history[-500:]
+            if len(history) > 2000:
+                self.stats["history"] = history[-2000:]
             self._rivalry_cache.clear()
             self._save()
             return
@@ -543,8 +543,8 @@ class StatsManager:
             "opponent_key_cards": clean_key_cards,
             "result": "WON" if is_win else "LOST"
         })
-        if len(history) > 500:
-            self.stats["history"] = history[-500:]
+        if len(history) > 2000:
+            self.stats["history"] = history[-2000:]
         self._rivalry_cache.clear()
             
         self._save()
@@ -903,7 +903,7 @@ class StatsManager:
             },
             "decks": decks_list,
             "matchup_matrix": matrix,
-            "recent_matches": filtered_hist[:250],
+            "recent_matches": filtered_hist[:2000],
             "rivals": self.get_rivals_summary(filtered_hist),
         }
 
