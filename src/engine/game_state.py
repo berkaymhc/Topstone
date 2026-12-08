@@ -637,6 +637,10 @@ class GameState:
         "CORE_EX1_014": ("EX1_014t", False),
         "CAP_107": ("CAP_107t", False),           # Cannonmaster -> Cannoneer
         "TLC_902": ("TLC_630t", False),           # Infestation -> Gorishi Stinger
+        "TLC_817t": ("TLC_817t3", False),         # Cleanse the Shadow -> Sol'etos, Life's Breath
+        "TLC_817t2": ("TLC_817t4", False),        # Corrupt the Light -> Sol'etos, Death's Touch
+        "TLC_817t3": ("TLC_817t5", False),        # Sol'etos, Life's Breath (combine) -> Sol'etos, Cycle's Rebirth
+        "TLC_817t4": ("TLC_817t5", False),        # Sol'etos, Death's Touch (combine) -> Sol'etos, Cycle's Rebirth
     }
 
     _NON_DETERMINISTIC_TERMS = (

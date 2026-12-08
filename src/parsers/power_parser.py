@@ -2143,6 +2143,8 @@ class PowerParser:
 
             elif tag in ("CREATOR", "DISPLAYED_CREATOR", "CREATOR_DBID") and ent:
                 self._apply_creator_tag(ent, tag, val)
+                if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
+                    self._sync_opponent_hand_now()
 
             elif tag == "COPIED_FROM_ENTITY_ID" and ent:
                 self._apply_copied_from_entity(ent, val)
