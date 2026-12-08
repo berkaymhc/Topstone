@@ -466,6 +466,7 @@ class StatsManager:
         opponent_archetype: str = "",
         opponent_key_cards: Optional[List[str]] = None,
         game_seed: str = "",
+        play_order: str = "",
     ):
         """Maç sonucunu içerik imzasına bağlayarak kaydeder (result: 'WON' veya 'LOST')."""
         if not deck_name or deck_name == "Detecting Deck...":
@@ -516,6 +517,7 @@ class StatsManager:
                 "result": "WON" if is_win else "LOST",
                 "game_mode": game_mode,
                 "game_seed": clean_seed,
+                "play_order": str(play_order or "").upper(),
             })
             if len(history) > 2000:
                 self.stats["history"] = history[-2000:]
@@ -562,6 +564,7 @@ class StatsManager:
             "opponent_key_cards": clean_key_cards,
             "result": "WON" if is_win else "LOST",
             "game_seed": clean_seed,
+            "play_order": str(play_order or "").upper(),
         })
         if len(history) > 2000:
             self.stats["history"] = history[-2000:]
@@ -680,17 +683,36 @@ class StatsManager:
             if idx < 80 and replay_recorder:
                 try:
                     full_r = replay_recorder.load_replay(r["id"])
+                    order_val = str((full_r or {}).get("play_order") or r.get("play_order") or "").upper()
                     frames = (full_r or {}).get("frames", [])
-                    if frames:
-                        b0 = frames[0].get("board", {})
-                        f_hand = b0.get("friendly_hand", []) or []
-                        has_coin = any(
-                            "COIN" in str(c.get("card_id", "")).upper() or c.get("name") == "The Coin"
-                            for c in f_hand
-                        )
-                        replay_order_map[r["id"]] = "COIN" if has_coin else "FIRST"
+                    if order_val not in ("FIRST", "COIN") and frames:
+                        # Inspect first several frames (Mulligan/Turn 1) for The Coin or first turn_start actor
+                        found_order = ""
+                        for fr in frames[:8]:
+                            b = fr.get("board") or {}
+                            f_hand = b.get("friendly_hand") or []
+                            o_hand = b.get("opponent_hand") or []
+                            if any("COIN" in str(c.get("card_id", "")).upper() or c.get("name") == "The Coin" for c in f_hand):
+                                found_order = "COIN"
+                                break
+                            if any("COIN" in str(c.get("card_id", "")).upper() or c.get("name") == "The Coin" for c in o_hand):
+                                found_order = "FIRST"
+                                break
+                        if not found_order:
+                            for fr in frames[:12]:
+                                if fr.get("event_type") == "turn_start" and int(fr.get("turn", 0) or 0) <= 2:
+                                    act = str(fr.get("actor") or "").lower()
+                                    if act == "opponent":
+                                        found_order = "COIN"
+                                        break
+                                    elif act == "friendly":
+                                        found_order = "FIRST"
+                                        break
+                        order_val = found_order or "FIRST"
+                    if order_val in ("FIRST", "COIN"):
+                        replay_order_map[r["id"]] = order_val
                         is_win = str(r.get("result", "")).upper() == "WON"
-                        if has_coin:
+                        if order_val == "COIN":
                             coin_games += 1
                             if is_win:
                                 coin_wins += 1
@@ -742,7 +764,7 @@ class StatsManager:
                 "game_format": (matched_r or {}).get("game_format", "STANDARD"),
                 "turns": (matched_r or {}).get("turns", 0),
                 "duration_sec": (matched_r or {}).get("duration_sec", 0),
-                "play_order": replay_order_map.get(matched_r["id"], "") if matched_r else "",
+                "play_order": h.get("play_order") or (replay_order_map.get(matched_r["id"], "") if matched_r else ""),
                 "replay_id": matched_r["id"] if matched_r else "",
             })
 

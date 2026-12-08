@@ -2723,28 +2723,31 @@ class OpponentHandScreenOverlay(QWidget):
             bw.deleteLater()
         self.badge_widgets.clear()
 
-        # Hearthstone's opponent hand fans left-to-right where each card overlaps the right half of the card
-        # to its left. Placing each badge on the card's EXPOSED bottom-left tip (between left edge & center,
-        # near the lower tip of the card back) avoids sitting on the seam between two overlapping cards.
+        # Hearthstone 16:9 opponent ZoneHand fan geometry (calibrated on 1920x1080 and scaled by game_h/1080):
+        # Cards fan symmetrically around cx = 0.483 * game_w (slightly left of hero center due to opponent mana bar).
+        # Each card's spacing narrows smoothly as hand grows from 1..12 cards so card i stays anchored on card i's
+        # exposed bottom-left tip even as new cards enter or leave the hand.
         scale = game_h / 1080.0
-        cx = (game_x + game_w * 0.476) - overlay_x
+        cx = (game_x + game_w * 0.483) - overlay_x
         spacing_table = {
             1: 0.0,
-            2: 86.0,
-            3: 82.0,
-            4: 75.0,
-            5: 67.0,
-            6: 60.0,
-            7: 52.0,
-            8: 46.0,
-            9: 41.0,
-            10: 37.0,
+            2: 96.0,
+            3: 92.0,
+            4: 86.0,
+            5: 76.0,
+            6: 66.0,
+            7: 58.0,
+            8: 51.0,
+            9: 45.0,
+            10: 40.5,
+            11: 36.5,
+            12: 33.0,
         }
-        base_spacing = spacing_table.get(n_cards, max(32.0, 370.0 / max(n_cards, 1)))
+        base_spacing = spacing_table.get(n_cards, max(30.0, 405.0 / max(n_cards, 1)))
         spacing = base_spacing * scale
         total_span = (n_cards - 1) * spacing
-        # Shift into each card's uncovered left-center tip (keeps badge off the right-side overlap seam)
-        exposed_left_shift = (min(18.0, base_spacing * 0.34) * scale) if n_cards >= 2 else 0.0
+        # Anchor onto each card's uncovered bottom-left tip (off the right-hand card's overlap seam)
+        exposed_left_shift = (min(16.0, base_spacing * 0.28) * scale) if n_cards >= 2 else 0.0
         start_x = cx - (total_span / 2.0) - exposed_left_shift
 
         badge_size = max(22, min(28, int(26.0 * scale)))
@@ -2762,9 +2765,9 @@ class OpponentHandScreenOverlay(QWidget):
 
             bx = int(start_x + (i * spacing) - (badge_size / 2.0))
             norm_i = (i - (n_cards - 1) / 2.0) / max((n_cards - 1) / 2.0, 1.0) if n_cards > 1 else 0.0
-            # Anchor right along the lower-left tip curve of the opponent's fanned cards
-            arc_lift = int((norm_i ** 2) * (12.0 * scale))
-            by = int(42.0 * scale) - arc_lift
+            # Follow the upward fan arc of Hearthstone's opponent hand at the left/right edges
+            arc_lift = int((norm_i ** 2) * (14.0 * scale))
+            by = int(40.0 * scale) - arc_lift
             by = max(4, min(overlay_h - badge_size - 2, by))
 
             badge = OpponentCardBadge(card, self.card_db, self, badge_size=badge_size, game_state=self.game_state)

@@ -155,6 +155,7 @@ class ReplayRecorder:
             "version": self.VERSION,
             "id": replay_id,
             "game_seed": game_seed,
+            "play_order": ("COIN" if getattr(state, "has_coin", False) else "FIRST") if state else "",
             "created_at": int(now),
             "duration_sec": max(1, int(now - self._started_at)),
             "game_format": self._meta.get("game_format", "STANDARD"),
@@ -221,6 +222,7 @@ class ReplayRecorder:
                     items.append({
                         "id": d.get("id") or os.path.splitext(os.path.basename(path))[0],
                         "game_seed": d.get("game_seed", ""),
+                        "play_order": d.get("play_order", ""),
                         "created_at": d.get("created_at", int(os.path.getmtime(path))),
                         "duration_sec": d.get("duration_sec", 0),
                         "result": d.get("result", "WON"),

@@ -781,11 +781,20 @@ class GameState:
                                 )
                                 if adds_to_hand:
                                     exact_map = getattr(self.card_db, "cards_by_id", {}) or {}
-                                    for suf in ("t", "t1", "m", "g"):
-                                        child = exact_map.get(base + suf)
-                                        if child and child.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
-                                            result = (child["id"], False)
-                                            break
+                                    # Check if this creator has MULTIPLE distinct playable child tokens (e.g. Shaladrassil EDR_846t1..t5).
+                                    # Only infer a deterministic child card when there is a SINGLE unambiguous token!
+                                    multi_tokens = [
+                                        exact_map.get(base + s)
+                                        for s in ("t2", "t3", "t4", "t5")
+                                        if exact_map.get(base + s)
+                                        and exact_map.get(base + s).get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO")
+                                    ]
+                                    if not multi_tokens:
+                                        for suf in ("t", "t1", "m", "g"):
+                                            child = exact_map.get(base + suf)
+                                            if child and child.get("type") in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                                                result = (child["id"], False)
+                                                break
         cache[key] = result
         return result
 
@@ -1740,6 +1749,7 @@ class GameState:
                 opponent_archetype=opp_arch,
                 opponent_key_cards=opp_key_cards,
                 game_seed=getattr(self, "current_game_seed", ""),
+                play_order="COIN" if getattr(self, "has_coin", False) else "FIRST",
             )
             try:
                 if hasattr(self, "secret_tracker") and self.secret_tracker:
