@@ -23,6 +23,7 @@ BATTLE_NET_LOCALES: List[Dict[str, str]] = [
     {"code": "ptBR", "native_name": "Português (Brasil)", "card_db_locale": "ptBR", "ai_language": "Brazilian Portuguese"},
     {"code": "ruRU", "native_name": "Русский", "card_db_locale": "ruRU", "ai_language": "Russian"},
     {"code": "thTH", "native_name": "ภาษาไทย", "card_db_locale": "thTH", "ai_language": "Thai"},
+    {"code": "trTR", "native_name": "Türkçe", "card_db_locale": "enUS", "ai_language": "Turkish"},
     {"code": "zhCN", "native_name": "中文（简体）", "card_db_locale": "zhCN", "ai_language": "Simplified Chinese"},
     {"code": "zhTW", "native_name": "繁體中文(台灣)", "card_db_locale": "zhTW", "ai_language": "Traditional Chinese"},
 ]
@@ -51,6 +52,8 @@ def normalize_locale(locale: Optional[str]) -> str:
         return _LOCALE_LOWER_MAP[lowered]
     if lowered in ("en", "english"):
         return "enUS"
+    if lowered in ("tr", "turkish", "turkce", "türkçe"):
+        return "trTR"
     return DEFAULT_LOCALE
 
 

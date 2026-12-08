@@ -4155,7 +4155,7 @@ class SettingsDialog(QDialog):
     Topstone Settings & Live System Diagnostics Dialog.
     """
     def __init__(self, parent_overlay):
-        super().__init__(parent_overlay)
+        super().__init__(parent_overlay if (parent_overlay and parent_overlay.isVisible()) else None)
         self.parent_overlay = parent_overlay
         self.setWindowTitle(t("settings.window_title"))
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -4330,17 +4330,17 @@ class SettingsDialog(QDialog):
         self.cb_synergy.setStyleSheet(cb_style)
         layout.addWidget(self.cb_synergy)
 
-        self.cb_secret_helper = QCheckBox("Show Opponent Secret Helper (? badge)")
+        self.cb_secret_helper = QCheckBox(_qt_esc(t("settings.show_secret_helper")))
         self.cb_secret_helper.setChecked(ov_cfg.get("show_secret_helper", True))
         self.cb_secret_helper.setStyleSheet(cb_style)
         layout.addWidget(self.cb_secret_helper)
 
-        self.cb_rematch = QCheckBox("Show Rematch / Nemesis banner")
+        self.cb_rematch = QCheckBox(_qt_esc(t("settings.show_rematch")))
         self.cb_rematch.setChecked(ov_cfg.get("show_rematch_banner", True))
         self.cb_rematch.setStyleSheet(cb_style)
         layout.addWidget(self.cb_rematch)
 
-        self.cb_pack_odds = QCheckBox("Show Pack Drop Rates (Open Packs)")
+        self.cb_pack_odds = QCheckBox(_qt_esc(t("settings.show_pack_odds")))
         self.cb_pack_odds.setChecked(ov_cfg.get("show_pack_probabilities", True))
         self.cb_pack_odds.setStyleSheet(cb_style)
         layout.addWidget(self.cb_pack_odds)
@@ -4350,7 +4350,7 @@ class SettingsDialog(QDialog):
             _auto_hs_on = is_auto_launch_with_hs_enabled()
         except Exception:
             _auto_hs_on = False
-        self.cb_autostart_hs = QCheckBox("Auto-launch Topstone when Hearthstone starts")
+        self.cb_autostart_hs = QCheckBox(_qt_esc(t("settings.autostart_hs")))
         self.cb_autostart_hs.setChecked(_auto_hs_on)
         self.cb_autostart_hs.setStyleSheet(cb_style)
         layout.addWidget(self.cb_autostart_hs)
@@ -5498,8 +5498,14 @@ class PlayerDeckOverlay(ResizableOverlay):
         pass
 
     def _open_settings(self):
-        dlg = SettingsDialog(self)
-        dlg.exec()
+        if getattr(self, "_settings_open", False):
+            return
+        self._settings_open = True
+        try:
+            dlg = SettingsDialog(self)
+            dlg.exec()
+        finally:
+            self._settings_open = False
 
     def set_update_available(self, version: str):
         if version and hasattr(self, "update_btn"):
@@ -6449,14 +6455,14 @@ class PackOpeningOverlay(ResizableOverlay):
         hdr_lay.setContentsMargins(0, 0, 0, 2)
         hdr_lay.setSpacing(6)
 
-        title_lbl = QLabel("📦 PACK DROP RATES")
-        title_lbl.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; background: transparent; border: none;")
-        hdr_lay.addWidget(title_lbl, 1)
+        self.title_lbl = QLabel(t("pack.title"))
+        self.title_lbl.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; background: transparent; border: none;")
+        hdr_lay.addWidget(self.title_lbl, 1)
 
         self.btn_collapse = QPushButton("−")
         self.btn_collapse.setFixedSize(20, 20)
         self.btn_collapse.setCursor(Qt.PointingHandCursor)
-        self.btn_collapse.setToolTip("Collapse / Expand panel")
+        self.btn_collapse.setToolTip(t("pack.collapse_tooltip"))
         self.btn_collapse.setStyleSheet("""
             QPushButton {
                 background-color: rgba(30, 41, 59, 200);
@@ -6487,8 +6493,8 @@ class PackOpeningOverlay(ResizableOverlay):
         tabs_row = QHBoxLayout()
         tabs_row.setSpacing(4)
         self._type_buttons: Dict[str, QPushButton] = {}
-        for ptype, plabel in (("normal", "Normal"), ("golden", "Golden"), ("signature_golden", "Sig. Golden")):
-            btn = QPushButton(plabel)
+        for ptype, tkey in (("normal", "pack.tab_normal"), ("golden", "pack.tab_golden"), ("signature_golden", "pack.tab_sig_golden")):
+            btn = QPushButton(t(tkey))
             btn.setCursor(Qt.PointingHandCursor)
             btn.setFixedHeight(24)
             btn.clicked.connect(lambda _checked=False, pt=ptype: self._on_type_selected(pt))
@@ -6511,11 +6517,13 @@ class PackOpeningOverlay(ResizableOverlay):
         th_lay = QHBoxLayout(tbl_hdr)
         th_lay.setContentsMargins(7, 3, 7, 3)
         th_lay.setSpacing(4)
-        for text, align, stretch in (("RARITY", Qt.AlignLeft, 4), ("PER PACK", Qt.AlignRight, 4), ("GUARANTEE", Qt.AlignRight, 3)):
-            lbl = QLabel(text)
+        self._col_labels: List[tuple] = []
+        for tkey, align, stretch in (("pack.col_rarity", Qt.AlignLeft, 4), ("pack.col_per_pack", Qt.AlignRight, 4), ("pack.col_guarantee", Qt.AlignRight, 3)):
+            lbl = QLabel(t(tkey))
             lbl.setAlignment(align | Qt.AlignVCenter)
             lbl.setStyleSheet("color: #64748b; font-size: 8.5px; font-weight: 800; letter-spacing: 0.5px; background: transparent; border: none;")
             th_lay.addWidget(lbl, stretch)
+            self._col_labels.append((tkey, lbl))
         body_lay.addWidget(tbl_hdr)
 
         # 5. Drop Rates Rows Container
@@ -6704,9 +6712,17 @@ class PackOpeningOverlay(ResizableOverlay):
 
         self.rows_layout.addStretch()
 
-        self.footer_lbl.setText(
-            f"Avg ~{data['avg_dust']} Dust/pack • Blizzard Official Rates"
-        )
+        self.footer_lbl.setText(t("pack.footer", dust=data["avg_dust"]))
+
+    def retranslate_ui(self):
+        self.title_lbl.setText(t("pack.title"))
+        self.btn_collapse.setToolTip(t("pack.collapse_tooltip"))
+        for ptype, tkey in (("normal", "pack.tab_normal"), ("golden", "pack.tab_golden"), ("signature_golden", "pack.tab_sig_golden")):
+            if ptype in self._type_buttons:
+                self._type_buttons[ptype].setText(t(tkey))
+        for tkey, lbl in getattr(self, "_col_labels", []):
+            lbl.setText(t(tkey))
+        self._render_pack_type(self._current_type)
 
     def position_for_pack_screen(self):
         """Docks cleanly onto the right wooden margin of Hearthstone's Open Packs screen."""
@@ -6826,12 +6842,14 @@ def start_overlay_app(game_state, inspector=None, parser=None):
         mode = getattr(game_state, "screen_mode", "TOURNAMENT")
         hide_on_main_menu = cfg.get("hide_on_main_menu", True)
 
-        # Pack Opening Probabilities & Pity Timer HUD (Yalnızca PACKOPENING ekranındayken görünür)
+        # Pack Opening Probabilities HUD (Yalnızca PACKOPENING ekranındayken görünür; Settings açıkken Z-order çakışması yapmaz)
+        settings_open = bool(getattr(player_overlay, "_settings_open", False))
         show_pack_ui = (
             active
             and mode == "PACKOPENING"
             and getattr(game_state, "game_status", "") != "IN_GAME"
             and cfg.get("show_pack_probabilities", True)
+            and not settings_open
         )
         if show_pack_ui:
             if not pack_overlay.isVisible():
@@ -7418,6 +7436,10 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
     orig_retranslate = player_overlay.retranslate_ui
     def _retranslate_with_tray():
         orig_retranslate()
+        try:
+            pack_overlay.retranslate_ui()
+        except Exception:
+            pass
         _refresh_tray_texts()
     player_overlay.retranslate_ui = _retranslate_with_tray
 
