@@ -4340,6 +4340,11 @@ class SettingsDialog(QDialog):
         self.cb_rematch.setStyleSheet(cb_style)
         layout.addWidget(self.cb_rematch)
 
+        self.cb_pack_odds = QCheckBox("Show Pack Drop Rates & Pity Timer (Open Packs)")
+        self.cb_pack_odds.setChecked(ov_cfg.get("show_pack_probabilities", True))
+        self.cb_pack_odds.setStyleSheet(cb_style)
+        layout.addWidget(self.cb_pack_odds)
+
         try:
             from src.utils.autostart import is_auto_launch_with_hs_enabled
             _auto_hs_on = is_auto_launch_with_hs_enabled()
@@ -4554,6 +4559,7 @@ class SettingsDialog(QDialog):
         ov["show_synergies"] = self.cb_synergy.isChecked()
         ov["show_secret_helper"] = self.cb_secret_helper.isChecked()
         ov["show_rematch_banner"] = self.cb_rematch.isChecked()
+        ov["show_pack_probabilities"] = self.cb_pack_odds.isChecked()
         ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
         save_config(self.cfg)
@@ -6401,6 +6407,599 @@ class OpponentDeckOverlay(ResizableOverlay):
         self.update_ui()
 
 
+class PackOpeningOverlay(ResizableOverlay):
+    """
+    Hearthstone 'Open Packs' (PACKOPENING) ekranı için özel Pack Drop Rates & Pity Timer HUD paneli.
+    Blizzard'ın resmi kart paketi olasılıklarını (Legendary, Epic, Rare, Common, Golden, Signature)
+    ve genişleme bazlı canlı Pity Timer olasılıklarını gösterir.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from src.engine.pack_tracker import PackProbabilityTracker, PACK_EXPANSIONS
+
+        self.panel_key = "pack_overlay"
+        self.tracker = PackProbabilityTracker()
+        self._expansions = PACK_EXPANSIONS
+        self._collapsed = False
+        self._expanded_height = 540
+        self._positioned_once = False
+        self.setMinimumSize(262, 120)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setSpacing(0)
+
+        self.card_frame = QFrame()
+        self.card_frame.setObjectName("packCardFrame")
+        self.card_frame.setStyleSheet("""
+            QFrame#packCardFrame {
+                background-color: rgba(11, 17, 32, 238);
+                border: 1px solid #334155;
+                border-radius: 10px;
+            }
+        """)
+        outer.addWidget(self.card_frame)
+
+        main_lay = QVBoxLayout(self.card_frame)
+        main_lay.setContentsMargins(10, 8, 10, 8)
+        main_lay.setSpacing(7)
+
+        # 1. Header Bar (draggable)
+        self.header_bar = QFrame()
+        self.header_bar.setStyleSheet("background: transparent; border: none;")
+        self.header_bar.setCursor(Qt.OpenHandCursor)
+        hdr_lay = QHBoxLayout(self.header_bar)
+        hdr_lay.setContentsMargins(0, 0, 0, 2)
+        hdr_lay.setSpacing(6)
+
+        title_lbl = QLabel("📦 PACK DROP RATES")
+        title_lbl.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; background: transparent; border: none;")
+        hdr_lay.addWidget(title_lbl, 1)
+
+        self.btn_collapse = QPushButton("−")
+        self.btn_collapse.setFixedSize(20, 20)
+        self.btn_collapse.setCursor(Qt.PointingHandCursor)
+        self.btn_collapse.setToolTip("Collapse / Expand panel")
+        self.btn_collapse.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(30, 41, 59, 200);
+                color: #cbd5e1;
+                border: 1px solid #475569;
+                border-radius: 4px;
+                font-size: 12px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background-color: #334155;
+                color: #ffffff;
+            }
+        """)
+        self.btn_collapse.clicked.connect(self._toggle_collapse)
+        hdr_lay.addWidget(self.btn_collapse)
+        main_lay.addWidget(self.header_bar)
+
+        # Collapsible Body Container
+        self.body_widget = QWidget()
+        self.body_widget.setStyleSheet("background: transparent; border: none;")
+        body_lay = QVBoxLayout(self.body_widget)
+        body_lay.setContentsMargins(0, 0, 0, 0)
+        body_lay.setSpacing(7)
+        main_lay.addWidget(self.body_widget, 1)
+
+        # 2. Pack Type Segmented Tabs (Normal / Golden / Sig. Golden)
+        tabs_row = QHBoxLayout()
+        tabs_row.setSpacing(4)
+        self._type_buttons: Dict[str, QPushButton] = {}
+        for ptype, plabel in (("normal", "Normal"), ("golden", "Golden"), ("signature_golden", "Sig. Golden")):
+            btn = QPushButton(plabel)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(24)
+            btn.clicked.connect(lambda _checked=False, pt=ptype: self._on_type_selected(pt))
+            tabs_row.addWidget(btn, 1)
+            self._type_buttons[ptype] = btn
+        body_lay.addLayout(tabs_row)
+
+        # 3. Expansion Selector + First-10 Guarantee Chip
+        exp_row = QHBoxLayout()
+        exp_row.setSpacing(5)
+        self.combo_set = QComboBox()
+        self.combo_set.setFixedHeight(25)
+        self.combo_set.setStyleSheet("""
+            QComboBox {
+                background-color: #0f172a;
+                color: #e2e8f0;
+                border: 1px solid #334155;
+                border-radius: 5px;
+                padding: 2px 8px;
+                font-size: 10.5px;
+                font-weight: 600;
+            }
+            QComboBox::drop-down { border: none; width: 18px; }
+            QComboBox QAbstractItemView {
+                background-color: #0f172a;
+                color: #e2e8f0;
+                selection-background-color: #1d4ed8;
+                border: 1px solid #475569;
+                outline: 0;
+            }
+        """)
+        for ex in self._expansions:
+            self.combo_set.addItem(ex["name"], ex["code"])
+        self.combo_set.currentIndexChanged.connect(self._on_set_changed)
+        exp_row.addWidget(self.combo_set, 1)
+
+        self.btn_first10 = QPushButton("1st 10")
+        self.btn_first10.setCursor(Qt.PointingHandCursor)
+        self.btn_first10.setFixedHeight(25)
+        self.btn_first10.setToolTip("Toggle First-10-Packs Guaranteed Legendary rule for a brand-new expansion")
+        self.btn_first10.clicked.connect(self._on_toggle_first10)
+        exp_row.addWidget(self.btn_first10)
+        body_lay.addLayout(exp_row)
+
+        # 4. Dual Hero Pity Cards (Legendary & Epic)
+        pity_row = QHBoxLayout()
+        pity_row.setSpacing(6)
+        self.primary_card, self._prim_widgets = self._build_pity_card("#f97316")
+        self.secondary_card, self._sec_widgets = self._build_pity_card("#a855f7")
+        pity_row.addWidget(self.primary_card, 1)
+        pity_row.addWidget(self.secondary_card, 1)
+        body_lay.addLayout(pity_row)
+
+        # 5. Drop Rates Table Header
+        tbl_hdr = QFrame()
+        tbl_hdr.setStyleSheet("background-color: rgba(15, 23, 42, 180); border-radius: 5px; border: 1px solid rgba(51, 65, 85, 140);")
+        th_lay = QHBoxLayout(tbl_hdr)
+        th_lay.setContentsMargins(7, 3, 7, 3)
+        th_lay.setSpacing(4)
+        for text, align, stretch in (("RARITY", Qt.AlignLeft, 4), ("NEXT / AVG", Qt.AlignRight, 3), ("PITY", Qt.AlignRight, 2)):
+            lbl = QLabel(text)
+            lbl.setAlignment(align | Qt.AlignVCenter)
+            lbl.setStyleSheet("color: #64748b; font-size: 8.5px; font-weight: 800; letter-spacing: 0.5px; background: transparent; border: none;")
+            th_lay.addWidget(lbl, stretch)
+        body_lay.addWidget(tbl_hdr)
+
+        # 6. Drop Rates Rows Container (Scrollable if window resized small)
+        self.rows_scroll = QScrollArea()
+        self.rows_scroll.setWidgetResizable(True)
+        self.rows_scroll.setFrameShape(QFrame.NoFrame)
+        self.rows_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rows_scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical { width: 4px; background: transparent; }
+            QScrollBar::handle:vertical { background: #334155; border-radius: 2px; }
+        """)
+        self.rows_container = QWidget()
+        self.rows_container.setStyleSheet("background: transparent;")
+        self.rows_layout = QVBoxLayout(self.rows_container)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(3)
+        self.rows_scroll.setWidget(self.rows_container)
+        body_lay.addWidget(self.rows_scroll, 1)
+
+        # 7. Quick Pity Log Strip (+1 Pack / +Epic / +Leg / +Sig / Undo / Reset)
+        log_frame = QFrame()
+        log_frame.setStyleSheet("background-color: rgba(15, 23, 42, 210); border: 1px solid #1e293b; border-radius: 7px;")
+        log_lay = QVBoxLayout(log_frame)
+        log_lay.setContentsMargins(7, 6, 7, 6)
+        log_lay.setSpacing(5)
+
+        log_hdr = QLabel("TRACK OPENED PACK (LIVE PITY)")
+        log_hdr.setStyleSheet("color: #94a3b8; font-size: 8.5px; font-weight: 800; letter-spacing: 0.5px; background: transparent; border: none;")
+        log_lay.addWidget(log_hdr)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(4)
+
+        self.btn_add_pack = self._make_action_btn("+1 Pack", "#1e293b", "#e2e8f0", "#475569")
+        self.btn_add_pack.setToolTip("Log 1 opened pack (no Epic / Legendary)")
+        self.btn_add_pack.clicked.connect(lambda: self._log_pack())
+
+        self.btn_add_epic = self._make_action_btn("+Epic", "#3b1764", "#e9d5ff", "#a855f7")
+        self.btn_add_epic.setToolTip("Log 1 pack containing an Epic (resets Epic pity timer)")
+        self.btn_add_epic.clicked.connect(lambda: self._log_pack(got_epic=True))
+
+        self.btn_add_leg = self._make_action_btn("+Leg", "#5c2408", "#fed7aa", "#f97316")
+        self.btn_add_leg.setToolTip("Log 1 pack containing a Legendary (resets Legendary pity timer)")
+        self.btn_add_leg.clicked.connect(lambda: self._log_pack(got_legendary=True))
+
+        self.btn_add_sig = self._make_action_btn("+Sig", "#0c3554", "#bae6fd", "#38bdf8")
+        self.btn_add_sig.setToolTip("Log 1 pack containing a Signature Legendary (resets Signature pity timer)")
+        self.btn_add_sig.clicked.connect(lambda: self._log_pack(got_signature=True))
+
+        self.btn_undo = self._make_action_btn("↩", "#1e293b", "#cbd5e1", "#334155")
+        self.btn_undo.setFixedWidth(26)
+        self.btn_undo.setToolTip("Undo last logged pack")
+        self.btn_undo.clicked.connect(self._on_undo)
+
+        self.btn_reset = self._make_action_btn("↺", "#1e293b", "#94a3b8", "#334155")
+        self.btn_reset.setFixedWidth(26)
+        self.btn_reset.setToolTip("Reset pity counters for this expansion & pack type")
+        self.btn_reset.clicked.connect(self._on_reset)
+
+        btn_row.addWidget(self.btn_add_pack, 2)
+        btn_row.addWidget(self.btn_add_epic, 2)
+        btn_row.addWidget(self.btn_add_leg, 2)
+        btn_row.addWidget(self.btn_add_sig, 2)
+        btn_row.addWidget(self.btn_undo, 0)
+        btn_row.addWidget(self.btn_reset, 0)
+        log_lay.addLayout(btn_row)
+        body_lay.addWidget(log_frame)
+
+        # 8. Footer Line
+        self.footer_lbl = QLabel("")
+        self.footer_lbl.setAlignment(Qt.AlignCenter)
+        self.footer_lbl.setStyleSheet("color: #64748b; font-size: 9px; font-weight: 600; background: transparent; border: none;")
+        body_lay.addWidget(self.footer_lbl)
+
+        # Restore persisted selection
+        sel = self.tracker.get_selection()
+        self._sync_combo_to_code(sel["set_code"])
+        self._current_type = sel["pack_type"]
+        self._render_snapshot(self.tracker.get_snapshot(sel["set_code"], self._current_type))
+
+    def _rgba(self, hex_color: str, alpha: float) -> str:
+        c = QColor(hex_color)
+        return f"rgba({c.red()}, {c.green()}, {c.blue()}, {int(max(0.0, min(1.0, alpha)) * 255)})"
+
+    def _build_pity_card(self, accent: str):
+        card = QFrame()
+        card.setStyleSheet(f"""
+            QFrame {{
+                background-color: rgba(15, 23, 42, 220);
+                border: 1px solid {self._rgba(accent, 0.42)};
+                border-radius: 7px;
+            }}
+        """)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(7, 6, 7, 6)
+        lay.setSpacing(3)
+
+        top = QHBoxLayout()
+        top.setSpacing(4)
+        lbl_title = QLabel("LEGENDARY")
+        lbl_title.setStyleSheet(f"color: {accent}; font-size: 8.5px; font-weight: 800; letter-spacing: 0.4px; background: transparent; border: none;")
+        lbl_count = QLabel("0/40")
+        lbl_count.setStyleSheet("color: #94a3b8; font-size: 9px; font-weight: 700; background: transparent; border: none;")
+        top.addWidget(lbl_title, 1)
+        top.addWidget(lbl_count, 0)
+        lay.addLayout(top)
+
+        lbl_pct = QLabel("5.0%")
+        lbl_pct.setStyleSheet("color: #f8fafc; font-size: 16px; font-weight: 900; background: transparent; border: none;")
+        lay.addWidget(lbl_pct)
+
+        bar = QProgressBar()
+        bar.setRange(0, 40)
+        bar.setValue(0)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(5)
+        bar.setStyleSheet(f"""
+            QProgressBar {{
+                background-color: #1e293b;
+                border: none;
+                border-radius: 2px;
+            }}
+            QProgressBar::chunk {{
+                background-color: {accent};
+                border-radius: 2px;
+            }}
+        """)
+        lay.addWidget(bar)
+
+        lbl_sub = QLabel("Max 40 left")
+        lbl_sub.setStyleSheet("color: #94a3b8; font-size: 8.5px; font-weight: 600; background: transparent; border: none;")
+        lay.addWidget(lbl_sub)
+
+        return card, {
+            "title": lbl_title,
+            "count": lbl_count,
+            "pct": lbl_pct,
+            "bar": bar,
+            "sub": lbl_sub,
+        }
+
+    def _make_action_btn(self, text: str, bg: str, fg: str, border: str) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedHeight(25)
+        btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {bg};
+                color: {fg};
+                border: 1px solid {border};
+                border-radius: 5px;
+                font-size: 9.5px;
+                font-weight: 700;
+                padding: 0 4px;
+            }}
+            QPushButton:hover {{
+                background-color: {border};
+                color: #ffffff;
+            }}
+            QPushButton:disabled {{
+                opacity: 0.45;
+                color: #475569;
+            }}
+        """)
+        return btn
+
+    def _sync_combo_to_code(self, code: str):
+        self.combo_set.blockSignals(True)
+        for i in range(self.combo_set.count()):
+            if self.combo_set.itemData(i) == code:
+                self.combo_set.setCurrentIndex(i)
+                break
+        self.combo_set.blockSignals(False)
+
+    def _current_set_code(self) -> str:
+        return str(self.combo_set.currentData() or self._expansions[0]["code"])
+
+    def _on_type_selected(self, ptype: str):
+        self._current_type = ptype
+        self.tracker.set_selection(pack_type=ptype)
+        self._render_snapshot(self.tracker.get_snapshot(self._current_set_code(), ptype))
+
+    def _on_set_changed(self, _idx: int):
+        code = self._current_set_code()
+        self.tracker.set_selection(set_code=code)
+        self._render_snapshot(self.tracker.get_snapshot(code, self._current_type))
+
+    def _on_toggle_first10(self):
+        code = self._current_set_code()
+        self.tracker.toggle_first_10(code, self._current_type)
+        self._render_snapshot(self.tracker.get_snapshot(code, self._current_type))
+
+    def _log_pack(self, got_epic: bool = False, got_legendary: bool = False, got_signature: bool = False):
+        code = self._current_set_code()
+        snap = self.tracker.record_pack(
+            code,
+            self._current_type,
+            got_epic=got_epic,
+            got_legendary=got_legendary,
+            got_signature=got_signature,
+        )
+        self._render_snapshot(snap)
+
+    def _on_undo(self):
+        snap = self.tracker.undo_last(self._current_set_code(), self._current_type)
+        self._render_snapshot(snap)
+
+    def _on_reset(self):
+        snap = self.tracker.reset_set(self._current_set_code(), self._current_type)
+        self._render_snapshot(snap)
+
+    def _toggle_collapse(self):
+        self._collapsed = not self._collapsed
+        if self._collapsed:
+            self._expanded_height = max(360, self.height())
+            self.body_widget.hide()
+            self.btn_collapse.setText("+")
+            self.setMinimumHeight(44)
+            self.resize(self.width(), 44)
+        else:
+            self.body_widget.show()
+            self.btn_collapse.setText("−")
+            self.setMinimumHeight(240)
+            self.resize(self.width(), self._expanded_height)
+
+    def _update_pity_card(self, card: QFrame, widgets: Dict[str, Any], data: Dict[str, Any]):
+        accent = data["color"]
+        cap = max(1, int(data["cap"]))
+        since = min(cap, int(data["since"]))
+        left = int(data["left"])
+        pct = float(data["next_pct"])
+        guar = bool(data.get("guaranteed_next"))
+
+        border_col = accent if guar else self._rgba(accent, 0.48)
+        bg_col = "rgba(45, 25, 12, 235)" if (guar and accent in ("#f97316", "#fbbf24")) else (
+            "rgba(32, 16, 52, 235)" if guar else "rgba(15, 23, 42, 220)"
+        )
+        card.setStyleSheet(f"""
+            QFrame {{
+                background-color: {bg_col};
+                border: 1px solid {border_col};
+                border-radius: 7px;
+            }}
+        """)
+        widgets["title"].setText(data["title"])
+        widgets["title"].setStyleSheet(f"color: {accent}; font-size: 8.5px; font-weight: 800; letter-spacing: 0.4px; background: transparent; border: none;")
+        widgets["count"].setText(f"{since}/{cap}")
+        widgets["pct"].setText(f"{pct:.1f}%")
+        widgets["pct"].setStyleSheet(
+            f"color: {accent if guar or pct >= 25.0 else '#f8fafc'}; font-size: 16px; font-weight: 900; background: transparent; border: none;"
+        )
+        widgets["bar"].setRange(0, cap)
+        widgets["bar"].setValue(since)
+        widgets["bar"].setStyleSheet(f"""
+            QProgressBar {{
+                background-color: #1e293b;
+                border: none;
+                border-radius: 2px;
+            }}
+            QProgressBar::chunk {{
+                background-color: {accent};
+                border-radius: 2px;
+            }}
+        """)
+        if guar:
+            widgets["sub"].setText("⚡ GUARANTEED NEXT!")
+            widgets["sub"].setStyleSheet(f"color: {accent}; font-size: 8.5px; font-weight: 800; background: transparent; border: none;")
+        else:
+            widgets["sub"].setText(f"Max {left} pack{'s' if left != 1 else ''} left")
+            widgets["sub"].setStyleSheet("color: #94a3b8; font-size: 8.5px; font-weight: 600; background: transparent; border: none;")
+
+    def _render_snapshot(self, snap: Dict[str, Any]):
+        ptype = snap["pack_type"]
+        # Style pack-type tabs
+        for pt, btn in self._type_buttons.items():
+            active = (pt == ptype)
+            if active:
+                bg = "#d97706" if pt == "golden" else ("#0284c7" if pt == "signature_golden" else "#2563eb")
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: {bg};
+                        color: #ffffff;
+                        border: 1px solid rgba(255,255,255,0.22);
+                        border-radius: 5px;
+                        font-size: 10px;
+                        font-weight: 800;
+                    }}
+                """)
+            else:
+                btn.setStyleSheet("""
+                    QPushButton {
+                        background-color: #0f172a;
+                        color: #94a3b8;
+                        border: 1px solid #334155;
+                        border-radius: 5px;
+                        font-size: 10px;
+                        font-weight: 700;
+                    }
+                    QPushButton:hover { color: #f8fafc; border-color: #475569; }
+                """)
+
+        # Style First-10 button
+        f10 = bool(snap.get("first_10_active"))
+        self.btn_first10.setStyleSheet(
+            """
+            QPushButton {
+                background-color: rgba(245, 158, 11, 45);
+                color: #fbbf24;
+                border: 1px solid #f59e0b;
+                border-radius: 5px;
+                padding: 0 7px;
+                font-size: 9.5px;
+                font-weight: 800;
+            }
+            """ if f10 else """
+            QPushButton {
+                background-color: #0f172a;
+                color: #64748b;
+                border: 1px solid #334155;
+                border-radius: 5px;
+                padding: 0 7px;
+                font-size: 9.5px;
+                font-weight: 700;
+            }
+            QPushButton:hover { color: #cbd5e1; }
+            """
+        )
+
+        # Update dual hero pity cards
+        self._update_pity_card(self.primary_card, self._prim_widgets, snap["primary_pity"])
+        self._update_pity_card(self.secondary_card, self._sec_widgets, snap["secondary_pity"])
+
+        # Show +Sig button prominently in Golden & Signature Golden modes
+        self.btn_add_sig.setVisible(ptype in ("golden", "signature_golden"))
+        self.btn_undo.setEnabled(bool(snap.get("can_undo")))
+
+        # Rebuild drop rate rows cleanly
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+        for row in snap.get("rows", []):
+            r_frame = QFrame()
+            col = row["color"]
+            hi = bool(row.get("highlight"))
+            r_frame.setToolTip(row.get("tooltip", ""))
+            r_frame.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {'rgba(30, 41, 59, 210)' if hi else 'rgba(15, 23, 42, 165)'};
+                    border: 1px solid {self._rgba(col, 0.42) if hi else 'rgba(30, 41, 59, 180)'};
+                    border-radius: 5px;
+                }}
+            """)
+            r_lay = QHBoxLayout(r_frame)
+            r_lay.setContentsMargins(7, 3, 7, 3)
+            r_lay.setSpacing(5)
+
+            dot = QLabel("◆")
+            dot.setFixedWidth(10)
+            dot.setStyleSheet(f"color: {col}; font-size: 9px; background: transparent; border: none;")
+            r_lay.addWidget(dot)
+
+            name_lbl = QLabel(row["name"])
+            name_lbl.setStyleSheet(f"color: {col if hi else '#e2e8f0'}; font-size: 10px; font-weight: 700; background: transparent; border: none;")
+            r_lay.addWidget(name_lbl, 4)
+
+            pct_col = col if hi else "#f8fafc"
+            rate_lbl = QLabel(f"<b>{row['next_pct']}</b> <span style='color:#64748b;font-size:8.5px;'>({row['avg']})</span>")
+            rate_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            rate_lbl.setStyleSheet(f"color: {pct_col}; font-size: 9.5px; background: transparent; border: none;")
+            r_lay.addWidget(rate_lbl, 4)
+
+            pity_lbl = QLabel(row["pity"])
+            pity_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            pity_lbl.setMinimumWidth(46)
+            pity_lbl.setStyleSheet("color: #94a3b8; font-size: 9px; font-weight: 700; background: transparent; border: none;")
+            r_lay.addWidget(pity_lbl, 2)
+
+            self.rows_layout.addWidget(r_frame)
+
+        self.rows_layout.addStretch()
+
+        self.footer_lbl.setText(
+            f"Opened: {snap['total_opened']} • Avg ~{snap['avg_dust']} Dust/pack • Official Rates"
+        )
+
+    def position_for_pack_screen(self):
+        """Docks cleanly onto the right wooden margin of Hearthstone's Open Packs screen."""
+        if self._positioned_once:
+            return
+        self._positioned_once = True
+        s_rect = get_screen_bounds()
+        hs_rect = get_hearthstone_window_rect()
+        if hs_rect:
+            wx, wy, ww, wh = hs_rect
+        else:
+            wx, wy, ww, wh = s_rect.x(), s_rect.y(), s_rect.width(), s_rect.height()
+
+        panel_w = int(max(278, min(328, ww * 0.175)))
+        panel_h = int(max(525, min(585, wh * 0.74)))
+        px = wx + ww - panel_w - 10
+        py = wy + int(wh * 0.045)
+        px = max(s_rect.x() + 6, min(s_rect.x() + s_rect.width() - panel_w - 6, px))
+        py = max(s_rect.y() + 6, min(s_rect.y() + s_rect.height() - panel_h - 6, py))
+        default_rect = QRect(px, py, panel_w, panel_h)
+        if not self.restore_panel_geometry(default_rect):
+            self.setGeometry(default_rect)
+
+    def update_ui(self):
+        cfg = get_config().get("overlay", {})
+        target_op = max(0.55, min(1.0, float(cfg.get("opacity", 0.92))))
+        if abs(self.windowOpacity() - target_op) > 0.01:
+            self.setWindowOpacity(target_op)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() <= 38:
+            self.start_window_drag(event.globalPosition().toPoint())
+            self.header_bar.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if getattr(self, "is_moving", False):
+            self.update_window_drag(event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if getattr(self, "is_moving", False):
+            self.end_window_drag()
+            self.header_bar.setCursor(Qt.OpenHandCursor)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 def start_overlay_app(game_state, inspector=None, parser=None):
     """Starts the PySide6 Topstone hybrid overlay application."""
     load_locale_from_config()
@@ -6436,6 +7035,7 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     discover_overlay = DiscoverScreenOverlay()
     opponent_hand_overlay = OpponentHandScreenOverlay(game_state, game_state.card_db)
     opponent_secret_overlay = OpponentSecretOverlay(game_state, game_state.card_db)
+    pack_overlay = PackOpeningOverlay()
 
     ai_overlay = None
     ai_brain = None
@@ -6465,6 +7065,23 @@ def start_overlay_app(game_state, inspector=None, parser=None):
         
         mode = getattr(game_state, "screen_mode", "TOURNAMENT")
         hide_on_main_menu = cfg.get("hide_on_main_menu", True)
+
+        # Pack Opening Probabilities & Pity Timer HUD (Yalnızca PACKOPENING ekranındayken görünür)
+        show_pack_ui = (
+            active
+            and mode == "PACKOPENING"
+            and getattr(game_state, "game_status", "") != "IN_GAME"
+            and cfg.get("show_pack_probabilities", True)
+        )
+        if show_pack_ui:
+            if not pack_overlay.isVisible():
+                pack_overlay.position_for_pack_screen()
+                pack_overlay.show()
+                pack_overlay.raise_()
+            pack_overlay.update_ui()
+        else:
+            if pack_overlay.isVisible():
+                pack_overlay.hide()
         
         # Ana menü / mağaza / Darkmoon Faire Treasures (LUCKY_DRAW) vb. oyun dışı ekranlarda gizle
         non_gameplay_modes = (
