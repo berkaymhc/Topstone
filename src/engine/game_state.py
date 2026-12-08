@@ -166,6 +166,7 @@ class GameState:
             self.friendly_id = 0
             self.opponent_id = 0
             self.opponent_name = "Opponent"
+            self.current_game_seed: str = ""
             self.opponent_hero = {"name": "Hero", "card_id": "", "class": "UNKNOWN"}
             self.entities.clear()
             
@@ -1738,6 +1739,7 @@ class GameState:
                 opponent_name=self.opponent_name,
                 opponent_archetype=opp_arch,
                 opponent_key_cards=opp_key_cards,
+                game_seed=getattr(self, "current_game_seed", ""),
             )
             try:
                 if hasattr(self, "secret_tracker") and self.secret_tracker:

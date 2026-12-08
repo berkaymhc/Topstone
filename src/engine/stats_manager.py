@@ -465,6 +465,7 @@ class StatsManager:
         opponent_name: str = "",
         opponent_archetype: str = "",
         opponent_key_cards: Optional[List[str]] = None,
+        game_seed: str = "",
     ):
         """Maç sonucunu içerik imzasına bağlayarak kaydeder (result: 'WON' veya 'LOST')."""
         if not deck_name or deck_name == "Detecting Deck...":
@@ -475,12 +476,29 @@ class StatsManager:
             opp_cls = "PRIEST"
             
         is_win = (result.upper() in ("WON", "WIN"))
+        clean_seed = str(game_seed or "").strip()
 
         _, clean_opp_name = self._normalize_opponent_name(opponent_name)
         clean_arch = str(opponent_archetype or "").strip()
         if clean_arch.lower() in ("unknown", "unknown deck", "detecting...", ""):
             clean_arch = ""
         clean_key_cards = [str(c).strip() for c in (opponent_key_cards or []) if str(c).strip()][:4]
+
+        # Duplicate guard: never record the same GAME_SEED (or identical back-to-back match within 20s) twice
+        existing_hist = self.stats.setdefault("history", [])
+        if clean_seed:
+            if any(str(h.get("game_seed") or "").strip() == clean_seed for h in existing_hist):
+                return
+        now_ts = time.time()
+        if existing_hist:
+            last_h = existing_hist[-1]
+            if (
+                abs(now_ts - float(last_h.get("timestamp", 0) or 0)) <= 20.0
+                and str(last_h.get("result", "")).upper() == ("WON" if is_win else "LOST")
+                and str(last_h.get("opponent_class") or "").upper() == opp_cls
+                and str(last_h.get("opponent_name") or "").lower() == clean_opp_name.lower()
+            ):
+                return
 
         # Tavern Brawl veya Battlegrounds ise constructed deste istatistiklerine karıştırma!
         if game_mode in ("TAVERN_BRAWL", "BATTLEGROUNDS") or deck_name in ("Tavern Brawl", "Battlegrounds", "⚔️ Tavern Brawl", "⚔️ Battlegrounds") or str(deck_id) in ("TAVERN_BRAWL", "BATTLEGROUNDS"):
@@ -496,7 +514,8 @@ class StatsManager:
                 "opponent_archetype": clean_arch,
                 "opponent_key_cards": clean_key_cards,
                 "result": "WON" if is_win else "LOST",
-                "game_mode": game_mode
+                "game_mode": game_mode,
+                "game_seed": clean_seed,
             })
             if len(history) > 2000:
                 self.stats["history"] = history[-2000:]
@@ -541,7 +560,8 @@ class StatsManager:
             "opponent_name": clean_opp_name,
             "opponent_archetype": clean_arch,
             "opponent_key_cards": clean_key_cards,
-            "result": "WON" if is_win else "LOST"
+            "result": "WON" if is_win else "LOST",
+            "game_seed": clean_seed,
         })
         if len(history) > 2000:
             self.stats["history"] = history[-2000:]
@@ -754,14 +774,9 @@ class StatsManager:
 
         enriched_history.sort(key=lambda x: x["timestamp"], reverse=True)
 
-        # Build deck performance list from deck_signatures (and fallback from history if no deck sigs)
-        decks_list: List[Dict[str, Any]] = []
-        replay_counts_by_sig: Dict[str, int] = {}
-        for r in replays_list:
-            psig = str((r.get("player") or {}).get("deck_signature") or "")
-            if psig:
-                replay_counts_by_sig[psig] = replay_counts_by_sig.get(psig, 0) + 1
-
+        # Unified aggregation directly from deduplicated enriched_history so TOTAL MATCHES,
+        # Class Matchup Matrix, My Decks Performance, Match History, and Rivals ALWAYS match 100%.
+        decks_agg: Dict[str, Dict[str, Any]] = {}
         total_wins = 0
         total_losses = 0
         matrix: Dict[str, Dict[str, Any]] = {
@@ -770,61 +785,62 @@ class StatsManager:
         }
 
         filter_norm = str(deck_filter or "").strip()
-        for sig, entry in deck_sigs.items():
-            w = int(entry.get("wins", 0) or 0)
-            l = int(entry.get("losses", 0) or 0)
-            g = w + l
-            if g == 0 and sig not in replay_counts_by_sig:
-                continue
-            dname = entry.get("latest_name") or "Custom Deck"
-            wr = round((w / g) * 100.0, 1) if g > 0 else 0.0
-            vs_clean: Dict[str, Dict[str, Any]] = {}
-            for k, v in (entry.get("vs") or {}).items():
-                ck = str(k or "UNKNOWN").upper()
-                cw = int(v.get("wins", 0) or 0)
-                cl = int(v.get("losses", 0) or 0)
-                cg = cw + cl
-                vs_clean[ck] = {
-                    "wins": cw,
-                    "losses": cl,
-                    "games": cg,
-                    "winrate": round((cw / cg) * 100.0, 1) if cg > 0 else 0.0,
+        for item in enriched_history:
+            d_sig = str(item.get("deck_signature") or "").strip()
+            d_name = str(item.get("deck_name") or "Custom Deck").strip() or "Custom Deck"
+            # Prefer canonical signature if known, else deck name
+            if d_sig and d_sig in deck_sigs:
+                d_name = deck_sigs[d_sig].get("latest_name") or d_name
+            d_key = d_sig or d_name
+
+            d_ent = decks_agg.get(d_key)
+            if d_ent is None:
+                d_ent = {
+                    "signature": d_sig or d_name,
+                    "deck_name": d_name,
+                    "wins": 0,
+                    "losses": 0,
+                    "games": 0,
+                    "replay_count": 0,
+                    "vs": {},
                 }
-            decks_list.append({
-                "signature": sig,
-                "deck_name": dname,
-                "wins": w,
-                "losses": l,
-                "games": g,
-                "winrate": wr,
-                "replay_count": replay_counts_by_sig.get(sig, 0),
-                "vs": vs_clean,
-            })
+                decks_agg[d_key] = d_ent
 
-            if not filter_norm or filter_norm in (sig, dname):
-                total_wins += w
-                total_losses += l
-                for ck, cv in vs_clean.items():
-                    cell = matrix.setdefault(ck, {"wins": 0, "losses": 0, "games": 0, "winrate": 0.0})
-                    cell["wins"] += cv["wins"]
-                    cell["losses"] += cv["losses"]
-                    cell["games"] += cv["games"]
+            is_w = (item.get("result") == "WON")
+            d_ent["games"] += 1
+            if is_w:
+                d_ent["wins"] += 1
+            else:
+                d_ent["losses"] += 1
+            if item.get("replay_id"):
+                d_ent["replay_count"] += 1
 
-        # Fallback aggregation directly from history if deck_signatures was empty
-        if total_wins + total_losses == 0 and enriched_history:
-            for item in enriched_history:
-                if filter_norm and filter_norm not in (item.get("deck_signature"), item.get("deck_name")):
-                    continue
-                is_w = item["result"] == "WON"
+            opp_c = str(item.get("opponent_class") or "UNKNOWN").upper()
+            vs_cell = d_ent["vs"].setdefault(opp_c, {"wins": 0, "losses": 0, "games": 0, "winrate": 0.0})
+            vs_cell["games"] += 1
+            if is_w:
+                vs_cell["wins"] += 1
+            else:
+                vs_cell["losses"] += 1
+
+            if not filter_norm or filter_norm in (d_sig, d_name, d_key):
                 if is_w:
                     total_wins += 1
                 else:
                     total_losses += 1
-                opp_c = item.get("opponent_class", "UNKNOWN")
                 if opp_c in matrix:
                     matrix[opp_c]["wins"] += 1 if is_w else 0
                     matrix[opp_c]["losses"] += 0 if is_w else 1
                     matrix[opp_c]["games"] += 1
+
+        decks_list: List[Dict[str, Any]] = []
+        for d_ent in decks_agg.values():
+            g = d_ent["games"]
+            d_ent["winrate"] = round((d_ent["wins"] / g) * 100.0, 1) if g > 0 else 0.0
+            for cv in d_ent["vs"].values():
+                cg = cv["games"]
+                cv["winrate"] = round((cv["wins"] / cg) * 100.0, 1) if cg > 0 else 0.0
+            decks_list.append(d_ent)
 
         for cell in matrix.values():
             cg = cell["games"]

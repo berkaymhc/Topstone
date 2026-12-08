@@ -1169,6 +1169,9 @@ class PowerParser:
                             self.opponent_weapon_eid = w_eid if w_eid > 0 else None
                     except Exception:
                         pass
+                elif stag == "GAME_SEED":
+                    if sval and str(sval) != "0":
+                        self.state.current_game_seed = str(sval)
                 elif stag == "SHATTERED":
                     if sval in ("1", 1, True, "True"):
                         ent["is_shattered"] = True

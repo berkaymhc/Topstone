@@ -126,6 +126,16 @@ class ReplayRecorder:
             return None
 
         res_norm = "WON" if str(result).upper() in ("WON", "WIN") else "LOST"
+        game_seed = str(getattr(state, "current_game_seed", "") or "").strip() if state else ""
+        if game_seed:
+            try:
+                for prev in self.list_replays(limit=40):
+                    if str(prev.get("game_seed") or "").strip() == game_seed:
+                        self._saved_id = prev.get("id")
+                        return self._saved_id
+            except Exception:
+                pass
+
         self.record_event(
             "match_end",
             f"Match Finished ({res_norm})",
@@ -144,6 +154,7 @@ class ReplayRecorder:
         payload = {
             "version": self.VERSION,
             "id": replay_id,
+            "game_seed": game_seed,
             "created_at": int(now),
             "duration_sec": max(1, int(now - self._started_at)),
             "game_format": self._meta.get("game_format", "STANDARD"),
@@ -209,6 +220,7 @@ class ReplayRecorder:
                         continue
                     items.append({
                         "id": d.get("id") or os.path.splitext(os.path.basename(path))[0],
+                        "game_seed": d.get("game_seed", ""),
                         "created_at": d.get("created_at", int(os.path.getmtime(path))),
                         "duration_sec": d.get("duration_sec", 0),
                         "result": d.get("result", "WON"),
