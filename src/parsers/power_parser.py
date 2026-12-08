@@ -1187,9 +1187,14 @@ class PowerParser:
                             self.shatter_groups.setdefault(_grp, set()).add(self.current_entity_id)
                         if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
                             self._sync_opponent_hand_now()
+                elif stag in ("QUEST", "SIGIL", "OBJECTIVE", "SIDEQUEST", "QUESTLINE"):
+                    if sval in ("1", 1, True, "True"):
+                        ent["is_non_secret_zone"] = True
+                        if self.current_entity_id and hasattr(self.state, "secret_tracker"):
+                            self.state.secret_tracker.on_secret_removed(self.current_entity_id)
                 elif stag == "CLASS":
                     ent["card_class"] = sval
-                    if ent.get("zone") == "SECRET" and ent.get("controller") == self.state.opponent_id and self.current_entity_id:
+                    if ent.get("zone") == "SECRET" and not ent.get("is_non_secret_zone") and ent.get("controller") == self.state.opponent_id and self.current_entity_id:
                         if hasattr(self.state, "secret_tracker"):
                             _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
                             self.state.secret_tracker.on_secret_added(
@@ -1316,7 +1321,7 @@ class PowerParser:
                             self.state.opponent_card_removed_from_hand(self.current_entity_id)
                             self._sync_opponent_hand_now()
                         if hasattr(self.state, "secret_tracker") and self.current_entity_id:
-                            if sval == "SECRET" and old_zone != "SECRET":
+                            if sval == "SECRET" and old_zone != "SECRET" and not ent.get("is_non_secret_zone"):
                                 _sc_info = self.card_db.get_by_id(cid_val) if (cid_val and self.card_db) else None
                                 _sec_cls = ent.get("card_class") or (_sc_info.get("cardClass") if _sc_info else "") or getattr(self.state, "opponent_class", "") or "MAGE"
                                 _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
@@ -1497,6 +1502,14 @@ class PowerParser:
                         ctx = self._build_discover_context()
                         self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
 
+                # If an entity in ZONE=SECRET is revealed as a non-Secret (Paladin Aura, Quest, Sigil, Objective), remove it from SecretTracker
+                if cid and eid and plr == self.state.opponent_id and hasattr(self.state, "secret_tracker"):
+                    if ent.get("zone") == "SECRET" or eid in self.state.secret_tracker.active_secrets:
+                        self.state.secret_tracker.reject_if_not_secret(eid, cid)
+                        if not self.state.secret_tracker.is_actual_secret_card(cid):
+                            ent["is_non_secret_zone"] = True
+                            self.state.notify()
+
                 # Shatter sibling reveal: when opponent reveals/plays one Shattered half (e.g. CATA_134t),
                 # immediately reveal the matching sibling half (CATA_134t2) still sitting in opponent's hand!
                 if cid and plr == self.state.opponent_id and hasattr(self.state, "get_shatter_sibling_cid"):
@@ -1589,6 +1602,14 @@ class PowerParser:
                         self.current_discover_cids.append(cid)
                         ctx = self._build_discover_context()
                         self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+
+                # If an entity in ZONE=SECRET is revealed as a non-Secret (Paladin Aura, Quest, Sigil, Objective), remove it from SecretTracker
+                if cid and eid and plr == self.state.opponent_id and hasattr(self.state, "secret_tracker"):
+                    if ent.get("zone") == "SECRET" or eid in self.state.secret_tracker.active_secrets:
+                        self.state.secret_tracker.reject_if_not_secret(eid, cid)
+                        if not self.state.secret_tracker.is_actual_secret_card(cid):
+                            ent["is_non_secret_zone"] = True
+                            self.state.notify()
 
                 # Shatter sibling reveal: when opponent reveals/plays one Shattered half (e.g. CATA_134t),
                 # immediately reveal the matching sibling half (CATA_134t2) still sitting in opponent's hand!
@@ -2248,9 +2269,15 @@ class PowerParser:
                         self.shatter_groups.setdefault(_grp, set()).add(eid)
                     if ent.get("zone") == "HAND" and ent.get("controller") == self.state.opponent_id:
                         self._sync_opponent_hand_now()
+            elif tag in ("QUEST", "SIGIL", "OBJECTIVE", "SIDEQUEST", "QUESTLINE") and ent:
+                if val in ("1", 1, True, "True"):
+                    ent["is_non_secret_zone"] = True
+                    if eid and hasattr(self.state, "secret_tracker"):
+                        self.state.secret_tracker.on_secret_removed(eid)
+                        self.state.notify()
             elif tag == "CLASS" and ent:
                 ent["card_class"] = val
-                if ent.get("zone") == "SECRET" and ent.get("controller") == self.state.opponent_id and eid:
+                if ent.get("zone") == "SECRET" and not ent.get("is_non_secret_zone") and ent.get("controller") == self.state.opponent_id and eid:
                     if hasattr(self.state, "secret_tracker"):
                         _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"
                         self.state.secret_tracker.on_secret_added(
@@ -2510,7 +2537,7 @@ class PowerParser:
                         self.state.remove_opponent_deck_card(eid)
 
                     if hasattr(self.state, "secret_tracker") and eid:
-                        if val == "SECRET" and old_zone != "SECRET":
+                        if val == "SECRET" and old_zone != "SECRET" and not ent.get("is_non_secret_zone"):
                             _sc_info = self.card_db.get_by_id(cid) if (cid and self.card_db) else None
                             _sec_cls = ent.get("card_class") or (_sc_info.get("cardClass") if _sc_info else "") or getattr(self.state, "opponent_class", "") or "MAGE"
                             _fmt = getattr(self.state, "game_format", "STANDARD") or "STANDARD"

@@ -2812,6 +2812,19 @@ class SecretCandidateRow(QWidget):
         self.setFixedHeight(28)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
+        if self.card_id:
+            try:
+                from src.cards.image_cache import CardImageManager
+                cim = CardImageManager.get_instance()
+                if not cim.has_tile(self.card_id):
+                    def _safe_repaint(*_args):
+                        try:
+                            QTimer.singleShot(0, self.update)
+                        except RuntimeError:
+                            pass
+                    cim.get_tile(self.card_id, on_ready=_safe_repaint)
+            except Exception:
+                pass
 
     def enterEvent(self, event):
         self._hovered = True

@@ -147,8 +147,29 @@ class SecretTracker:
         self._pool_cache[cache_key] = pool
         return pool
 
+    def is_actual_secret_card(self, card_id: str) -> bool:
+        """Returns True if card_id is a real Secret (not a Paladin Aura, Quest, Sigil, or Objective)."""
+        if not card_id or not self.card_db:
+            return False
+        c = self.card_db.get_by_id(card_id)
+        if not c:
+            return False
+        mechs = [str(m).upper() for m in (c.get("mechanics") or [])]
+        return "SECRET" in mechs
+
+    def reject_if_not_secret(self, entity_id: int, card_id: str) -> None:
+        """If an entity in ZONE=SECRET is revealed as an Aura/Quest/Sigil/Objective, remove it immediately."""
+        if not entity_id or not card_id:
+            return
+        if not self.is_actual_secret_card(card_id):
+            self.on_secret_removed(entity_id)
+
     def on_secret_added(self, entity_id: int, secret_class: str, game_format: str = "STANDARD", turn: int = 1, known_cid: str = "") -> None:
         if not entity_id:
+            return
+        # Never track Paladin Auras (e.g. Reinforcement Aura), Quests, Sigils, or Objectives that share ZONE=SECRET!
+        if known_cid and not self.is_actual_secret_card(known_cid):
+            self.on_secret_removed(entity_id)
             return
         with self.lock:
             cls_u = str(secret_class or "").upper()
