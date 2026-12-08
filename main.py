@@ -480,6 +480,17 @@ def main():
     )
     power_thread.start()
 
+    # 5.1 Geçmiş Maç Tarayıcısı (Program kapalıyken oynanan maçları otomatik içe aktar)
+    def _offline_backfill_worker():
+        time.sleep(2.5)
+        try:
+            from src.engine.match_backfill import backfill_offline_matches
+            backfill_offline_matches(logs_dir, card_db, game_state)
+        except Exception as e:
+            print(f"[Backfill] Worker error: {e}")
+
+    threading.Thread(target=_offline_backfill_worker, daemon=True).start()
+
     # 5.2 LoadingScreen.log Canlı İzleyici (Ana Menü vs Deste Seçimi/Maç Tespiti)
     loading_thread = threading.Thread(
         target=loading_screen_watcher,

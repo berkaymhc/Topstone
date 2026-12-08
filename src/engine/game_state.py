@@ -1752,6 +1752,9 @@ class GameState:
                     opp_key_cards.append(cname)
                 if len(opp_key_cards) >= 4:
                     break
+            _bf_ts = getattr(self, "_backfill_timestamp", None)
+            _bf_dur = getattr(self, "_backfill_duration_sec", None)
+            _is_bf = bool(getattr(self, "_is_backfill", False))
             self.stats_mgr.record_match(
                 self.deck_name, 
                 f_cls, 
@@ -1766,25 +1769,31 @@ class GameState:
                 opponent_key_cards=opp_key_cards,
                 game_seed=getattr(self, "current_game_seed", ""),
                 play_order="COIN" if getattr(self, "has_coin", False) else "FIRST",
+                timestamp=_bf_ts,
             )
             try:
                 if hasattr(self, "secret_tracker") and self.secret_tracker:
                     self.secret_tracker.reset()
                 if hasattr(self, "replay_recorder") and self.replay_recorder:
                     self.last_replay_id = self.replay_recorder.finalize_match(
-                        result, state=self, board_snapshot=replay_board
+                        result,
+                        state=self,
+                        board_snapshot=replay_board,
+                        created_at_ts=_bf_ts,
+                        duration_sec_override=_bf_dur,
                     )
             except Exception:
                 pass
-            try:
-                if hasattr(self, "telemetry_mgr") and self.telemetry_mgr:
-                    self.telemetry_mgr.enqueue_match(self, result)
-            except Exception:
-                pass
-            is_win = (result.upper() in ("WON", "WIN"))
-            is_ranked = (getattr(self, "game_mode", "") == "RANKED" or self.game_format != "CASUAL")
-            if hasattr(self, "quests_mgr") and self.quests_mgr:
-                self.quests_mgr.on_game_completed(f_cls, is_win, is_ranked)
+            if not _is_bf:
+                try:
+                    if hasattr(self, "telemetry_mgr") and self.telemetry_mgr:
+                        self.telemetry_mgr.enqueue_match(self, result)
+                except Exception:
+                    pass
+                is_win = (result.upper() in ("WON", "WIN"))
+                is_ranked = (getattr(self, "game_mode", "") == "RANKED" or self.game_format != "CASUAL")
+                if hasattr(self, "quests_mgr") and self.quests_mgr:
+                    self.quests_mgr.on_game_completed(f_cls, is_win, is_ranked)
         self.notify()
 
     def card_drawn_by_friendly(self, card_id: str):

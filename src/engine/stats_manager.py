@@ -467,6 +467,7 @@ class StatsManager:
         opponent_key_cards: Optional[List[str]] = None,
         game_seed: str = "",
         play_order: str = "",
+        timestamp: Optional[float] = None,
     ):
         """Maç sonucunu içerik imzasına bağlayarak kaydeder (result: 'WON' veya 'LOST')."""
         if not deck_name or deck_name == "Detecting Deck...":
@@ -490,14 +491,13 @@ class StatsManager:
         if clean_seed:
             if any(str(h.get("game_seed") or "").strip() == clean_seed for h in existing_hist):
                 return
-        now_ts = time.time()
-        if existing_hist:
-            last_h = existing_hist[-1]
+        eff_ts = float(timestamp) if timestamp else time.time()
+        for prev_h in existing_hist[-15:]:
             if (
-                abs(now_ts - float(last_h.get("timestamp", 0) or 0)) <= 20.0
-                and str(last_h.get("result", "")).upper() == ("WON" if is_win else "LOST")
-                and str(last_h.get("opponent_class") or "").upper() == opp_cls
-                and str(last_h.get("opponent_name") or "").lower() == clean_opp_name.lower()
+                abs(eff_ts - float(prev_h.get("timestamp", 0) or 0)) <= 25.0
+                and str(prev_h.get("result", "")).upper() == ("WON" if is_win else "LOST")
+                and str(prev_h.get("opponent_class") or "").upper() == opp_cls
+                and str(prev_h.get("opponent_name") or "").lower() == clean_opp_name.lower()
             ):
                 return
 
@@ -505,7 +505,7 @@ class StatsManager:
         if game_mode in ("TAVERN_BRAWL", "BATTLEGROUNDS") or deck_name in ("Tavern Brawl", "Battlegrounds", "⚔️ Tavern Brawl", "⚔️ Battlegrounds") or str(deck_id) in ("TAVERN_BRAWL", "BATTLEGROUNDS"):
             history = self.stats.setdefault("history", [])
             history.append({
-                "timestamp": time.time(),
+                "timestamp": eff_ts,
                 "deck_signature": str(deck_id) or "BRAWL",
                 "deck_id": str(deck_id) or "BRAWL",
                 "deck_name": deck_name or "Tavern Brawl",
@@ -519,6 +519,8 @@ class StatsManager:
                 "game_seed": clean_seed,
                 "play_order": str(play_order or "").upper(),
             })
+            if timestamp:
+                history.sort(key=lambda x: float(x.get("timestamp", 0) or 0))
             if len(history) > 2000:
                 self.stats["history"] = history[-2000:]
             self._rivalry_cache.clear()
@@ -553,7 +555,7 @@ class StatsManager:
             
         history = self.stats.setdefault("history", [])
         history.append({
-            "timestamp": time.time(),
+            "timestamp": eff_ts,
             "deck_signature": sig or "",
             "deck_id": str(deck_id) if deck_id else "",
             "deck_name": deck_name,
@@ -566,6 +568,8 @@ class StatsManager:
             "game_seed": clean_seed,
             "play_order": str(play_order or "").upper(),
         })
+        if timestamp:
+            history.sort(key=lambda x: float(x.get("timestamp", 0) or 0))
         if len(history) > 2000:
             self.stats["history"] = history[-2000:]
         self._rivalry_cache.clear()

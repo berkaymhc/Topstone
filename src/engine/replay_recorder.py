@@ -115,6 +115,8 @@ class ReplayRecorder:
         result: str,
         state: Any = None,
         board_snapshot: Optional[Dict[str, Any]] = None,
+        created_at_ts: Optional[float] = None,
+        duration_sec_override: Optional[int] = None,
     ) -> Optional[str]:
         """Writes completed match replay JSON and returns its replay_id."""
         if self._saved_id:
@@ -129,7 +131,7 @@ class ReplayRecorder:
         game_seed = str(getattr(state, "current_game_seed", "") or "").strip() if state else ""
         if game_seed:
             try:
-                for prev in self.list_replays(limit=40):
+                for prev in self.list_replays(limit=200):
                     if str(prev.get("game_seed") or "").strip() == game_seed:
                         self._saved_id = prev.get("id")
                         return self._saved_id
@@ -144,20 +146,21 @@ class ReplayRecorder:
             state=state,
         )
 
-        now = time.time()
+        now = float(created_at_ts) if created_at_ts else time.time()
         ts_str = time.strftime("%Y%m%d_%H%M%S", time.localtime(now))
-        seed_raw = f"{now}:{self._meta['player'].get('name')}:{self._meta['opponent'].get('name')}:{len(self._frames)}"
+        seed_raw = f"{game_seed or now}:{self._meta['player'].get('name')}:{self._meta['opponent'].get('name')}:{len(self._frames)}"
         short_hash = hashlib.sha1(seed_raw.encode("utf-8")).hexdigest()[:6]
         replay_id = f"rpl_{ts_str}_{short_hash}"
 
         turns = max((f.get("turn", 0) for f in self._frames), default=0)
+        eff_dur = int(duration_sec_override) if (duration_sec_override is not None and duration_sec_override > 0) else max(1, int(now - self._started_at))
         payload = {
             "version": self.VERSION,
             "id": replay_id,
             "game_seed": game_seed,
             "play_order": ("COIN" if getattr(state, "has_coin", False) else "FIRST") if state else "",
             "created_at": int(now),
-            "duration_sec": max(1, int(now - self._started_at)),
+            "duration_sec": eff_dur,
             "game_format": self._meta.get("game_format", "STANDARD"),
             "game_mode": self._meta.get("game_mode", "TOURNAMENT"),
             "result": res_norm,
@@ -171,6 +174,11 @@ class ReplayRecorder:
         try:
             with open(target_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+            if created_at_ts:
+                try:
+                    os.utime(target_path, (float(created_at_ts), float(created_at_ts)))
+                except Exception:
+                    pass
             self._saved_id = replay_id
             self._prune_old_replays()
             return replay_id
