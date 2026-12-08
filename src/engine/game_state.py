@@ -803,6 +803,7 @@ class GameState:
             return
         self._shatter_index_built = True
         self._shatter_sibling_map: Dict[str, str] = {}
+        self._shatter_half_to_base: Dict[str, str] = {}
         self._shatter_base_cards: List[Dict[str, Any]] = []
         if not self.card_db:
             return
@@ -828,6 +829,8 @@ class GameState:
                     halves_by_base.setdefault(base_id, []).append(cid)
         for base_id, h_list in halves_by_base.items():
             h_sorted = sorted(set(h_list))
+            for h_cid in h_sorted:
+                self._shatter_half_to_base[h_cid] = base_id
             if len(h_sorted) == 2:
                 self._shatter_sibling_map[h_sorted[0]] = h_sorted[1]
                 self._shatter_sibling_map[h_sorted[1]] = h_sorted[0]
@@ -840,6 +843,13 @@ class GameState:
         self._ensure_shatter_index()
         return self._shatter_sibling_map.get(card_id, "")
 
+    def get_shatter_base_cid(self, card_id: str) -> str:
+        """Given a Shattered half token (e.g. CATA_479t2), returns the combined base card ID (CATA_479)."""
+        if not card_id:
+            return ""
+        self._ensure_shatter_index()
+        return self._shatter_half_to_base.get(card_id, "")
+
     def get_shatter_pool(self, opp_class: str = "") -> List[Dict[str, Any]]:
         """Returns possible Shatter cards with probability % for an unrevealed opponent Shattered half."""
         self._ensure_shatter_index()
@@ -850,8 +860,8 @@ class GameState:
         pct = round(100.0 / n, 1)
         return [{**c, "count": 1, "prob": pct} for c in pool]
 
-    def reveal_opponent_shatter_sibling(self, sibling_eid: int, sibling_cid: str) -> bool:
-        """Reveals the remaining Shattered half in the opponent's hand once the other half is played."""
+    def reveal_opponent_shatter_sibling(self, sibling_eid: int, sibling_cid: str, is_combined: bool = False) -> bool:
+        """Reveals a Shattered half (or re-combined base Shatter card) in the opponent's hand."""
         if not sibling_eid or not sibling_cid:
             return False
         updated = False
@@ -865,6 +875,8 @@ class GameState:
                     c["name"] = name
                     c["cost"] = cost
                     c["is_shattered"] = True
+                    if is_combined:
+                        c["is_shatter_combined"] = True
                     updated = True
                     break
         if updated:
@@ -980,6 +992,7 @@ class GameState:
                             is_c = True
                 is_overdrawn = ent_data.get("is_overdrawn", False)
                 is_shattered = bool(ent_data.get("is_shattered", False))
+                is_shatter_combined = bool(ent_data.get("is_shatter_combined", False))
                 shatter_group_id = int(ent_data.get("shatter_group_id", 0) or 0)
                 if is_c:
                     cid = cid or "GAME_005"
@@ -1014,6 +1027,7 @@ class GameState:
                         "dark_gift_name": dark_gift_name,
                         "dark_gift_cid": dark_gift_cid,
                         "is_shattered": is_shattered,
+                        "is_shatter_combined": is_shatter_combined,
                         "shatter_group_id": shatter_group_id,
                     })
                 else:
@@ -1023,6 +1037,8 @@ class GameState:
                                 c["pos"] = pos
                             if is_shattered:
                                 c["is_shattered"] = True
+                            if is_shatter_combined:
+                                c["is_shatter_combined"] = True
                             if shatter_group_id:
                                 c["shatter_group_id"] = shatter_group_id
                             if cid:

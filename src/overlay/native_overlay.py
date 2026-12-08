@@ -2341,6 +2341,7 @@ class OpponentCardBadge(QFrame):
         self.is_coin = card_data.get("is_coin", False)
         self.is_overdrawn = card_data.get("is_overdrawn", False)
         self.is_shattered = bool(card_data.get("is_shattered", False))
+        self.is_shatter_combined = bool(card_data.get("is_shatter_combined", False))
         self.card_id = card_data.get("card_id", "")
         self.is_created = card_data.get("is_created", False)
         self.creator_cid = card_data.get("creator_cid", "")
@@ -2411,7 +2412,7 @@ class OpponentCardBadge(QFrame):
                 header_badge = f"✦ UNKNOWN CARD IN HAND ({turn_tag})\nCreated by: {cr_name}{extra}"
                 header_accent = "#f59e0b"
             elif self.is_shattered and self.card_id:
-                header_badge = "💥 SHATTERED HALF (REVEALED)"
+                header_badge = "💥 SHATTERED CARD (COMBINED)" if self.is_shatter_combined else "💥 SHATTERED HALF (REVEALED)"
                 header_accent = "#c084fc"
             elif self.is_overdrawn:
                 header_badge = "🟣 OVERDRAWN / REVEALED CARD"
@@ -2707,6 +2708,7 @@ class OpponentHandScreenOverlay(QWidget):
                     c.get("is_coin"),
                     c.get("is_created"),
                     c.get("is_shattered"),
+                c.get("is_shatter_combined"),
                     c.get("creator_cid"),
                     c.get("creator_name"),
                     c.get("label"),
