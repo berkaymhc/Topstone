@@ -1,0 +1,9 @@
+name = "topstone-telemetry"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# 1. Run: npx wrangler kv:namespace create TOPSTONE_KV
+# 2. Paste the returned id below and run: npx wrangler deploy
+[[kv_namespaces]]
+binding = "TOPSTONE_KV"
+id = "fd1ec0f2b4fc4dd3b278c60c64adcaf1"

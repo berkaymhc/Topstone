@@ -18,6 +18,7 @@ class TelemetryManager:
 
     SCHEMA_VERSION = 1
     MAX_QUEUE_ITEMS = 200
+    DEFAULT_ENDPOINT = "https://topstone-telemetry.berkaymhc37.workers.dev/telemetry"
 
     def __init__(self, queue_file: Optional[str] = None, config_path: Optional[str] = None):
         self.queue_file = queue_file or get_writable_data_path("telemetry_queue.json", seed_from_bundle=False)
@@ -128,10 +129,23 @@ class TelemetryManager:
             self._save_store()
 
         cfg = self._load_config()
-        endpoint = str((cfg.get("telemetry") or {}).get("endpoint", "") or "").strip()
+        endpoint = str((cfg.get("telemetry") or {}).get("endpoint", "") or self.DEFAULT_ENDPOINT).strip()
         if endpoint.startswith("https://"):
             threading.Thread(target=self._flush_to_endpoint, args=(endpoint,), daemon=True).start()
         return payload
+
+    def flush_pending_async(self) -> None:
+        """Flushes any queued telemetry matches in the background (e.g. on app startup)."""
+        if not self.is_enabled():
+            return
+        with self.lock:
+            has_pending = bool(self._store.get("pending"))
+        if not has_pending:
+            return
+        cfg = self._load_config()
+        endpoint = str((cfg.get("telemetry") or {}).get("endpoint", "") or self.DEFAULT_ENDPOINT).strip()
+        if endpoint.startswith("https://"):
+            threading.Thread(target=self._flush_to_endpoint, args=(endpoint,), daemon=True).start()
 
     def _flush_to_endpoint(self, endpoint: str) -> int:
         sent_now = 0

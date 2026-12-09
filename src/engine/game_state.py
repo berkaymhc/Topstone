@@ -49,6 +49,7 @@ class GameState:
         self.threat_advisor = OpponentThreatAdvisor(card_db)
         self.replay_recorder = ReplayRecorder()
         self.telemetry_mgr = TelemetryManager()
+        self.telemetry_mgr.flush_pending_async()
         self.last_replay_id: Optional[str] = None
         cfg = get_config()
         self.enable_archetype_prediction = cfg.get("overlay", {}).get("enable_archetype_prediction", False)
