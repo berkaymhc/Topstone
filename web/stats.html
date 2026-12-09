@@ -777,8 +777,10 @@
           <div class="filter-group">
             <span class="filter-lbl">Min Games</span>
             <select id="metaMinGamesFilter" class="ctrl-select">
+              <option value="0" selected>Any Games</option>
+              <option value="1">1+ Games</option>
               <option value="50">50+ Games</option>
-              <option value="200" selected>200+ Games</option>
+              <option value="200">200+ Games</option>
               <option value="500">500+ Games</option>
               <option value="1000">1,000+ Games</option>
               <option value="2500">2,500+ Games</option>
@@ -1188,8 +1190,11 @@
     function formatIsoDate(iso) {
       if (!iso) return "";
       try {
-        return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-      } catch { return iso; }
+        const s = String(iso).trim();
+        const dt = /^\d{9,10}$/.test(s) ? new Date(Number(s) * 1000) : new Date(s);
+        if (isNaN(dt.getTime())) return "";
+        return dt.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      } catch { return ""; }
     }
 
     function attachPreview(el, cid) {
@@ -1721,7 +1726,8 @@
       const rank = document.getElementById("metaRankFilter").value || "diamond";
       const time = document.getElementById("metaTimeFilter").value || "last-patch";
       const cls = document.getElementById("metaClassFilter").value || "ALL";
-      const minGames = document.getElementById("metaMinGamesFilter").value || "200";
+      const minGamesEl = document.getElementById("metaMinGamesFilter");
+      const minGames = (minGamesEl && minGamesEl.value !== "") ? minGamesEl.value : "0";
       const minWr = document.getElementById("metaMinWrFilter").value || "0";
       const maxDust = document.getElementById("metaMaxDustFilter").value || "-1";
       const sort = document.getElementById("metaSortFilter").value || "winrate";
@@ -1762,14 +1768,16 @@
 
       const totalGamesStr = Number(liveMetaData?.data_points || 0).toLocaleString();
       const matchCnt = Number(liveMetaData?.total_matching || decks.length).toLocaleString();
-      badge.textContent = liveMetaData?.source === "live_firestone_hsguru"
+      const isLive = liveMetaData?.source === "topstone_community_kv" || liveMetaData?.source === "live_firestone_hsguru";
+      badge.textContent = isLive
         ? `● LIVE • ${totalGamesStr} games • ${matchCnt} decks`
-        : `Offline Fallback • ${matchCnt} decks`;
-      updEl.textContent = liveMetaData?.last_updated ? `Updated: ${formatIsoDate(liveMetaData.last_updated)}` : "";
+        : `Offline • ${matchCnt} decks`;
+      const updFmt = formatIsoDate(liveMetaData?.last_updated);
+      updEl.textContent = updFmt ? `Updated: ${updFmt}` : "";
 
       grid.innerHTML = "";
       if (!decks.length) {
-        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:26px;">No decks match the selected filters. Try lowering Min Games or clearing search.</div>`;
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:26px;">${isLive ? "No decks match the selected filters (or no community matches recorded for this mode yet)." : "Live feed unavailable and no offline decks match the selected filters."}</div>`;
         return;
       }
 
@@ -1789,7 +1797,7 @@
             <div>
               <div class="meta-name">${esc(d.name)}</div>
               <div style="font-size:11px;color:var(--text-muted);margin-top:3px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                <span style="color:${CLASS_COLORS[d.hero_class] || '#cbd5e1'};font-weight:700;">${esc(d.hero_class)}</span>
+                <span style="color:${CLASS_COLORS[d.hero_class] || '#cbd5e1'};font-weight:700;">${esc(CLASS_DISPLAY[d.hero_class] || d.hero_class)}</span>
                 <span>•</span>
                 <span>${esc(d.format)}</span>
                 <span>•</span>
@@ -1857,9 +1865,9 @@
               const r = document.createElement("div");
               r.className = "deck-card-row" + (c.missing > 0 ? " is-missing" : "");
               r.innerHTML = `
-                <span class="mana-dot">${c.cost}</span>
+                <span class="mana-dot">${c.cost ?? 0}</span>
                 <img class="tile-mini" src="/api/tile/${esc(c.card_id)}.png" alt="" onerror="this.style.display='none'" />
-                <span class="deck-card-name rar-${esc(c.rarity)}">${esc(c.name)}</span>
+                <span class="deck-card-name rar-${esc(c.rarity || 'FREE')}">${esc(c.name)}</span>
                 <span style="font-weight:800;color:${c.missing > 0 ? '#fbbf24' : '#4ade80'};">×${c.count}</span>
               `;
               attachPreview(r, c.card_id);
@@ -1898,7 +1906,7 @@
       const grid = document.getElementById("craftRecommendationsGrid");
       grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Calculating cheapest top-winrate meta decks...</div>`;
       try {
-        const res = await fetch("/api/meta/live?format=standard&rank=diamond&time=last-patch&min_games=200&min_wr=50&sort=dust&limit=6");
+        const res = await fetch("/api/meta/live?format=standard&rank=diamond&time=last-patch&min_games=1&min_wr=0&sort=dust&limit=6");
         const data = await res.json();
         const decks = data.decks || [];
         if (!decks.length) {

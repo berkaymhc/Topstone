@@ -182,9 +182,9 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 q_txt = (qs.get("q") or [""])[0]
                 refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "True")
                 try:
-                    min_games = int((qs.get("min_games") or ["200"])[0])
+                    min_games = int((qs.get("min_games") or ["0"])[0])
                 except ValueError:
-                    min_games = 200
+                    min_games = 0
                 try:
                     min_wr = float((qs.get("min_wr") or ["0"])[0])
                 except ValueError:

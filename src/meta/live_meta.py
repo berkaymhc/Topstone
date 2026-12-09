@@ -1,5 +1,11 @@
+from datetime import datetime, timezone
+import json
 import re
-from typing import Any, Dict, List, Optional
+import time
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+from src.cards.deckstrings import DEFAULT_HERO_DBFID, FORMAT_BY_NAME, encode_deckstring
 
 VALID_FORMATS = ("standard", "wild", "twist")
 VALID_RANKS = ("all", "bronze-gold", "diamond", "legend-diamond", "legend", "top-2000-legend")
@@ -17,6 +23,20 @@ CLASS_NORMALIZE = {
     "shaman": "SHAMAN",
     "warlock": "WARLOCK",
     "warrior": "WARRIOR",
+}
+
+CLASS_DISPLAY = {
+    "DEATHKNIGHT": "Death Knight",
+    "DEMONHUNTER": "Demon Hunter",
+    "DRUID": "Druid",
+    "HUNTER": "Hunter",
+    "MAGE": "Mage",
+    "PALADIN": "Paladin",
+    "PRIEST": "Priest",
+    "ROGUE": "Rogue",
+    "SHAMAN": "Shaman",
+    "WARLOCK": "Warlock",
+    "WARRIOR": "Warrior",
 }
 
 ACRONYM_WORDS = {
@@ -62,9 +82,205 @@ class LiveMetaClient:
     Uses zero third-party tracker APIs.
     """
 
+    COMMUNITY_META_URL = "https://topstone-telemetry.berkaymhc37.workers.dev/meta"
+    CACHE_TTL_SEC = 180
+
     def __init__(self, card_db=None, cache_dir: Optional[str] = None):
         self.card_db = card_db
         self.cache_dir = cache_dir
+        self._community_cache: Dict[str, Dict[str, Any]] = {}
+
+    def _fetch_community_meta(self, fmt: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+        """Fetches live community deck stats from the Cloudflare Worker /meta endpoint with a short TTL cache."""
+        now = time.time()
+        cached = self._community_cache.get(fmt)
+        if not force_refresh and cached and (now - cached.get("ts", 0.0)) < self.CACHE_TTL_SEC:
+            return cached.get("data")
+        try:
+            url = f"{self.COMMUNITY_META_URL}?format={fmt}"
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept": "application/json",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=3.5) as resp:
+                if 200 <= resp.status < 300:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(data, dict) and isinstance(data.get("decks"), list):
+                        self._community_cache[fmt] = {"ts": now, "data": data}
+                        return data
+        except Exception:
+            pass
+        return cached.get("data") if cached else None
+
+    def _resolve_card_entry(self, raw_key: Any) -> Tuple[str, Optional[int], Optional[Dict[str, Any]]]:
+        s = str(raw_key or "").strip()
+        if not s:
+            return "", None, None
+        cinfo = None
+        dbf_id: Optional[int] = None
+        if self.card_db:
+            if s.isdigit():
+                dbf_id = int(s)
+                cinfo = self.card_db.get_by_dbfid(dbf_id)
+            else:
+                cinfo = self.card_db.get_by_id(s)
+                if cinfo and cinfo.get("dbfId") is not None:
+                    dbf_id = int(cinfo["dbfId"])
+        cid = str(cinfo.get("id") if cinfo and cinfo.get("id") else s)
+        return cid, dbf_id, cinfo
+
+    @staticmethod
+    def _build_key_cards(
+        resolved_cards: List[Dict[str, Any]],
+        card_infos_by_id: Dict[str, Dict[str, Any]],
+        hero_class: str,
+    ) -> List[Dict[str, Any]]:
+        collectible_cards = []
+        for c in resolved_cards:
+            info = card_infos_by_id.get(c["card_id"]) or {}
+            if not info.get("collectible"):
+                continue
+            rar = str(c.get("rarity") or "COMMON").upper()
+            c_cls = str(info.get("cardClass") or "NEUTRAL").upper()
+            collectible_cards.append((
+                rar != "LEGENDARY",
+                c_cls != hero_class,
+                rar != "EPIC",
+                -int(c.get("cost") or 0),
+                str(c.get("name") or ""),
+                c,
+            ))
+        collectible_cards.sort(key=lambda x: x[:5])
+        return [
+            {
+                "card_id": item[5]["card_id"],
+                "name": item[5]["name"],
+                "cost": item[5]["cost"],
+                "rarity": item[5]["rarity"],
+            }
+            for item in collectible_cards[:5]
+        ]
+
+    @staticmethod
+    def _infer_deck_name(
+        hero_class: str,
+        resolved_cards: List[Dict[str, Any]],
+        card_infos_by_id: Dict[str, Dict[str, Any]],
+        fallback_predictor,
+        game_format: str,
+        raw_name: str = "",
+    ) -> str:
+        rn = str(raw_name or "").strip()
+        if rn and not rn.lower().startswith("community "):
+            return format_archetype_name(rn)
+
+        cls_display = CLASS_DISPLAY.get(hero_class, hero_class.title())
+        dup_count = sum(1 for c in resolved_cards if int(c.get("count", 1) or 1) > 1)
+
+        if fallback_predictor and hasattr(fallback_predictor, "predict"):
+            try:
+                pred = fallback_predictor.predict(
+                    hero_class,
+                    [c["card_id"] for c in resolved_cards],
+                    game_format=game_format.upper(),
+                )
+                pname = str((pred or {}).get("predicted_name") or "").strip()
+                prate = float((pred or {}).get("match_rate") or 0.0)
+                low = pname.lower()
+                invalid = any(
+                    bad in low
+                    for bad in ("tespit ediliyor", "detecting", "analyzing", "unknown", "bilinmeyen")
+                )
+                highlander_mismatch = ("highlander" in low or "reno" in low) and dup_count > 1
+                if pname and prate >= 40.0 and not invalid and not highlander_mismatch:
+                    return pname
+            except Exception:
+                pass
+
+        # Named build-around themes
+        theme_rules = [
+            ("C'Thun", ("c'thun", "cthun")),
+            ("N'Zoth", ("n'zoth", "nzoth")),
+            ("Yogg", ("yogg",)),
+            ("Starship", ("starship",)),
+            ("Imbue", ("imbue",)),
+            ("Jade", ("jade", "lotus")),
+        ]
+        for theme_name, keywords in theme_rules:
+            match_cnt = 0
+            has_leg = False
+            for c in resolved_cards:
+                info = card_infos_by_id.get(c["card_id"]) or {}
+                txt = f"{c.get('name', '')} {info.get('text', '')}".lower()
+                if any(kw in txt for kw in keywords):
+                    match_cnt += 1
+                    if str(c.get("rarity") or "").upper() == "LEGENDARY":
+                        has_leg = True
+            if match_cnt >= 2 or has_leg:
+                return f"{theme_name} {cls_display}"
+
+        # Quest check
+        for c in resolved_cards:
+            info = card_infos_by_id.get(c["card_id"]) or {}
+            if not info.get("collectible"):
+                continue
+            if str(c.get("rarity") or "").upper() == "LEGENDARY" and str(info.get("type") or "").upper() == "SPELL":
+                mechs = [str(m).upper() for m in (info.get("mechanics") or [])]
+                if "QUEST" in mechs or "quest" in str(c.get("name") or "").lower():
+                    return f"Quest {cls_display}"
+
+        # Heavy spell check
+        spell_copies = sum(
+            int(c.get("count", 1) or 1)
+            for c in resolved_cards
+            if str((card_infos_by_id.get(c["card_id"]) or {}).get("type") or "").upper() == "SPELL"
+        )
+        if spell_copies >= 20:
+            return f"Spell {cls_display}"
+
+        # Tribal check (6+ copies sharing a race)
+        race_counts: Dict[str, int] = {}
+        for c in resolved_cards:
+            info = card_infos_by_id.get(c["card_id"]) or {}
+            races = list(info.get("races") or ([] if not info.get("race") else [info["race"]]))
+            for r in races:
+                ru = str(r).upper()
+                if ru and ru not in ("ALL", "INVALID"):
+                    race_counts[ru] = race_counts.get(ru, 0) + int(c.get("count", 1) or 1)
+        if race_counts:
+            top_race, top_cnt = max(race_counts.items(), key=lambda x: x[1])
+            if top_cnt >= 6:
+                return f"{top_race.title()} {cls_display}"
+
+        # Class-specific collectible Legendary
+        class_legs = []
+        for c in resolved_cards:
+            info = card_infos_by_id.get(c["card_id"]) or {}
+            if (
+                info.get("collectible")
+                and str(c.get("rarity") or "").upper() == "LEGENDARY"
+                and str(info.get("cardClass") or "").upper() == hero_class
+            ):
+                class_legs.append((int(c.get("cost") or 0), str(c.get("name") or "")))
+        if class_legs:
+            class_legs.sort(key=lambda x: (-x[0], x[1]))
+            short_leg = class_legs[0][1].split(",")[0].strip()
+            if short_leg:
+                return f"{short_leg} {cls_display}"
+
+        if dup_count == 0 and sum(int(c.get("count", 1) or 1) for c in resolved_cards) >= 28:
+            return f"Highlander {cls_display}"
+
+        total_copies = sum(int(c.get("count", 1) or 1) for c in resolved_cards) or 1
+        avg_cost = sum(int(c.get("cost") or 0) * int(c.get("count", 1) or 1) for c in resolved_cards) / total_copies
+        if avg_cost <= 2.7:
+            return f"Aggro {cls_display}"
+        if avg_cost >= 4.2:
+            return f"Control {cls_display}"
+        return f"Midrange {cls_display}"
 
     def get_live_meta(
         self,
@@ -98,42 +314,79 @@ class LiveMetaClient:
         q_norm = str(search_query or "").strip().lower()
         lim = max(1, min(120, int(limit or 60)))
 
-        if not fallback_predictor:
-            return {
-                "source": "topstone_local",
-                "format": fmt,
-                "rank": rk,
-                "time_period": tp,
-                "data_points": 0,
-                "last_updated": "",
-                "total_matching": 0,
-                "decks": [],
-            }
-
-        if force_refresh and hasattr(fallback_predictor, "sync_remote_meta_async"):
+        if force_refresh and fallback_predictor and hasattr(fallback_predictor, "sync_remote_meta_async"):
             try:
                 fallback_predictor.sync_remote_meta_async(max_age_hours=0.0)
             except Exception:
                 pass
 
-        fb = fallback_predictor.get_meta_explorer_data(game_format=fmt.upper())
+        community_data = self._fetch_community_meta(fmt, force_refresh=force_refresh)
+        community_decks = (community_data or {}).get("decks") or []
+        community_by_sig: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+        community_by_cards: Dict[tuple, Tuple[int, Dict[str, Any]]] = {}
+        matched_community_ids = set()
+        for idx, cd in enumerate(community_decks):
+            if not isinstance(cd, dict):
+                continue
+            cd_cls = str(cd.get("hero_class", "")).upper()
+            cd_sig = str(cd.get("deck_signature", "")).strip()
+            if cd_cls and cd_sig:
+                community_by_sig[f"{cd_cls}:{cd_sig}"] = (idx, cd)
+            cd_cards = cd.get("cards") or {}
+            if isinstance(cd_cards, dict) and cd_cards:
+                resolved_keys = []
+                for raw_k, cnt in cd_cards.items():
+                    if not cnt:
+                        continue
+                    cid, _, _ = self._resolve_card_entry(raw_k)
+                    if cid:
+                        resolved_keys.append((cid, int(cnt)))
+                if resolved_keys:
+                    community_by_cards[(cd_cls, tuple(sorted(resolved_keys)))] = (idx, cd)
+
+        fb = fallback_predictor.get_meta_explorer_data(game_format=fmt.upper()) if fallback_predictor else {"tier_list": []}
+        min_g = int(min_games or 0)
+        now_ts = time.time()
+        tp_max_age = {"past-3": 3 * 86400, "past-7": 7 * 86400, "past-20": 20 * 86400}.get(tp)
         decks: List[Dict[str, Any]] = []
+
+        # 1. Curated entries (only complete playable decks with >= 28 cards and a deckcode)
         for a in fb.get("tier_list", []):
+            if int(a.get("total_cards", 0) or 0) < 28 or not str(a.get("deckcode", "") or "").strip():
+                continue
             p_cls = str(a.get("hero_class", "NEUTRAL")).upper()
             if cls_filter != "ALL" and p_cls != cls_filter:
                 continue
-            wr_val = float(a.get("winrate_num", 50.0) or 50.0)
-            if wr_val < min_wr:
-                continue
-            name = a.get("name", "Archetype")
+
             cards_list = a.get("cards") or []
+            cmap = {c["card_id"]: c["count"] for c in cards_list if c.get("card_id")}
+
+            total_games = 0
+            total_wins = 0
+            wr_val = float(a.get("winrate_num", 50.0) or 50.0)
+
+            sig_key = f"{p_cls}:{a.get('deck_signature', '')}".strip()
+            cards_key = (p_cls, tuple(sorted((str(k), int(v)) for k, v in cmap.items() if v)))
+            match = community_by_sig.get(sig_key) or community_by_cards.get(cards_key)
+            if match:
+                m_idx, m_cd = match
+                matched_community_ids.add(m_idx)
+                total_games = int(m_cd.get("games", 0) or 0)
+                total_wins = int(m_cd.get("wins", 0) or 0)
+                if total_games > 0:
+                    wr_val = float(m_cd.get("winrate", wr_val) or wr_val)
+
+            if total_games < min_g or wr_val < min_wr:
+                continue
+
+            name = a.get("name", "Archetype")
             if q_norm:
-                match_name = q_norm in name.lower() or q_norm in p_cls.lower()
+                cls_disp = CLASS_DISPLAY.get(p_cls, p_cls).lower()
+                match_name = q_norm in name.lower() or q_norm in p_cls.lower() or q_norm in cls_disp
                 match_card = any(q_norm in str(c.get("name", "")).lower() for c in cards_list)
                 if not match_name and not match_card:
                     continue
 
-            cmap = {c["card_id"]: c["count"] for c in cards_list if c.get("card_id")}
             dust_info = (
                 collection_mgr.quick_deck_dust(cmap)
                 if collection_mgr and hasattr(collection_mgr, "quick_deck_dust")
@@ -149,6 +402,24 @@ class LiveMetaClient:
             if max_d >= 0 and dust_info["missing_dust"] > max_d:
                 continue
 
+            enriched_cards = []
+            for c in cards_list:
+                cid = c.get("card_id", "")
+                cnt = int(c.get("count", 1) or 1)
+                owned_cnt = collection_mgr.get_owned_count(cid) if collection_mgr and hasattr(collection_mgr, "get_owned_count") else cnt
+                enriched_cards.append({**c, "missing": max(0, cnt - owned_cnt)})
+
+            sig_cards = []
+            for kc in (a.get("signature_cards") or [])[:5]:
+                kcid = kc.get("card_id", "")
+                kinfo = self.card_db.get_by_id(kcid) if self.card_db and kcid else None
+                sig_cards.append({
+                    "card_id": kcid,
+                    "name": kc.get("name", kcid),
+                    "cost": int(kc.get("cost", 0) or 0),
+                    "rarity": str((kinfo or {}).get("rarity") or kc.get("rarity") or "COMMON").upper(),
+                })
+
             decks.append({
                 "name": name,
                 "hero_class": p_cls,
@@ -156,31 +427,170 @@ class LiveMetaClient:
                 "rank": rk,
                 "time_period": tp,
                 "winrate": round(wr_val, 1),
-                "total_games": 0,
-                "total_wins": 0,
+                "total_games": total_games,
+                "total_wins": total_wins,
                 "deckstring": a.get("deckcode", ""),
-                "key_cards": a.get("signature_cards", [])[:5],
-                "cards": cards_list,
+                "key_cards": sig_cards,
+                "cards": enriched_cards,
+                **dust_info,
+            })
+
+        # 2. Live community decks from Cloudflare KV
+        for idx, cd in enumerate(community_decks):
+            if idx in matched_community_ids or not isinstance(cd, dict):
+                continue
+            p_cls = str(cd.get("hero_class", "NEUTRAL")).upper()
+            if cls_filter != "ALL" and p_cls != cls_filter:
+                continue
+            if tp_max_age is not None:
+                lu = int(cd.get("last_updated", 0) or 0)
+                if lu > 0 and (now_ts - lu) > tp_max_age:
+                    continue
+
+            total_games = int(cd.get("games", 0) or 0)
+            total_wins = int(cd.get("wins", 0) or 0)
+            if total_games < min_g:
+                continue
+            wr_val = float(cd.get("winrate", 50.0) or 50.0)
+            if wr_val < min_wr:
+                continue
+
+            cmap: Dict[str, int] = {}
+            dbf_map: Dict[int, int] = {}
+            card_infos_by_id: Dict[str, Dict[str, Any]] = {}
+            resolved_cards: List[Dict[str, Any]] = []
+            total_cards_cnt = 0
+
+            for raw_k, raw_cnt in (cd.get("cards") or {}).items():
+                cnt = int(raw_cnt or 0)
+                if cnt <= 0:
+                    continue
+                cid, dbf_id, cinfo = self._resolve_card_entry(raw_k)
+                if not cid:
+                    continue
+                total_cards_cnt += cnt
+                cmap[cid] = cmap.get(cid, 0) + cnt
+                if dbf_id is not None:
+                    dbf_map[dbf_id] = dbf_map.get(dbf_id, 0) + cnt
+                if cinfo:
+                    card_infos_by_id[cid] = cinfo
+
+                rar = str((cinfo or {}).get("rarity") or "FREE").upper()
+                cost = int((cinfo or {}).get("cost") or 0)
+                cname = str((cinfo or {}).get("name") or cid)
+                uncraft = (
+                    collection_mgr._is_uncraftable(cinfo)
+                    if collection_mgr and hasattr(collection_mgr, "_is_uncraftable")
+                    else False
+                )
+                if uncraft or not collection_mgr:
+                    missing_cnt = 0
+                else:
+                    owned_cnt = collection_mgr.get_owned_count(cid)
+                    missing_cnt = max(0, cnt - owned_cnt)
+
+                resolved_cards.append({
+                    "card_id": cid,
+                    "name": cname,
+                    "cost": cost,
+                    "rarity": rar,
+                    "count": cnt,
+                    "missing": missing_cnt,
+                })
+
+            if total_cards_cnt < 28:
+                continue
+
+            resolved_cards.sort(key=lambda x: (x["cost"], x["name"]))
+            name = self._infer_deck_name(
+                p_cls,
+                resolved_cards,
+                card_infos_by_id,
+                fallback_predictor,
+                fmt,
+                raw_name=str(cd.get("name") or ""),
+            )
+
+            if q_norm:
+                cls_disp = CLASS_DISPLAY.get(p_cls, p_cls).lower()
+                match_name = q_norm in name.lower() or q_norm in p_cls.lower() or q_norm in cls_disp
+                match_card = any(q_norm in str(c.get("name", "")).lower() for c in resolved_cards)
+                if not match_name and not match_card:
+                    continue
+
+            dust_info = (
+                collection_mgr.quick_deck_dust(cmap)
+                if collection_mgr and hasattr(collection_mgr, "quick_deck_dust")
+                else {
+                    "total_dust": 0,
+                    "missing_dust": 0,
+                    "missing_cards": 0,
+                    "owned_cards": sum(cmap.values()),
+                    "total_cards": sum(cmap.values()),
+                    "completeness_pct": 100.0,
+                }
+            )
+            if max_d >= 0 and dust_info["missing_dust"] > max_d:
+                continue
+
+            deckstring = ""
+            if dbf_map:
+                try:
+                    hero_dbf = DEFAULT_HERO_DBFID.get(p_cls, 637)
+                    fmt_id = FORMAT_BY_NAME.get(fmt, 2)
+                    deckstring = encode_deckstring(dbf_map, hero_dbf, fmt_id)
+                except Exception:
+                    deckstring = ""
+
+            key_cards = self._build_key_cards(resolved_cards, card_infos_by_id, p_cls)
+
+            decks.append({
+                "name": name,
+                "hero_class": p_cls,
+                "format": fmt.upper(),
+                "rank": rk,
+                "time_period": tp,
+                "winrate": round(wr_val, 1),
+                "total_games": total_games,
+                "total_wins": total_wins,
+                "deckstring": deckstring,
+                "key_cards": key_cards,
+                "cards": resolved_cards,
                 **dust_info,
             })
 
         sb = str(sort_by or "winrate").lower()
-        if sb == "dust":
-            decks.sort(key=lambda x: (x["missing_dust"], -x["winrate"]))
+        if sb == "games":
+            decks.sort(key=lambda x: (-x["total_games"], -x["winrate"], x["name"]))
+        elif sb == "dust":
+            decks.sort(key=lambda x: (x["missing_dust"], -x["winrate"], -x["total_games"]))
         elif sb == "completeness":
             decks.sort(key=lambda x: (-x["completeness_pct"], x["missing_dust"], -x["winrate"]))
         elif sb == "total_dust":
-            decks.sort(key=lambda x: (x["total_dust"], -x["winrate"]))
+            decks.sort(key=lambda x: (x["total_dust"], -x["winrate"], -x["total_games"]))
         else:
-            decks.sort(key=lambda x: (-x["winrate"], x["name"]))
+            decks.sort(key=lambda x: (-x["winrate"], -x["total_games"], x["name"]))
 
+        total_games_points = sum(int(d.get("total_games", 0) or 0) for d in decks)
+        raw_upd = (community_data or {}).get("updated_at") or fb.get("last_updated", "")
+        last_upd = ""
+        if isinstance(raw_upd, (int, float)) and raw_upd > 0:
+            last_upd = datetime.fromtimestamp(int(raw_upd), tz=timezone.utc).isoformat()
+        elif isinstance(raw_upd, str) and raw_upd.strip():
+            s_upd = raw_upd.strip()
+            if s_upd.isdigit() and int(s_upd) > 0:
+                last_upd = datetime.fromtimestamp(int(s_upd), tz=timezone.utc).isoformat()
+            else:
+                last_upd = s_upd
+
+        source_label = "topstone_community_kv" if community_data is not None else "topstone_offline"
         return {
-            "source": "topstone_curated",
+            "source": source_label,
             "format": fmt,
             "rank": rk,
             "time_period": tp,
-            "data_points": len(decks),
-            "last_updated": str(fb.get("last_updated", "") or ""),
+            "data_points": total_games_points,
+            "last_updated": last_upd,
             "total_matching": len(decks),
             "decks": decks[:lim],
         }

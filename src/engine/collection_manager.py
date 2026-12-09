@@ -257,6 +257,8 @@ class CollectionManager:
     def _is_uncraftable(cinfo: Optional[Dict[str, Any]]) -> bool:
         if not cinfo:
             return False
+        if not cinfo.get("collectible"):
+            return True
         cset = str(cinfo.get("set", "") or "").upper()
         rarity = str(cinfo.get("rarity", "") or "").upper()
         return rarity == "FREE" or cset in ("CORE", "LEGACY", "VANILLA", "BASIC", "EVENT")
@@ -330,7 +332,7 @@ class CollectionManager:
         with self.lock:
             owned_dict = self._store.get("owned", {})
             for raw_k, req_cnt in (cards_map or {}).items():
-                cid = str(raw_k or "").strip()
+                cid = self._norm_key(raw_k)
                 if not cid:
                     continue
                 req = max(1, int(req_cnt or 1))
