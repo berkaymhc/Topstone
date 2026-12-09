@@ -96,6 +96,8 @@ class GameState:
             
             self.mulligan_active = False
             self.mulligan_cards: List[str] = []
+            self.mulligan_offered_cards: List[str] = []
+            self.mulligan_kept_cards: List[str] = []
             self.has_coin = False
             self.discover_active = False
             self.discover_cards: List[str] = []
@@ -293,6 +295,8 @@ class GameState:
             self.turn_start_time = 0.0
             self.mulligan_active = False
             self.mulligan_cards.clear()
+            self.mulligan_offered_cards.clear()
+            self.mulligan_kept_cards.clear()
             self.has_coin = False
             self.discover_active = False
             self.discover_cards.clear()
@@ -1724,8 +1728,11 @@ class GameState:
                 self.opponent_dead_minions.clear()
                 self.opponent_spells_cast.clear()
 
-            if self.initial_deck and hasattr(self, "mulligan_advisor") and hasattr(self.mulligan_advisor, "sync_live_mulligan_async"):
-                self.mulligan_advisor.sync_live_mulligan_async(
+            if self.initial_deck and hasattr(self, "mulligan_advisor") and self.mulligan_advisor:
+                if hasattr(self.mulligan_advisor, "set_active_deck"):
+                    self.mulligan_advisor.set_active_deck(self.deck_signature or self.deck_name)
+                if hasattr(self.mulligan_advisor, "sync_live_mulligan_async"):
+                    self.mulligan_advisor.sync_live_mulligan_async(
                     dict(self.initial_deck),
                     game_format=self.game_format,
                     deckstring=self.deckstring,
@@ -1785,6 +1792,17 @@ class GameState:
                 play_order="COIN" if getattr(self, "has_coin", False) else "FIRST",
                 timestamp=_bf_ts,
             )
+            try:
+                if hasattr(self, "mulligan_advisor") and self.mulligan_advisor and self.mulligan_offered_cards:
+                    self.mulligan_advisor.record_match_mulligan(
+                        self.deck_signature or self.deck_name,
+                        self.mulligan_offered_cards,
+                        self.mulligan_kept_cards,
+                        is_win=(result.upper() in ("WON", "WIN")),
+                        opp_class=o_cls,
+                    )
+            except Exception:
+                pass
             try:
                 if hasattr(self, "secret_tracker") and self.secret_tracker:
                     self.secret_tracker.reset()

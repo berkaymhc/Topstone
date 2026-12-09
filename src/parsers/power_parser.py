@@ -507,6 +507,25 @@ class PowerParser:
                         print(f"[AutoDeck] Kahraman sınıfı ({friendly_class}) ile deste uyuşmazlığı giderildi: {d['name']}")
                         return
 
+    def _snapshot_mulligan_if_needed(self, force_refresh: bool = False) -> None:
+        """Captures offered vs. kept opening-hand cards right as Mulligan completes."""
+        if (force_refresh or not self.state.mulligan_offered_cards) and getattr(self, "mulligan_ordered_eids", None):
+            offered: List[str] = []
+            kept: List[str] = []
+            for meid in self.mulligan_ordered_eids:
+                ment = self.entities.get(meid)
+                if not ment:
+                    continue
+                mcid = ment.get("card_id", "")
+                if not mcid or mcid == "GAME_005":
+                    continue
+                offered.append(mcid)
+                if ment.get("zone") == "HAND":
+                    kept.append(mcid)
+            if offered:
+                self.state.mulligan_offered_cards = offered
+                self.state.mulligan_kept_cards = kept
+
     def _sync_friendly_hand_now(self):
         valid = {
             eid for eid, e in self.entities.items()
@@ -2172,6 +2191,7 @@ class PowerParser:
                 # Her tur yalnızca bir defa (ilk MAIN_ACTION) zamanlayıcıyı başlatır, animasyon tekrarlarında sıfırlanmaz!
                 if val == "MAIN_ACTION" and (estr == "GameEntity" or eid == 1 or not estr):
                     self.state.mulligan_active = False
+                    self._snapshot_mulligan_if_needed()
                     self.in_mulligan_choices = False
                     turn_key = (self.state.turn, self.state.active_player_id)
                     if getattr(self, "_last_timer_turn_key", None) != turn_key:
@@ -2201,6 +2221,8 @@ class PowerParser:
                     self.state.turn = int(val)
                     if self.state.turn >= 2:
                         self.state.mulligan_active = False
+                        if self.state.turn == 2:
+                            self._snapshot_mulligan_if_needed(force_refresh=True)
                         self.in_mulligan_choices = False
                     # Yeni tur başladığında harcanan manayı ve geçici kristalleri sıfırla
                     self.state.update_mana(used=0, temp=0)
@@ -2272,6 +2294,7 @@ class PowerParser:
                     self.state.notify()
                 elif val in ("DEALING", "DONE") and is_friendly_player:
                     self.state.mulligan_active = False
+                    self._snapshot_mulligan_if_needed()
                     self.in_mulligan_choices = False
                     if val == "DONE":
                         # Mulligan kesinleşti: başlangıç elindeki kartlar desteden düşülür
