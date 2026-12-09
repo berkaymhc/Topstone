@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ import tempfile
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT_DIR)
 
-from src.utils.updater import APP_VERSION, DEFAULT_GITHUB_REPO
+from src.utils.updater import APP_VERSION, CHECKSUMS_ASSET, DEFAULT_GITHUB_REPO
 
 
 def run(cmd, cwd=None):
@@ -43,6 +44,17 @@ def main():
         if not os.path.exists(p):
             raise FileNotFoundError(f"Expected build output missing: {p}")
 
+    # SHA-256 checksums: the in-app updater refuses to run any asset that is not listed here.
+    sums_path = os.path.join(ROOT_DIR, "dist", CHECKSUMS_ASSET)
+    with open(sums_path, "w", encoding="utf-8", newline="\n") as sf:
+        for p in (setup_exe, portable_zip):
+            h = hashlib.sha256()
+            with open(p, "rb") as bf:
+                for chunk in iter(lambda: bf.read(1024 * 1024), b""):
+                    h.update(chunk)
+            sf.write(f"{h.hexdigest()}  {os.path.basename(p)}\n")
+            print(f"[SHA256] {h.hexdigest()}  {os.path.basename(p)}")
+
     gh = find_gh()
 
     # Sync public data/meta_archetypes.json & logo to releases repo (no source code!)
@@ -62,7 +74,7 @@ def main():
             run(["git", "commit", "-m", f"chore(data): sync meta archetypes and assets for {tag}"], cwd=td)
             run(["git", "push", "origin", "main"], cwd=td)
 
-    rel_cmd = [gh, "release", "create", tag, setup_exe, portable_zip, "--repo", args.repo, "--title", f"Topstone {tag}"]
+    rel_cmd = [gh, "release", "create", tag, setup_exe, portable_zip, sums_path, "--repo", args.repo, "--title", f"Topstone {tag}"]
     if args.notes_file and os.path.exists(args.notes_file):
         rel_cmd += ["--notes-file", args.notes_file]
     else:

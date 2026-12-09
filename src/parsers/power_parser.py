@@ -1,7 +1,6 @@
 import re
 import time
 from typing import Optional, Dict, Any, Set, List
-from src.cards.deckstrings import parse_deckstring
 
 START_OF_GAME_CARD_IDS = {
     "REV_018", "REV_784", "REV_785", "CORE_REV_018",  # Prince Renathal
@@ -69,6 +68,7 @@ class PowerParser:
         self.block_source_stack: Dict[str, List[Dict[str, Any]]] = {"GS": [], "PTL": []}
         self.shatter_groups: Dict[int, set] = {}
         self.pending_shatter_combined_eid: Dict[str, Optional[int]] = {"GS": None, "PTL": None}
+        self.mulligan_deck_finalized: bool = False
 
     def _extract_id(self, entity_str: str) -> Optional[int]:
         s = entity_str.strip()
@@ -141,7 +141,7 @@ class PowerParser:
             }
         return self.entities[eid]
 
-    def _mark_card_drawn(self, eid: Optional[int], card_id: str):
+    def _mark_card_drawn(self, eid: Optional[int], card_id: str, counts_as_draw: bool = True):
         """Oyuncunun destesinden kart çekildiğinde desteden düşer. Her varlık kimliği (eid) yalnızca 1 kez düşülebilir."""
         if not card_id:
             return
@@ -151,12 +151,13 @@ class PowerParser:
             self.seen_friendly_draw_entities.add(eid)
         self.seen_friendly_cards.add(card_id) if hasattr(self, "seen_friendly_cards") else None
         self.state.card_drawn_by_friendly(card_id)
-        if hasattr(self.state, "quests_mgr"):
-            self.state.quests_mgr.on_card_drawn(1, is_friendly=True)
-        if not self.state.mulligan_active and self.state.turn > 0:
-            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
-            cname = cinfo.get("name", card_id) if cinfo else card_id
-            self._record_replay("draw", f"Drew {cname}", actor="friendly", card_id=card_id)
+        if counts_as_draw:
+            if hasattr(self.state, "quests_mgr"):
+                self.state.quests_mgr.on_card_drawn(1, is_friendly=True)
+            if not self.state.mulligan_active and self.state.turn > 0:
+                cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+                cname = cinfo.get("name", card_id) if cinfo else card_id
+                self._record_replay("draw", f"Drew {cname}", actor="friendly", card_id=card_id)
 
     def _get_weapon_info(self, eid: Optional[int]) -> Optional[Dict[str, Any]]:
         if not eid or eid not in self.entities:
@@ -754,6 +755,7 @@ class PowerParser:
             self.opponent_coin_eid = None
             self.shatter_groups.clear()
             self.pending_shatter_combined_eid = {"GS": None, "PTL": None}
+            self.mulligan_deck_finalized = False
             if hasattr(self, "mulligan_ordered_eids"):
                 self.mulligan_ordered_eids.clear()
             self.player_timeouts.clear()
@@ -1247,6 +1249,8 @@ class PowerParser:
                             )
                             self.state.notify()
                 elif stag == "ZONE":
+                    if "PowerTaskList." in line:
+                        return
                     old_zone = ent.get("zone")
                     ent["zone"] = sval
                     ctrl = ent.get("controller") or self.current_player_pid
@@ -1300,6 +1304,15 @@ class PowerParser:
                         elif old_zone == "HAND" and sval != "HAND":
                             self.state.friendly_card_removed_from_hand(self.current_entity_id, sval, cid_val)
                             self._sync_friendly_hand_now()
+                        elif old_zone == "DECK" and sval != "DECK":
+                            if cid_val and (not self.state.mulligan_active or sval in ("SETASIDE", "REMOVEDFROMGAME")):
+                                self._mark_card_drawn(
+                                    self.current_entity_id,
+                                    cid_val,
+                                    counts_as_draw=(sval not in ("SETASIDE", "REMOVEDFROMGAME")),
+                                )
+                                if sval == "GRAVEYARD" and not self.state.mulligan_active:
+                                    self.state.record_overdrawn_card(cid_val, is_friendly=True, name=ent.get("name", ""))
                     elif ctrl == self.state.opponent_id:
                         if sval == "HAND" and old_zone != "HAND":
                             is_created = self._is_opponent_card_created(ent, old_zone, cid_val)
@@ -1757,7 +1770,7 @@ class PowerParser:
                 self.state.notify()
 
             # Oyuncu kart çektiğinde veya başlangıç kartı açığa çıktığında (Friendly)
-            if plr == self.state.friendly_id and cid and is_real_card:
+            if plr == self.state.friendly_id and cid and is_real_card and "PowerTaskList." not in line:
                 old_zone = ent.get("zone", "") if eid else ""
                 m_zone = re.search(r'\bzone=(\w+)\b', estr)
                 if m_zone:
@@ -1910,7 +1923,7 @@ class PowerParser:
             return
 
         # 6.5 HIDE_ENTITY (Mulligan, Tradeable, Typhoon veya desteye dönen kartlar)
-        if "HIDE_ENTITY" in line:
+        if "HIDE_ENTITY" in line and "PowerTaskList." not in line:
             m_hid_eid = re.search(r'\bid=(\d+)\b', line)
             m_hid_zone = re.search(r'tag=ZONE\s+value=(\w+)', line)
             if m_hid_eid:
@@ -2296,8 +2309,9 @@ class PowerParser:
                     self.state.mulligan_active = False
                     self._snapshot_mulligan_if_needed()
                     self.in_mulligan_choices = False
-                    if val == "DONE":
-                        # Mulligan kesinleşti: başlangıç elindeki kartlar desteden düşülür
+                    if val == "DONE" and "PowerTaskList." not in line and not self.mulligan_deck_finalized:
+                        self.mulligan_deck_finalized = True
+                        # Mulligan kesinleşti: başlangıç elindeki ve Start of Game ile SETASIDE/REMOVEDFROMGAME olan kartlar desteden düşülür
                         if self.state.initial_deck:
                             self.state.remaining_deck = dict(self.state.initial_deck)
                             for hc in self.state.player_hand_cards:
@@ -2309,6 +2323,19 @@ class PowerParser:
                                     if eid_h:
                                         self.seen_friendly_draw_entities.add(eid_h)
                                     self.state.card_drawn_by_friendly(cid_h)
+                            # remaining_deck was just rebuilt from initial_deck, so set-aside deck cards must be
+                            # subtracted again here: _mark_card_drawn already saw these entities during the
+                            # mulligan and would skip them, but its earlier subtraction was wiped by the rebuild.
+                            for e_id, e_obj in list(self.entities.items()):
+                                if e_obj.get("controller") == self.state.friendly_id and e_obj.get("zone") in ("SETASIDE", "REMOVEDFROMGAME"):
+                                    e_cid = e_obj.get("card_id", "")
+                                    if e_cid and not e_cid.startswith("HERO_") and "COIN" not in e_cid.upper():
+                                        if e_cid in self.state.initial_deck or ("CORE_" + e_cid) in self.state.initial_deck or e_cid.replace("CORE_", "") in self.state.initial_deck:
+                                            # Only entities that actually left the DECK zone (tracked in
+                                            # seen_friendly_draw_entities); created copies are skipped.
+                                            if e_id not in self.seen_friendly_draw_entities:
+                                                continue
+                                            self.state.card_drawn_by_friendly(e_cid)
                     self.state.notify()
 
             # WAS_DISCOVER_OPTION tag takibi
@@ -2393,7 +2420,7 @@ class PowerParser:
                     pass
 
             # ZONE Değişimi
-            elif tag == "ZONE" and ent:
+            elif tag == "ZONE" and ent and "PowerTaskList." not in line:
                 old_zone = ent.get("zone")
                 ent["zone"] = val
                 ctrl = ent.get("controller") or self._extract_player(estr)
@@ -2414,11 +2441,11 @@ class PowerParser:
 
                 # Oyuncu elindeki ve destesindeki kart takibi (Firestone Deck Tracker)
                 if ctrl == self.state.friendly_id:
-                    # Kart DECK bölgesinden ayrıldıysa (Elden çekildi, mezara yakıldı/milled, tahtaya çağrıldı veya secret oldu)
-                    if old_zone == "DECK" and val != "DECK" and not self.state.mulligan_active:
+                    # Kart DECK bölgesinden ayrıldıysa (Elden çekildi, mezara yakıldı/milled, tahtaya çağrıldı, secret oldu veya Start of Game ile SETASIDE oldu)
+                    if old_zone == "DECK" and val != "DECK" and (not self.state.mulligan_active or val in ("SETASIDE", "REMOVEDFROMGAME")):
                         if cid:
-                            self._mark_card_drawn(eid, cid)
-                        if val == "GRAVEYARD" and cid:
+                            self._mark_card_drawn(eid, cid, counts_as_draw=(val not in ("SETASIDE", "REMOVEDFROMGAME")))
+                        if val == "GRAVEYARD" and cid and not self.state.mulligan_active:
                             self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
 
                     if val == "HAND" and old_zone != "HAND":

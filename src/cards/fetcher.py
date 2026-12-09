@@ -8,6 +8,7 @@ from typing import Dict, Any, Optional
 
 from src.utils.i18n import get_card_db_locale, t
 from src.utils.paths import get_data_dir, get_writable_data_path
+from src.utils.atomic_io import atomic_write_text
 
 DEFAULT_URL = "https://api.hearthstonejson.com/v1/latest/{locale}/cards.json"
 
@@ -82,9 +83,9 @@ class CardDatabase:
         print(t("console.carddb_downloading", locale=self.locale, url=url))
         with urllib.request.urlopen(req, timeout=30) as response:
             content = response.read().decode("utf-8")
-            with open(self.cache_file, "w", encoding="utf-8") as f:
-                f.write(content)
-        self._index(json.loads(content))
+            parsed = json.loads(content)  # validate before replacing the cached copy
+            atomic_write_text(self.cache_file, content)
+        self._index(parsed)
         print(t("console.carddb_cached", count=len(self.cards_by_dbfid), locale=self.locale))
 
     def refresh_in_background_if_stale(self, max_age_hours: float = 24.0, force: bool = False, on_updated=None) -> bool:

@@ -1,8 +1,10 @@
 import os
-import json
 import time
+import functools
 import hashlib
+import threading
 from typing import Dict, Any, List, Optional, Tuple, Union
+from src.utils.atomic_io import atomic_write_json, load_json_safe
 
 def compute_deck_signature(cards: Union[Dict[Any, int], List[Any]], card_db=None) -> str:
     """
@@ -41,6 +43,17 @@ def compute_deck_signature(cards: Union[Dict[Any, int], List[Any]], card_db=None
     return f"dck_{sig_hash}"
 
 
+
+def _locked(method):
+    """Serializes access to self.stats: the log watcher thread records matches while the web
+    server thread builds analytics from the same dicts (RuntimeError: dict changed size...)."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class StatsManager:
     """
     Firestone ve HDT stili İçerik Bazlı Gerçek Maç İstatistikleri ve Deste Kazanma Oranı (Winrate) Takipçisi.
@@ -57,19 +70,16 @@ class StatsManager:
         self.card_db = card_db
         self.logs_dir = logs_dir or detect_hearthstone_logs_path()
         os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
+        self._lock = threading.RLock()
         self.stats: Dict[str, Any] = self._load()
         self._rivalry_cache: Dict[str, Optional[Dict[str, Any]]] = {}
         self._migrate_and_link_decks()
 
     def _load(self) -> Dict[str, Any]:
-        if os.path.exists(self.data_file):
-            try:
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    if isinstance(data, dict):
-                        return data
-            except Exception:
-                pass
+        # Corrupt files are quarantined (and .bak restored) instead of being silently replaced.
+        data = load_json_safe(self.data_file, lambda: None, expected_type=dict)
+        if isinstance(data, dict):
+            return data
         
         initial_data = {
             "deck_signatures": {},
@@ -81,12 +91,12 @@ class StatsManager:
         self._save(initial_data)
         return initial_data
 
+    @_locked
     def _save(self, data: Dict[str, Any] = None):
         if data is None:
             data = self.stats
         try:
-            with open(self.data_file, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            atomic_write_json(self.data_file, data, keep_backup=True, indent=2, ensure_ascii=False)
         except Exception:
             pass
 
@@ -199,6 +209,7 @@ class StatsManager:
 
         self._save()
 
+    @_locked
     def register_deck_alias(self, sig: str, deck_name: str, deck_id: str = ""):
         """Yeni bir deste ismi veya Deck ID geldiğinde mevcut imzaya bağlar."""
         if not sig:
@@ -298,6 +309,7 @@ class StatsManager:
             return "", ""
         return low, s
 
+    @_locked
     def get_opponent_note(self, opponent_name: str) -> str:
         key, _ = self._normalize_opponent_name(opponent_name)
         if not key:
@@ -305,6 +317,7 @@ class StatsManager:
         notes = self.stats.get("opponent_notes") or {}
         return str(notes.get(key, "") or "")
 
+    @_locked
     def set_opponent_note(self, opponent_name: str, note: str) -> Dict[str, Any]:
         key, disp = self._normalize_opponent_name(opponent_name)
         if not key:
@@ -319,6 +332,7 @@ class StatsManager:
         self._save()
         return {"opponent_name": disp, "note": clean}
 
+    @_locked
     def get_opponent_rivalry(self, opponent_name: str, replay_recorder=None) -> Optional[Dict[str, Any]]:
         """
         100% local rivalry lookup combining match_stats history + local replays + personal notes.
@@ -391,6 +405,7 @@ class StatsManager:
         self._rivalry_cache[key] = res
         return res
 
+    @_locked
     def get_rivals_summary(self, enriched_history: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Aggregates local Nemesis, Favorite Prey, Most Frequent Rival, and Top Rivals for /stats."""
         agg: Dict[str, Dict[str, Any]] = {}
@@ -452,6 +467,7 @@ class StatsManager:
             "top_rivals": rivals_list,
         }
 
+    @_locked
     def record_match(
         self, 
         deck_name: str, 
@@ -576,6 +592,7 @@ class StatsManager:
             
         self._save()
 
+    @_locked
     def get_stats(
         self, 
         deck_name: str, 
@@ -660,6 +677,7 @@ class StatsManager:
                 break
         return cur_streak, last_res, best_win
 
+    @_locked
     def get_analytics_summary(self, replay_recorder=None, deck_filter: str = "") -> Dict[str, Any]:
         """Builds structured personal winrate, matchup matrix, match history, and replay analytics."""
         deck_sigs = self.stats.get("deck_signatures", {}) or {}
@@ -949,6 +967,7 @@ class StatsManager:
             "rivals": self.get_rivals_summary(filtered_hist),
         }
 
+    @_locked
     def reset_all(self):
         """Tüm istatistikleri sıfırlar."""
         self.stats = {

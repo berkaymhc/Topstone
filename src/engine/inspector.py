@@ -4,7 +4,8 @@ import json
 import threading
 import ctypes
 from ctypes import wintypes
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
+from src.utils.atomic_io import atomic_write_json
 
 user32 = ctypes.windll.user32
 
@@ -265,8 +266,7 @@ class TopstoneInspector(threading.Thread):
         }
         
         try:
-            with open(self.diagnostics_file, "w", encoding="utf-8") as f:
-                json.dump(report, f, indent=2, ensure_ascii=False)
+            atomic_write_json(self.diagnostics_file, report, indent=2, ensure_ascii=False)
         except Exception:
             pass
             

@@ -1,9 +1,8 @@
-import os
 import time
 import ctypes
 from ctypes import wintypes
 import threading
-from typing import Optional, List, Dict, Any
+from typing import List, Dict, Any
 from src.engine.screen_ocr import ScreenDeckRecognizer
 
 user32 = ctypes.windll.user32

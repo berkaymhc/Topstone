@@ -51,3 +51,11 @@ dist/
 *.swp
 *.swo
 *~
+
+# Cloudflare Worker local secrets
+cloudflare-worker/.admin_token
+cloudflare-worker/.wrangler/
+.backup_pre_fixes/
+
+# Cloudflare Worker npm deps
+cloudflare-worker/node_modules/

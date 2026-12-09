@@ -146,14 +146,13 @@ def load_locale_from_config(config_path: Optional[str] = None) -> str:
         config_path = get_config_path()
     raw_loc = DEFAULT_LOCALE
     game_path = None
-    if os.path.exists(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-                raw_loc = cfg.get("locale", DEFAULT_LOCALE)
-                game_path = cfg.get("game_path")
-        except Exception:
-            pass
+    try:
+        from src.utils.config_store import read_config
+        cfg = read_config(config_path)
+        raw_loc = cfg.get("locale", DEFAULT_LOCALE) or DEFAULT_LOCALE
+        game_path = cfg.get("game_path")
+    except Exception:
+        pass
     return set_locale(raw_loc, game_path=game_path)
 
 

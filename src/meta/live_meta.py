@@ -89,15 +89,37 @@ class LiveMetaClient:
         self.card_db = card_db
         self.cache_dir = cache_dir
         self._community_cache: Dict[str, Dict[str, Any]] = {}
+        self._community_fail_ts = 0.0
 
-    def _fetch_community_meta(self, fmt: str, force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+    FAIL_BACKOFF_SEC = 60
+
+    @staticmethod
+    def _period_to_days(time_period: str) -> int:
+        """Maps the UI time filter to the Worker's ?days= window (Worker keeps 60 days)."""
+        tp = str(time_period or "").lower()
+        if tp == "past-3":
+            return 3
+        if tp == "past-7":
+            return 7
+        if tp == "past-20":
+            return 20
+        if tp == "current-season":
+            # Hearthstone ranked seasons follow calendar months (UTC).
+            return max(1, datetime.now(timezone.utc).day)
+        return 30  # last-patch: patch date unknown server-side, use a 30-day window
+
+    def _fetch_community_meta(self, fmt: str, force_refresh: bool = False, days: int = 30) -> Optional[Dict[str, Any]]:
         """Fetches live community deck stats from the Cloudflare Worker /meta endpoint with a short TTL cache."""
         now = time.time()
-        cached = self._community_cache.get(fmt)
+        cache_key = f"{fmt}|{int(days)}"
+        cached = self._community_cache.get(cache_key)
         if not force_refresh and cached and (now - cached.get("ts", 0.0)) < self.CACHE_TTL_SEC:
             return cached.get("data")
+        # After a network failure, don't block every UI request on a 3.5s timeout.
+        if not force_refresh and (now - self._community_fail_ts) < self.FAIL_BACKOFF_SEC:
+            return cached.get("data") if cached else None
         try:
-            url = f"{self.COMMUNITY_META_URL}?format={fmt}"
+            url = f"{self.COMMUNITY_META_URL}?format={fmt}&days={int(days)}"
             req = urllib.request.Request(
                 url,
                 headers={
@@ -109,10 +131,11 @@ class LiveMetaClient:
                 if 200 <= resp.status < 300:
                     data = json.loads(resp.read().decode("utf-8"))
                     if isinstance(data, dict) and isinstance(data.get("decks"), list):
-                        self._community_cache[fmt] = {"ts": now, "data": data}
+                        self._community_cache[cache_key] = {"ts": now, "data": data}
                         return data
         except Exception:
             pass
+        self._community_fail_ts = now
         return cached.get("data") if cached else None
 
     def _resolve_card_entry(self, raw_key: Any) -> Tuple[str, Optional[int], Optional[Dict[str, Any]]]:
@@ -320,7 +343,7 @@ class LiveMetaClient:
             except Exception:
                 pass
 
-        community_data = self._fetch_community_meta(fmt, force_refresh=force_refresh)
+        community_data = self._fetch_community_meta(fmt, force_refresh=force_refresh, days=self._period_to_days(tp))
         community_decks = (community_data or {}).get("decks") or []
         community_by_sig: Dict[str, Tuple[int, Dict[str, Any]]] = {}
         community_by_cards: Dict[tuple, Tuple[int, Dict[str, Any]]] = {}
@@ -435,7 +458,7 @@ class LiveMetaClient:
                 **dust_info,
             })
 
-        # 2. Live community decks from Cloudflare KV
+        # 2. Live community decks from Cloudflare D1
         for idx, cd in enumerate(community_decks):
             if idx in matched_community_ids or not isinstance(cd, dict):
                 continue
@@ -583,7 +606,7 @@ class LiveMetaClient:
             else:
                 last_upd = s_upd
 
-        source_label = "topstone_community_kv" if community_data is not None else "topstone_offline"
+        source_label = "topstone_community_d1" if community_data is not None else "topstone_offline"
         return {
             "source": source_label,
             "format": fmt,

@@ -1,8 +1,6 @@
 import os
-import json
-import re
-import difflib
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
+from src.utils.atomic_io import atomic_write_json, load_json_safe
 
 DEFAULT_ACTIVE_QUESTS: List[Dict[str, Any]] = [
     {
@@ -424,24 +422,18 @@ class QuestsManager:
         return any(self._is_single_quest_corrupted(q) for q in quests)
 
     def _load(self) -> List[Dict[str, Any]]:
-        if os.path.exists(self.data_file):
-            try:
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    if isinstance(data, list) and len(data) > 0:
-                        clean_data = [q for q in data if not self._is_single_quest_corrupted(q)]
-                        if clean_data:
-                            return clean_data
-            except Exception:
-                pass
+        data = load_json_safe(self.data_file, lambda: None, expected_type=list)
+        if isinstance(data, list) and len(data) > 0:
+            clean_data = [q for q in data if not self._is_single_quest_corrupted(q)]
+            if clean_data:
+                return clean_data
         return [dict(q) for q in DEFAULT_ACTIVE_QUESTS]
 
     def _save(self, quests: List[Dict[str, Any]] = None):
         if quests is None:
             quests = self.quests
         try:
-            with open(self.data_file, "w", encoding="utf-8") as f:
-                json.dump(quests, f, indent=2, ensure_ascii=False)
+            atomic_write_json(self.data_file, quests, keep_backup=True, indent=2, ensure_ascii=False)
         except Exception:
             pass
 

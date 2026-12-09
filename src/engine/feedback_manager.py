@@ -1,4 +1,5 @@
 import base64
+import re
 import json
 import mimetypes
 import os
@@ -11,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from src.utils.paths import get_config_path, get_writable_data_path
 from src.utils.updater import APP_VERSION, DEFAULT_GITHUB_REPO
+from src.utils.atomic_io import atomic_write_json
 
 # Optional public relay endpoint (e.g., Cloudflare Worker forwarding to private Discord/GitHub).
 # Leave empty until deployed; users/devs can also override via config.json -> feedback.webhook_url
@@ -72,15 +74,13 @@ class FeedbackManager:
         env_url = (os.environ.get("TOPSTONE_FEEDBACK_WEBHOOK") or "").strip()
         if env_url:
             return env_url
-        if os.path.exists(self.config_path):
-            try:
-                with open(self.config_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-                fb = cfg.get("feedback", {}) if isinstance(cfg, dict) else {}
-                if isinstance(fb, dict) and fb.get("webhook_url"):
-                    return str(fb["webhook_url"]).strip()
-            except Exception:
-                pass
+        try:
+            from src.utils.config_store import read_config
+            fb = read_config(self.config_path).get("feedback", {})
+            if isinstance(fb, dict) and fb.get("webhook_url"):
+                return str(fb["webhook_url"]).strip()
+        except Exception:
+            pass
         return DEFAULT_FEEDBACK_WEBHOOK_URL.strip()
 
     def get_system_diagnostics(self, game_state=None) -> Dict[str, Any]:
@@ -127,8 +127,7 @@ class FeedbackManager:
         hist.insert(0, entry)
         hist = hist[:50]
         try:
-            with open(self.history_file, "w", encoding="utf-8") as f:
-                json.dump(hist, f, ensure_ascii=False, indent=2)
+            atomic_write_json(self.history_file, hist, ensure_ascii=False, indent=2)
         except Exception:
             pass
 
@@ -147,16 +146,20 @@ class FeedbackManager:
             raise ValueError("Invalid screenshot image encoding.")
         if len(img_bytes) > MAX_IMAGE_BYTES:
             raise ValueError("Screenshot is too large (max 5 MB).")
-        ext = ".png"
-        if "jpeg" in ctype or "jpg" in ctype:
-            ext = ".jpg"
-        elif "webp" in ctype:
-            ext = ".webp"
-        elif "gif" in ctype:
-            ext = ".gif"
-        safe_name = os.path.basename(image_name or f"screenshot{ext}")
-        if "." not in safe_name:
-            safe_name += ext
+        # Trust the file's magic bytes, never the client-supplied name/MIME type.
+        if img_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            ext, ctype = ".png", "image/png"
+        elif img_bytes.startswith(b"\xff\xd8\xff"):
+            ext, ctype = ".jpg", "image/jpeg"
+        elif img_bytes[:4] == b"RIFF" and img_bytes[8:12] == b"WEBP":
+            ext, ctype = ".webp", "image/webp"
+        elif img_bytes[:6] in (b"GIF87a", b"GIF89a"):
+            ext, ctype = ".gif", "image/gif"
+        else:
+            raise ValueError("Screenshot must be a PNG, JPEG, WEBP or GIF image.")
+        stem = os.path.splitext(os.path.basename((image_name or "").replace("\\", "/")))[0]
+        stem = re.sub(r"[^A-Za-z0-9_-]", "_", stem)[:40] or "screenshot"
+        safe_name = stem + ext
         return img_bytes, safe_name, ctype
 
     def _build_github_issue_url(

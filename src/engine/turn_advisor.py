@@ -1,5 +1,5 @@
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 from src.utils.i18n import t
 
 class TurnPlayAdvisor:

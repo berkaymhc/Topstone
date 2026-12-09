@@ -35,7 +35,7 @@ Topstone automatically runs a local HTTP/SSE server (`http://127.0.0.1:5878`), a
 ### 4. Multi-Language Support (15 Battle.net Locales), Mechanics & Privacy-First Telemetry
 - **15 Battle.net Locales:** Full localization across `enUS` (default), `enGB`, `deDE`, `esES`, `esMX`, `frFR`, `itIT`, `jaJP`, `koKR`, `plPL`, `ptBR`, `ruRU`, `thTH`, `zhCN`, and `zhTW` with automatic client language detection.
 - **Mechanic & Pool Counters:** C'Thun, Rafaam, Starship, Deathrattle/Resurrect/Reborn pools, live draw probabilities, and content-hashed (SHA-256) persistent deck winrates that survive deck renames.
-- **Anonymous Community Telemetry:** Privacy-first anonymous deck/winrate summaries (never collects BattleTags or local file paths; toggle ON/OFF anytime in `/stats`).
+- **Anonymous Community Telemetry:** Privacy-first anonymous deck/winrate summaries (never collects BattleTags or local file paths; on by default, toggle OFF anytime in Settings or `/stats`; see [Privacy](#-privacy--telemetry)).
 
 ---
 
@@ -57,6 +57,11 @@ To build your own Windows `.exe`, Portable ZIP, and Setup installer:
 ```powershell
 python scripts/build_exe.py
 ```
+Run the regression tests (standard library only):
+```powershell
+python -m unittest discover -s tests -v
+```
+Releases are published with `python scripts/publish_release.py`, which also uploads `SHA256SUMS.txt`; the in-app updater refuses to install any asset whose checksum is missing or does not match.
 
 ---
 
@@ -82,6 +87,18 @@ deck-tracker/
 ```
 
 ---
+
+## 🔒 Privacy & Telemetry
+
+Topstone sends **anonymous match summaries** to a Cloudflare Worker to power the community Live Meta tier list. It is **on by default** and can be turned off at any time (Settings → *Share anonymous match summaries*, or the toggle in `/stats`). When it is off, nothing is sent.
+
+**What is sent per finished Standard/Wild match:** game format and mode, your class, the opponent's class and detected archetype, the deck's card list and signature, win/loss, turn count, whether you had the coin, the app version, a random install ID generated on first launch (not tied to your Battle.net account), and a hash of the game seed used to avoid counting the same match twice.
+
+**What is never sent:** BattleTags or player names, opponent names, account IDs, file paths, chat, screenshots or anything from your PC outside the match summary.
+
+**On the server:** matches are kept for 60 days and only aggregated deck statistics are served publicly. Your IP address is used, in hashed form that changes daily, only to rate-limit abuse; it is not stored in plain form.
+
+All other data (match history, replays, collection, notes) stays on your computer in `%LOCALAPPDATA%\Topstone`.
 
 ## 🛡️ Blizzard Terms of Service Compliance
 Topstone strictly complies with Blizzard's third-party tool guidelines:

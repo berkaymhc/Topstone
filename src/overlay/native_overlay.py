@@ -5,7 +5,7 @@ import time
 import json
 import ctypes
 from ctypes import wintypes
-from typing import Optional, Dict, Any, List, Set
+from typing import Optional, Dict, Any, List, Tuple
 
 user32 = ctypes.windll.user32
 
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QFrame, QSizePolicy, QSizeGrip, QComboBox, QPushButton, 
     QToolTip, QDialog, QCheckBox, QSlider, QProgressBar, QMenu, QSystemTrayIcon
 )
-from PySide6.QtCore import Qt, QPoint, QRect, QTimer, QSize
+from PySide6.QtCore import Qt, QPoint, QRect, QTimer, QObject, Signal
 from PySide6.QtGui import (
     QAction, QColor, QFont, QPixmap, QPainter, QLinearGradient, QRadialGradient, 
     QBrush, QPen, QCursor, QPainterPath, QIcon, QRegion
@@ -23,21 +23,9 @@ from PySide6.QtGui import (
 from src.cards.image_cache import CardImageManager
 from src.engine.synergy import CardSynergyDetector
 from src.engine.card_impact import CardImpactDetector
-from src.utils.i18n import (
-    BATTLE_NET_LOCALES,
-    get_locale,
-    load_locale_from_config,
-    set_locale,
-    t,
-)
-from src.utils.paths import (
-    detect_hearthstone_logs_path,
-    ensure_user_config,
-    get_asset_path,
-    get_config_path,
-    get_read_or_writable_data_path,
-    get_writable_data_path,
-)
+from src.utils.errlog import log_exception
+from src.utils.i18n import BATTLE_NET_LOCALES, load_locale_from_config, set_locale, t
+from src.utils.paths import detect_hearthstone_logs_path, ensure_user_config, get_asset_path, get_read_or_writable_data_path, get_writable_data_path
 
 # Nadirlik Renkleri (Hearthstone Standard)
 RARITY_COLORS = {
@@ -60,20 +48,71 @@ HTBOTTOM = 15
 HTBOTTOMLEFT = 16
 HTBOTTOMRIGHT = 17
 
+
+class _UiInvoker(QObject):
+    """Runs callables on the Qt GUI thread.
+
+    QTimer.singleShot() called from a plain Python thread has no event loop to fire in, so
+    callbacks scheduled that way from background threads (update checks, locale switch,
+    image downloads) silently never ran. A queued signal to an object living in the GUI thread
+    is the supported way to hop threads.
+    """
+    call = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        self.call.connect(self._run, Qt.QueuedConnection)
+
+    @staticmethod
+    def _run(fn):
+        try:
+            fn()
+        except RuntimeError:
+            pass  # widget already deleted
+        except Exception as ex:
+            print(f"[UI] callback error: {ex}")
+
+
+_ui_invoker: Optional[_UiInvoker] = None
+
+
+def init_ui_invoker() -> None:
+    """Must be called once from the GUI thread after QApplication exists."""
+    global _ui_invoker
+    if _ui_invoker is None:
+        _ui_invoker = _UiInvoker()
+
+
+def run_on_ui_thread(fn) -> None:
+    """Schedules fn on the GUI thread (deferred, like QTimer.singleShot(0, fn)) from any thread."""
+    if threading.current_thread() is threading.main_thread():
+        QTimer.singleShot(0, lambda: _UiInvoker._run(fn))
+        return
+    inv = _ui_invoker
+    if inv is not None:
+        inv.call.emit(fn)
+
+
+def _open_release_page_if_unverified(upd) -> None:
+    """If an update could not be verified (no/mismatching SHA-256), let the user update manually."""
+    try:
+        if getattr(upd, "last_error", "") in ("no_checksum", "verification_failed") and getattr(upd, "release_page_url", None):
+            import webbrowser
+            webbrowser.open(upd.release_page_url)
+    except Exception:
+        pass
+
 def get_config() -> Dict[str, Any]:
     """Reads config.json from the writable user data directory."""
-    config_path = get_config_path()
-    if not os.path.exists(config_path):
+    from src.utils.config_store import config_exists, read_config
+    if not config_exists():
         try:
             return ensure_user_config()
         except Exception:
             pass
-    if os.path.exists(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
+    cfg = read_config()
+    if cfg:
+        return cfg
     return {
         "overlay": {
             "opacity": 0.85,
@@ -93,17 +132,32 @@ def get_config() -> Dict[str, Any]:
 
 def save_config(cfg: Dict[str, Any]):
     """Saves settings to config.json in the writable user data directory."""
-    config_path = get_config_path()
+    from src.utils.config_store import write_config
     try:
-        os.makedirs(os.path.dirname(config_path), exist_ok=True)
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+        write_config(cfg)
+    except Exception as ex:
+        print(f"[Config] save failed: {ex}")
+
+_hs_pid_cache = {"pid": None, "at": 0.0}
+
 
 def get_hearthstone_pid() -> Optional[int]:
+    """Hearthstone.exe PID, cached for 1.5 s (the overlay polls this 4x per second and a full
+    process snapshot each time is wasted CPU)."""
+    now = time.monotonic()
+    if now - _hs_pid_cache["at"] < 1.5:
+        return _hs_pid_cache["pid"]
+    pid = _scan_hearthstone_pid()
+    _hs_pid_cache["pid"] = pid
+    _hs_pid_cache["at"] = now
+    return pid
+
+
+def _scan_hearthstone_pid() -> Optional[int]:
     """Hearthstone.exe sürecinin PID numarasını bulur."""
-    kernel32 = ctypes.windll.kernel32
+    # Private kernel32 instance: setting restype/argtypes on the shared ctypes.windll.kernel32
+    # would change behaviour for every other module that calls these functions.
+    kernel32 = ctypes.WinDLL("kernel32")
     TH32CS_SNAPPROCESS = 0x00000002
 
     class PROCESSENTRY32(ctypes.Structure):
@@ -120,7 +174,12 @@ def get_hearthstone_pid() -> Optional[int]:
             ('szExeFile', ctypes.c_char * 260)
         ]
 
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32)]
+    kernel32.Process32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32)]
     hSnap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if not hSnap or hSnap == wintypes.HANDLE(-1).value:
+        return None
     pe = PROCESSENTRY32()
     pe.dwSize = ctypes.sizeof(PROCESSENTRY32)
     hs_pid = None
@@ -131,6 +190,7 @@ def get_hearthstone_pid() -> Optional[int]:
                 break
             if not kernel32.Process32Next(hSnap, ctypes.byref(pe)):
                 break
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle(hSnap)
     return hs_pid
 
@@ -495,7 +555,7 @@ class CardPreviewPopup(QWidget):
         cid = card_id.replace("CORE_", "").replace("VAN_", "").replace("WON_", "")
         if curr == cid or card_id == self.current_card_id:
             target_cid = self.current_card_id
-            QTimer.singleShot(0, lambda p=path, tc=target_cid: self._render_pixmap_if_current(tc, p))
+            run_on_ui_thread(lambda p=path, tc=target_cid: self._render_pixmap_if_current(tc, p))
 
     def _render_pixmap_if_current(self, target_cid: str, path: str):
         if self.current_card_id != target_cid:
@@ -601,7 +661,7 @@ class CardPreviewPopup(QWidget):
 
     def _on_image_downloaded(self, card_id: str, path: str):
         if self.isVisible() and self.current_card_id == card_id:
-            QTimer.singleShot(0, lambda: self._render_pixmap(path))
+            run_on_ui_thread(lambda: self._render_pixmap(path))
 
     def hide_preview(self, keep_impact: bool = False):
         self.current_card_id = None
@@ -1363,7 +1423,7 @@ class MinimalCardItem(QFrame):
 
     def _on_tile_ready(self, card_id, path):
         if card_id == self.card_id and os.path.exists(path):
-            QTimer.singleShot(0, lambda: self._on_tile_signal(card_id, path))
+            run_on_ui_thread(lambda: self._on_tile_signal(card_id, path))
 
     def _load_tile(self, path):
         if path and os.path.exists(path):
@@ -2369,7 +2429,7 @@ class OpponentCardBadge(QFrame):
             if not self.is_coin and not cim.has_tile(art_cid):
                 def _safe_repaint(*_args):
                     try:
-                        QTimer.singleShot(0, self.update)
+                        run_on_ui_thread(self.update)
                     except RuntimeError:
                         pass
                 cim.get_tile(art_cid, on_ready=_safe_repaint)
@@ -2821,7 +2881,7 @@ class SecretCandidateRow(QWidget):
                 if not cim.has_tile(self.card_id):
                     def _safe_repaint(*_args):
                         try:
-                            QTimer.singleShot(0, self.update)
+                            run_on_ui_thread(self.update)
                         except RuntimeError:
                             pass
                     cim.get_tile(self.card_id, on_ready=_safe_repaint)
@@ -4440,9 +4500,9 @@ class SettingsDialog(QDialog):
                 fn()
             except RuntimeError:
                 pass
-        QTimer.singleShot(0, _run)
+        run_on_ui_thread(_run)
 
-    def _refresh_update_ui(self):
+    def _refresh_update_ui(self, show_check_result: bool = False):
         upd = self._updater
         has_upd = bool(upd.update_available and upd.latest_version)
         if has_upd:
@@ -4483,8 +4543,15 @@ class SettingsDialog(QDialog):
                     border: none;
                 }
             """)
-            self.lbl_update_status.setText(f"✓ {t('settings.up_to_date', version=upd.current_version)}")
-            self.lbl_update_status.setStyleSheet("color: #6ee7b7; font-size: 8px; font-weight: 700; border: none; background: transparent;")
+            # Only report "up to date" after the user clicked Check Updates (not on open / silent checks).
+            if show_check_result and upd.last_check_ok is False:
+                self.lbl_update_status.setText(f"⚠ {t('settings.update_check_failed')}")
+                self.lbl_update_status.setStyleSheet("color: #fbbf24; font-size: 8px; font-weight: 700; border: none; background: transparent;")
+            elif show_check_result:
+                self.lbl_update_status.setText(f"✓ {t('settings.up_to_date', version=upd.current_version)}")
+                self.lbl_update_status.setStyleSheet("color: #6ee7b7; font-size: 8px; font-weight: 700; border: none; background: transparent;")
+            else:
+                self.lbl_update_status.setText("")
             self.btn_check_update.setText(t("settings.check_updates"))
             self.btn_check_update.setStyleSheet("""
                 QPushButton {
@@ -4523,8 +4590,9 @@ class SettingsDialog(QDialog):
                 except Exception:
                     ok = False
                 if ok:
-                    QTimer.singleShot(300, QApplication.quit)
+                    self._safe_ui(lambda: QTimer.singleShot(300, QApplication.quit))
                 else:
+                    _open_release_page_if_unverified(upd)
                     self._safe_ui(lambda: (self.btn_check_update.setEnabled(True), self._refresh_update_ui()))
             threading.Thread(target=_dl, daemon=True).start()
             return
@@ -4536,7 +4604,7 @@ class SettingsDialog(QDialog):
                 upd._check_sync()
             except Exception:
                 pass
-            self._safe_ui(lambda: (self.btn_check_update.setEnabled(True), self._refresh_update_ui()))
+            self._safe_ui(lambda: (self.btn_check_update.setEnabled(True), self._refresh_update_ui(show_check_result=True)))
         threading.Thread(target=_chk, daemon=True).start()
 
     def _on_opacity_slider_changed(self, val: int):
@@ -5503,6 +5571,18 @@ class PlayerDeckOverlay(ResizableOverlay):
         self._settings_open = True
         try:
             dlg = SettingsDialog(self)
+            # Hearthstone'un bulunduğu ekranın ortasına al ve öne getir
+            # (aksi halde oyuncu paneli ayarların önünde kalabiliyordu).
+            try:
+                dlg.adjustSize()
+                scr = get_screen_bounds()
+                dlg.move(scr.center().x() - dlg.width() // 2,
+                         scr.center().y() - dlg.height() // 2)
+            except Exception as e:
+                log_exception("settings_dialog_position", e)
+            dlg.show()
+            dlg.raise_()
+            dlg.activateWindow()
             dlg.exec()
         finally:
             self._settings_open = False
@@ -5598,7 +5678,7 @@ class PlayerDeckOverlay(ResizableOverlay):
                 cdb.switch_locale(new_locale)
                 if hasattr(self.game_state, "notify"):
                     self.game_state.notify()
-                QTimer.singleShot(0, self.retranslate_ui)
+                run_on_ui_thread(self.retranslate_ui)
             except Exception as ex:
                 print(f"[CardDB] Locale switch error ({new_locale}): {ex}")
 
@@ -6782,6 +6862,7 @@ def start_overlay_app(game_state, inspector=None, parser=None):
     app = QApplication.instance()
     if not app:
         app = QApplication(sys.argv)
+    init_ui_invoker()
     
     # Dialog veya açılır pencere kapandığında ana overlay'in kapanmasını engelle
     app.setQuitOnLastWindowClosed(False)
@@ -6860,7 +6941,12 @@ def start_overlay_app(game_state, inspector=None, parser=None):
         else:
             if pack_overlay.isVisible():
                 pack_overlay.hide()
-        
+
+        # Ayarlar açıkken hiçbir paneli gösterme/öne getirme (Z-order çakışması:
+        # tray > Ayarlar sonrası panel ayarların önüne geçiyordu). Görünenler olduğu gibi kalır.
+        if settings_open:
+            return
+
         # Ana menü / mağaza / Darkmoon Faire Treasures (LUCKY_DRAW) vb. oyun dışı ekranlarda gizle
         non_gameplay_modes = (
             "HUB", "LOGIN", "STARTUP", "JOURNAL", "PACKOPENING",
@@ -7374,16 +7460,20 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         if updater.update_available and updater.download_url:
             def _dl():
                 if updater.download_and_apply():
-                    QTimer.singleShot(300, app.quit)
+                    run_on_ui_thread(lambda: QTimer.singleShot(300, app.quit))
+                else:
+                    _open_release_page_if_unverified(updater)
             threading.Thread(target=_dl, daemon=True).start()
         else:
             def _chk():
-                updater._check_sync(on_update_found=lambda info: QTimer.singleShot(0, lambda: (
+                updater._check_sync(on_update_found=lambda info: run_on_ui_thread(lambda: (
                     act_update.setText(t("tray.install_update", version=info["version"])),
                     tray.showMessage("Topstone", t("settings.update_ready", version=info["version"])),
                 )))
-                if not updater.update_available:
-                    QTimer.singleShot(0, lambda: tray.showMessage("Topstone", t("settings.up_to_date", version=APP_VERSION)))
+                if updater.last_check_ok is False:
+                    run_on_ui_thread(lambda: tray.showMessage("Topstone", t("settings.update_check_failed")))
+                elif not updater.update_available:
+                    run_on_ui_thread(lambda: tray.showMessage("Topstone", t("settings.up_to_date", version=APP_VERSION)))
             threading.Thread(target=_chk, daemon=True).start()
 
     def _exit_app():
@@ -7402,7 +7492,7 @@ def _setup_system_tray(app: QApplication, player_overlay: PlayerDeckOverlay) -> 
         ver = info.get("version", "")
         if not ver:
             return
-        QTimer.singleShot(0, lambda: (
+        run_on_ui_thread(lambda: (
             act_update.setText(_tray_esc(f"⬆  {t('tray.install_update', version=ver)}")),
             act_update.setVisible(True),
             player_overlay.set_update_available(ver),

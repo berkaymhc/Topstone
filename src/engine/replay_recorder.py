@@ -4,6 +4,7 @@ import os
 import re
 import time
 from typing import Any, Dict, List, Optional
+from src.utils.atomic_io import atomic_write_json
 
 
 class ReplayRecorder:
@@ -172,8 +173,7 @@ class ReplayRecorder:
 
         target_path = os.path.join(self.replays_dir, f"{replay_id}.json")
         try:
-            with open(target_path, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
+            atomic_write_json(target_path, payload, ensure_ascii=False, separators=(",", ":"))
             if created_at_ts:
                 try:
                     os.utime(target_path, (float(created_at_ts), float(created_at_ts)))
@@ -203,6 +203,44 @@ class ReplayRecorder:
                     pass
         except Exception:
             pass
+
+    MAX_IMPORT_FRAMES = 5000
+    _NUMERIC_KEYS = {
+        "turn", "cost", "atk", "hp", "health", "attack", "armor", "durability", "count",
+        "opponent_hp", "friendly_hp", "opponent_armor", "friendly_armor", "friendly_mana",
+        "friendly_max_mana", "opponent_mana", "opponent_max_mana", "opponent_deck_size",
+        "friendly_deck_size", "hand_size", "deck_size", "entity_id", "created_at", "duration_sec",
+    }
+
+    @classmethod
+    def _sanitize_value(cls, v: Any, depth: int = 0, key: str = "") -> Any:
+        if depth > 10:
+            return None
+        if key in cls._NUMERIC_KEYS and not isinstance(v, (dict, list)):
+            try:
+                n = float(v)
+                if n != n or n in (float("inf"), float("-inf")):
+                    return 0
+                return int(n) if n == int(n) else round(n, 3)
+            except (TypeError, ValueError):
+                return 0
+        if isinstance(v, bool) or v is None:
+            return v
+        if isinstance(v, (int, float)):
+            return v if v == v and abs(v) < 1e12 else 0
+        if isinstance(v, str):
+            return v[:2000]
+        if isinstance(v, list):
+            return [cls._sanitize_value(x, depth + 1) for x in v[:5000]]
+        if isinstance(v, dict):
+            out = {}
+            for i, (k, x) in enumerate(v.items()):
+                if i >= 400:
+                    break
+                ks = str(k)[:64]
+                out[ks] = cls._sanitize_value(x, depth + 1, ks)
+            return out
+        return None
 
     @staticmethod
     def _sanitize_id(replay_id: str) -> str:
@@ -265,7 +303,16 @@ class ReplayRecorder:
         """Validates and stores a shared Topstone Replay JSON file."""
         if not isinstance(replay_data, dict) or not isinstance(replay_data.get("frames"), list):
             return None
-        raw_id = self._sanitize_id(replay_data.get("id", ""))
+        # Imported files come from other people: keep only plain JSON values with sane sizes,
+        # and force numeric fields the viewer renders to numbers.
+        replay_data = self._sanitize_value(replay_data, depth=0)
+        if not isinstance(replay_data, dict) or not isinstance(replay_data.get("frames"), list):
+            return None
+        frames = [f for f in replay_data["frames"][: self.MAX_IMPORT_FRAMES] if isinstance(f, dict)]
+        if not frames:
+            return None
+        replay_data["frames"] = frames
+        raw_id = self._sanitize_id(str(replay_data.get("id", ""))[:80])
         if not raw_id:
             ts_str = time.strftime("%Y%m%d_%H%M%S", time.localtime())
             short_hash = hashlib.sha1(json.dumps(replay_data.get("frames", [])[:3]).encode("utf-8")).hexdigest()[:6]
@@ -274,10 +321,16 @@ class ReplayRecorder:
         replay_data["id"] = raw_id
         replay_data.setdefault("version", self.VERSION)
         replay_data.setdefault("created_at", int(time.time()))
+        # Never overwrite an existing replay with an imported file of the same id.
+        base_id = raw_id
+        suffix = 1
+        while os.path.exists(os.path.join(self.replays_dir, f"{raw_id}.json")):
+            suffix += 1
+            raw_id = f"{base_id}_imp{suffix}"
+        replay_data["id"] = raw_id
         path = os.path.join(self.replays_dir, f"{raw_id}.json")
         try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(replay_data, f, ensure_ascii=False, separators=(",", ":"))
+            atomic_write_json(path, replay_data, ensure_ascii=False, separators=(",", ":"))
             return {"id": raw_id}
         except Exception:
             return None

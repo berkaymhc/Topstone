@@ -1,10 +1,10 @@
-import json
 import os
 import threading
 from typing import Any, Dict, List, Optional
 
 from src.cards.deckstrings import parse_deckstring
 from src.utils.paths import get_writable_data_path
+from src.utils.atomic_io import atomic_write_json, load_json_safe
 
 CRAFT_COST_BY_RARITY = {
     "COMMON": 40,
@@ -29,20 +29,14 @@ class CollectionManager:
         self._store: Dict[str, Any] = self._load()
 
     def _load(self) -> Dict[str, Any]:
-        if os.path.exists(self.data_file):
-            try:
-                with open(self.data_file, "r", encoding="utf-8") as f:
-                    d = json.load(f)
-                    if isinstance(d, dict) and isinstance(d.get("owned"), dict):
-                        return d
-            except Exception:
-                pass
+        d = load_json_safe(self.data_file, lambda: None, expected_type=dict)
+        if isinstance(d, dict) and isinstance(d.get("owned"), dict):
+            return d
         return {"owned": {}, "last_sync": 0}
 
     def _save(self) -> None:
         try:
-            with open(self.data_file, "w", encoding="utf-8") as f:
-                json.dump(self._store, f, ensure_ascii=False, separators=(",", ":"))
+            atomic_write_json(self.data_file, self._store, keep_backup=True, ensure_ascii=False, separators=(",", ":"))
         except Exception:
             pass
 

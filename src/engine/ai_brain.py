@@ -1,11 +1,9 @@
 import json
 import os
 import threading
-import time
-from typing import Dict, Any, List, Optional, Callable
+from typing import Dict, Any, Optional, Callable
 import requests
 from src.utils.i18n import get_ai_language_name, t
-from src.utils.paths import get_config_path
 
 try:
     from PySide6.QtCore import QObject, Signal
@@ -23,14 +21,8 @@ except Exception:
         advice_error = _DummySignal()
 
 def get_config() -> Dict[str, Any]:
-    config_path = get_config_path()
-    if os.path.exists(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    from src.utils.config_store import read_config
+    return read_config()
 
 SYSTEM_PROMPT = """You are a World-Championship Hearthstone Grandmaster AI coach (AlphaZero-level decision engine trained on top-streamer replays and tournament playbooks like PocketTrain, xBlyzes, Furyhunter).
 Analyze the current board state and formulate the mathematically optimal Grandmaster play sequence for this turn.

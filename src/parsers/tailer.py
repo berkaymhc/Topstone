@@ -61,10 +61,17 @@ class LogTailer:
                 # KRİTİK DENETİM: Bu maç hala devam ediyor mu yoksa bitti mi?
                 if found_offset >= 0:
                     f.seek(found_offset)
-                    rest_data = f.read()
-                    if b"tag=STATE value=COMPLETE" in rest_data or b"value=FINAL_GAMEOVER" in rest_data:
-                        # Oyun zaten bitmiş; geçmiş oyunu yeniden oynatma, -1 dönerek dosya sonunu bekle
-                        return -1
+                    markers = (b"tag=STATE value=COMPLETE", b"value=FINAL_GAMEOVER")
+                    tail = b""
+                    while True:
+                        block = f.read(1024 * 1024)
+                        if not block:
+                            break
+                        window = tail + block
+                        if any(mk in window for mk in markers):
+                            # Oyun zaten bitmiş; geçmiş oyunu yeniden oynatma, -1 dönerek dosya sonunu bekle
+                            return -1
+                        tail = window[-64:]
                     return found_offset
         except Exception:
             pass
@@ -91,10 +98,18 @@ class LogTailer:
         current_session = None
         file_obj = None
         target_file = None
+        pending_partial = ""  # text of a line Hearthstone has not finished writing yet
+        last_dir_scan = 0.0
+        latest_dir = None
 
         while True:
             try:
-                latest_dir = self.get_latest_session_dir()
+                # Re-scanning the Logs folder on every 30 ms poll is wasteful; new sessions only
+                # appear when Hearthstone restarts, so check every 2 s.
+                now = time.monotonic()
+                if now - last_dir_scan >= 2.0 or latest_dir is None:
+                    latest_dir = self.get_latest_session_dir()
+                    last_dir_scan = now
 
                 # Yeni oturum klasörü açılmış mı kontrol et
                 if latest_dir and latest_dir != current_session:
@@ -106,6 +121,7 @@ class LogTailer:
                         except Exception:
                             pass
                         file_obj = None
+                    pending_partial = ""
                     print(f"[LogTailer] Aktif oturum dizini: {current_session}")
 
                 # Hedef dosya henüz açılmadıysa ve diskte mevcutsa aç
@@ -132,12 +148,21 @@ class LogTailer:
                         curr_pos = file_obj.tell()
                         if os.path.exists(target_file) and os.path.getsize(target_file) < curr_pos:
                             file_obj.seek(0, os.SEEK_SET)
+                            pending_partial = ""
 
                         batch: List[str] = []
                         while len(batch) < max_batch:
                             line = file_obj.readline()
                             if not line:
                                 break
+                            if not line.endswith("\n"):
+                                # Hearthstone is mid-write: keep the fragment and finish it on the next poll
+                                # instead of parsing half a line (and the rest as a bogus second line).
+                                pending_partial += line
+                                break
+                            if pending_partial:
+                                line = pending_partial + line
+                                pending_partial = ""
                             batch.append(line.rstrip("\r\n"))
 
                         if batch:

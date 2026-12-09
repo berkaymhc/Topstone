@@ -596,7 +596,14 @@ if __name__ == "__main__":
             custom_dir = a.split("=", 1)[1].strip()
     target_dir = custom_dir or _default_install_dir()
     if silent:
-        perform_install(target_dir, create_desktop=True, launch_after=True)
+        # Silent mode is used by the auto-updater: don't re-create a desktop shortcut the user deleted.
+        is_update = os.path.exists(os.path.join(target_dir, "Topstone.exe"))
+        desktop_lnk = os.path.join(os.path.expanduser("~"), "Desktop", f"{APP_NAME}.lnk")
+        perform_install(
+            target_dir,
+            create_desktop=(not is_update) or os.path.exists(desktop_lnk),
+            launch_after=True,
+        )
     else:
         gui = InstallerGUI()
         if custom_dir:

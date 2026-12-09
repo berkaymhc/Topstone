@@ -1,5 +1,3 @@
-import os
-import json
 import re
 import time
 import threading
@@ -10,17 +8,10 @@ from src.engine.stats_manager import StatsManager
 from src.engine.quests import QuestsManager
 from src.engine.turn_advisor import TurnPlayAdvisor
 from src.utils.i18n import t
-from src.utils.paths import get_config_path
 
 def get_config() -> Dict[str, Any]:
-    config_path = get_config_path()
-    if os.path.exists(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    from src.utils.config_store import read_config
+    return read_config()
 
 class GameState:
     """
@@ -1681,11 +1672,12 @@ class GameState:
     def notify(self):
         if getattr(self, "bulk_syncing", False):
             return
-        for cb in self._listeners:
+        for cb in list(self._listeners):
             try:
                 cb()
-            except Exception:
-                pass
+            except Exception as e:
+                from src.utils.errlog import log_exception
+                log_exception("GameState listener", e)
 
     def set_deck(self, deck_name: str, cards_dict: Dict[int, int], deckstring: str = "", deck_id: str = ""):
         """Deste seçildiğinde veya tespit edildiğinde desteyi ayarlar."""

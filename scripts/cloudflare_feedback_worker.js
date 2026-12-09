@@ -17,10 +17,40 @@ const CATEGORY_COLORS = {
   other: 0xa855f7,
 };
 
+// Best-effort abuse protection (per Worker instance): max 5 reports per IP per hour.
+const RATE_LIMIT = 5;
+const RATE_WINDOW_MS = 60 * 60 * 1000;
+const MAX_BODY_BYTES = 7 * 1024 * 1024;
+const recent = new Map();
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const list = (recent.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (list.length >= RATE_LIMIT) {
+    recent.set(ip, list);
+    return true;
+  }
+  list.push(now);
+  recent.set(ip, list);
+  if (recent.size > 5000) recent.delete(recent.keys().next().value);
+  return false;
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") {
       return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405 });
+    }
+    const len = Number(request.headers.get("content-length") || 0);
+    if (len > MAX_BODY_BYTES) {
+      return new Response(JSON.stringify({ error: "Payload too large" }), { status: 413 });
+    }
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    if (rateLimited(ip)) {
+      return new Response(JSON.stringify({ error: "Too many reports, try again later" }), {
+        status: 429,
+        headers: { "Retry-After": "3600" },
+      });
     }
     if (!env.DISCORD_WEBHOOK_URL) {
       return new Response(JSON.stringify({ error: "DISCORD_WEBHOOK_URL not configured" }), { status: 500 });
@@ -74,14 +104,14 @@ export default {
         const fname = screenshotFile.name || "screenshot.png";
         embed.image = { url: `attachment://${fname}` };
         const outForm = new FormData();
-        outForm.append("payload_json", JSON.stringify({ username: "Topstone Reports", embeds: [embed] }));
+        outForm.append("payload_json", JSON.stringify({ username: "Topstone Reports", embeds: [embed], allowed_mentions: { parse: [] } }));
         outForm.append("files[0]", screenshotFile, fname);
         discordResp = await fetch(env.DISCORD_WEBHOOK_URL, { method: "POST", body: outForm });
       } else {
         discordResp = await fetch(env.DISCORD_WEBHOOK_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username: "Topstone Reports", embeds: [embed] }),
+          body: JSON.stringify({ username: "Topstone Reports", embeds: [embed], allowed_mentions: { parse: [] } }),
         });
       }
 
@@ -93,7 +123,7 @@ export default {
         headers: { "Content-Type": "application/json" },
       });
     } catch (err) {
-      return new Response(JSON.stringify({ error: String(err) }), { status: 400 });
+      return new Response(JSON.stringify({ error: "Invalid report payload" }), { status: 400 });
     }
   },
 };

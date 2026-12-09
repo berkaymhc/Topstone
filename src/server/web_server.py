@@ -1,6 +1,5 @@
 import os
 import json
-import time
 import queue
 import threading
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -46,7 +45,89 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=web_dir, **kwargs)
 
+        # ---- Security: only this machine's own pages may use the API ----
+        # Blocks DNS rebinding (Host check), cross-site requests from web pages the user visits
+        # (Origin / Sec-Fetch-Site check) and cross-origin embedding (CORP).
+        _ALLOWED_HOSTNAMES = ("127.0.0.1", "localhost", "[::1]")
+
+        def _host_ok(self) -> bool:
+            host = str(self.headers.get("Host", "") or "").strip().lower()
+            if not host:
+                return True  # HTTP/1.0 clients without Host header
+            if host.startswith("["):
+                name = host.split("]", 1)[0] + "]"
+            else:
+                name = host.rsplit(":", 1)[0] if ":" in host else host
+            return name in self._ALLOWED_HOSTNAMES
+
+        def _origin_ok(self) -> bool:
+            sfs = str(self.headers.get("Sec-Fetch-Site", "") or "").strip().lower()
+            if sfs and sfs not in ("same-origin", "none"):
+                return False
+            origin = str(self.headers.get("Origin", "") or "").strip().lower()
+            if not origin:
+                return True  # non-browser clients and same-origin navigations
+            if origin == "null":
+                return False
+            try:
+                from urllib.parse import urlsplit
+                u = urlsplit(origin)
+                hostname = (u.hostname or "").lower()
+                port = u.port or (443 if u.scheme == "https" else 80)
+            except Exception:
+                return False
+            own_port = self.server.server_address[1]
+            if hostname == "::1":
+                hostname = "[::1]"
+            return hostname in self._ALLOWED_HOSTNAMES and port == own_port
+
+        def _reject(self, code: int = 403, msg: str = "Forbidden"):
+            body = json.dumps({"error": msg}).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except Exception:
+                pass
+
+        def end_headers(self):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Referrer-Policy", "no-referrer")
+            super().end_headers()
+
+        def list_directory(self, path):
+            self.send_error(404, "Not found")
+            return None
+
         def do_GET(self):
+            if not self._host_ok():
+                return self._reject(403, "Invalid Host header")
+            # Simple GETs are harmless to allow cross-site (no CORS headers -> pages can't read them),
+            # but API calls from other sites are refused outright.
+            if self.path.startswith("/api/") and not self._origin_ok():
+                return self._reject(403, "Cross-origin request refused")
+            return self._handle_get()
+
+        def do_HEAD(self):
+            if not self._host_ok():
+                return self._reject(403, "Invalid Host header")
+            return super().do_HEAD()
+
+        def do_POST(self):
+            if not self._host_ok():
+                return self._reject(403, "Invalid Host header")
+            if not self._origin_ok():
+                return self._reject(403, "Cross-origin request refused")
+            return self._handle_post()
+
+        def do_OPTIONS(self):
+            # No CORS preflight is ever approved.
+            return self._reject(403, "CORS not allowed")
+
+        def _handle_get(self):
             path_only = self.path.split("?", 1)[0]
 
             if path_only == "/" or path_only == "/index.html":
@@ -72,7 +153,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload = tm.get_status() if tm else {"enabled": False, "pending_count": 0, "sent_count": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -87,7 +167,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload["diagnostics"] = fm.get_system_diagnostics(game_state)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -97,7 +176,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload = cm.export_collection_json() if cm else {"owned": {}, "last_sync": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
                 return
@@ -117,7 +195,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload = cm.get_summary() if cm else {"unique_cards": 0, "total_copies": 0, "last_sync": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -140,7 +217,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 items = cm.search_cards(query=q_txt, owned_only=owned_only, limit=lim) if cm else []
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps({"cards": items}, ensure_ascii=False).encode("utf-8"))
                 return
@@ -165,7 +241,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload = sm.get_analytics_summary(replay_recorder=rec, deck_filter=deck_filter) if sm else {}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -229,7 +304,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     payload = {"source": "unavailable", "decks": [], "total_matching": 0, "data_points": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -245,7 +319,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload = ap.get_meta_explorer_data(game_format=fmt) if ap else {"tier_list": [], "by_class": {}, "total_archetypes": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -255,7 +328,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 items = rec.list_replays(limit=100) if rec else []
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps({"replays": items}, ensure_ascii=False).encode("utf-8"))
                 return
@@ -272,7 +344,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     return
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
                 return
@@ -287,7 +358,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         self.send_response(200)
                         self.send_header("Content-Type", "image/png")
                         self.send_header("Cache-Control", "public, max-age=86400")
-                        self.send_header("Access-Control-Allow-Origin", "*")
                         self.end_headers()
                         self.wfile.write(data)
                         return
@@ -312,7 +382,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                             self.send_response(200)
                             self.send_header("Content-Type", mime)
                             self.send_header("Cache-Control", "public, max-age=86400")
-                            self.send_header("Access-Control-Allow-Origin", "*")
                             self.end_headers()
                             self.wfile.write(data)
                             return
@@ -329,7 +398,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             elif path_only == "/api/state":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(game_state.to_dict(), ensure_ascii=False).encode("utf-8"))
                 return
@@ -337,7 +405,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             elif path_only == "/api/i18n":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 payload = {"locale": get_locale(), "strings": get_all_translations()}
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -346,7 +413,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             elif path_only == "/api/decks":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 decks = get_recent_decks_func()
                 self.wfile.write(json.dumps(decks, ensure_ascii=False).encode("utf-8"))
@@ -357,7 +423,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Connection", "keep-alive")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
 
                 client_q = sse_manager.add_client()
@@ -396,7 +461,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
             except Exception as e:
                 return None, str(e)
 
-        def do_POST(self):
+        def _handle_post(self):
             path_only = self.path.split("?", 1)[0]
             if path_only == "/api/select_deck":
                 data, err = self._read_json_body()
@@ -441,7 +506,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         return
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     self.wfile.write(json.dumps({"success": True, "replay": meta}, ensure_ascii=False).encode("utf-8"))
                 except Exception as e:
@@ -465,7 +529,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     status_payload = tm.get_status() if tm else {"enabled": enabled}
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     self.wfile.write(json.dumps(status_payload, ensure_ascii=False).encode("utf-8"))
                 except Exception as e:
@@ -481,7 +544,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     tm.clear_queue()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(tm.get_status() if tm else {"enabled": False, "pending_count": 0}).encode("utf-8"))
                 return
@@ -496,7 +558,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     summary = cm.sync_from_decks(decks) if cm else {"unique_cards": 0, "total_copies": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
                 return
@@ -506,7 +567,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 summary = cm.mark_standard_rarities_owned(("COMMON", "RARE")) if cm else {"unique_cards": 0, "total_copies": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
                 return
@@ -531,7 +591,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 summary = cm.mark_cards_owned(cards_map) if cm else {}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
                 return
@@ -548,7 +607,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 summary = cm.import_collection_json(data) if cm else {}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(summary, ensure_ascii=False).encode("utf-8"))
                 return
@@ -560,7 +618,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 payload["synced"] = updated
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
@@ -586,7 +643,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                             res["deckstring"] = str(data["deckcode"])
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     self.wfile.write(json.dumps(res, ensure_ascii=False).encode("utf-8"))
                 except Exception as e:
@@ -610,7 +666,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         cm.set_owned_count(str(data["card_id"]), int(data.get("count", 1)))
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     self.wfile.write(json.dumps(cm.get_summary() if cm else {}).encode("utf-8"))
                 except Exception as e:
@@ -646,7 +701,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     )
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     self.wfile.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
                 except Exception as e:
@@ -671,7 +725,6 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     game_state.notify()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Access-Control-Allow-Origin", "*")
                     self.end_headers()
                     self.wfile.write(json.dumps({"ok": True, **res}, ensure_ascii=False).encode("utf-8"))
                 except Exception as e:
@@ -680,6 +733,8 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     self.end_headers()
                     self.wfile.write(json.dumps({"error": str(e)}, ensure_ascii=False).encode("utf-8"))
                 return
+
+            self._reject(404, "Not found")
 
         def log_message(self, format, *args):
             # HTTP erişim loglarının terminali kirletmemesi için susturuyoruz

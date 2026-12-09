@@ -37,6 +37,8 @@ from src.utils.paths import (
     get_web_dir,
     get_writable_data_path,
 )
+from src.utils.atomic_io import atomic_write_json
+from src.utils.errlog import log_exception
 
 def load_deleted_decks() -> set:
     deleted_path = get_writable_data_path("deleted_decks.json", seed_from_bundle=False)
@@ -58,8 +60,7 @@ def mark_deck_as_deleted(deck_id: str, deck_name: str):
     if deck_name:
         deleted.add(str(deck_name))
     try:
-        with open(deleted_path, "w", encoding="utf-8") as f:
-            json.dump(sorted(list(deleted)), f, indent=2, ensure_ascii=False)
+        atomic_write_json(deleted_path, sorted(list(deleted)), indent=2, ensure_ascii=False)
     except Exception:
         pass
 
@@ -67,8 +68,7 @@ def reset_deleted_decks():
     """Clears hidden deck records."""
     deleted_path = get_writable_data_path("deleted_decks.json", seed_from_bundle=False)
     try:
-        with open(deleted_path, "w", encoding="utf-8") as f:
-            json.dump([], f, indent=2, ensure_ascii=False)
+        atomic_write_json(deleted_path, [], indent=2, ensure_ascii=False)
     except Exception:
         pass
 
@@ -82,8 +82,8 @@ def get_shared_card_db():
             cfg_path = get_config_path()
             cache_path = "data/cards_all.json"
             if os.path.exists(cfg_path):
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    cache_path = json.load(f).get("card_cache_path", cache_path)
+                from src.utils.config_store import read_config
+                cache_path = read_config(cfg_path).get("card_cache_path", cache_path) or cache_path
             resolved_cache = cache_path if os.path.isabs(cache_path) else get_writable_data_path(os.path.basename(cache_path))
             _global_card_db = CardDatabase(resolved_cache)
             _global_card_db.load()
@@ -323,8 +323,18 @@ def decks_log_watcher(logs_dir: str, game_state: GameState):
                     finding_game = False
                     cur_name = None
                     cur_deck_id = None
-        except Exception:
+        except Exception as e:
+            log_exception("decks_log_watcher", e)
             time.sleep(1)
+
+def _safe_parse(power_parser: PowerParser, line: str) -> None:
+    # One bad line must not abort the batch: the watcher used to restart the tailer, which
+    # re-read the current game from its CREATE_GAME offset and processed its events twice.
+    try:
+        power_parser.parse_line(line)
+    except Exception as e:
+        log_exception("PowerParser.parse_line", e)
+
 
 def power_log_watcher(logs_dir: str, power_parser: PowerParser):
     """Power.log dosyasını dinler; mid-game açılış/yığınlarda arayüzü tek tek güncellemeyip toplu eşitler."""
@@ -338,7 +348,7 @@ def power_log_watcher(logs_dir: str, power_parser: PowerParser):
                     gs.bulk_syncing = True
                     try:
                         for line in batch:
-                            power_parser.parse_line(line)
+                            _safe_parse(power_parser, line)
                     finally:
                         gs.bulk_syncing = False
                     try:
@@ -353,8 +363,9 @@ def power_log_watcher(logs_dir: str, power_parser: PowerParser):
                     gs.notify()
                 else:
                     for line in batch:
-                        power_parser.parse_line(line)
-        except Exception:
+                        _safe_parse(power_parser, line)
+        except Exception as e:
+            log_exception("power_log_watcher", e)
             time.sleep(1)
 
 def loading_screen_watcher(logs_dir: str, game_state: GameState):
@@ -568,6 +579,17 @@ def main():
     print(t("console.overlay_tip_deck"))
     print(t("console.overlay_tip_resize"))
     start_overlay_app(game_state, inspector=inspector, parser=power_parser)
+
+    # The Qt loop has ended (tray -> Exit). Do not wait for background workers: the card image
+    # preloader's ThreadPoolExecutor kept the process alive (still holding the single-instance
+    # mutex) until thousands of downloads finished, so relaunching Topstone silently did nothing.
+    # All saves are atomic, so terminating here cannot leave a half-written file.
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(0)
 
 if __name__ == "__main__":
     main()

@@ -3,10 +3,10 @@ import glob
 import json
 import os
 import re
-import time
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 from src.utils.paths import get_writable_data_path
+from src.utils.atomic_io import atomic_write_json
 
 RE_SESSION_DIR = re.compile(r"Hearthstone_(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})")
 RE_LINE_TIME = re.compile(r"^[DIWE]\s+(\d{2}):(\d{2}):(\d{2})")
@@ -128,8 +128,7 @@ def _save_backfill_state(state_file: str, state: Dict[str, Any]) -> None:
             # Keep most recent 80 file entries
             ordered = sorted(files.items(), key=lambda kv: float(kv[1].get("mtime", 0)), reverse=True)
             state["files"] = dict(ordered[:80])
-        with open(state_file, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
+        atomic_write_json(state_file, state, ensure_ascii=False, indent=2)
     except Exception:
         pass
 

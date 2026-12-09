@@ -4,6 +4,7 @@ import shutil
 import string
 import sys
 from typing import Any, Dict, List, Optional
+from src.utils.atomic_io import atomic_write_text
 
 DEFAULT_LOG_CONFIG_SECTIONS: Dict[str, List[str]] = {
     "Power": [
@@ -259,40 +260,92 @@ def ensure_hearthstone_log_config() -> bool:
     """
     Ensures %LOCALAPPDATA%/Blizzard/Hearthstone/log.config enables Power, Decks,
     LoadingScreen, Zone, and Arena logs without overwriting unrelated user settings.
-    Returns True if log.config was created or updated.
+    Existing sections are repaired too: a section that is present but disabled
+    (e.g. FilePrinting=false or Verbose=false) used to be left alone, so the tracker
+    silently received no data. Returns True if log.config was created or updated.
     """
     local_app = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     hs_local_dir = os.path.join(local_app, "Blizzard", "Hearthstone")
     log_cfg_path = os.path.join(hs_local_dir, "log.config")
+    enforced_keys = ("LogLevel", "FilePrinting", "Verbose")
 
     existing_text = ""
-    existing_sections = set()
     if os.path.exists(log_cfg_path):
         try:
             with open(log_cfg_path, "r", encoding="utf-8", errors="ignore") as f:
                 existing_text = f.read()
-            for line in existing_text.splitlines():
-                s = line.strip()
-                if s.startswith("[") and s.endswith("]"):
-                    existing_sections.add(s[1:-1].strip())
         except Exception:
-            pass
+            existing_text = ""
 
-    missing = [sec for sec in DEFAULT_LOG_CONFIG_SECTIONS if sec not in existing_sections]
-    if not missing and existing_text:
+    required: Dict[str, Dict[str, str]] = {}
+    for sec, lines in DEFAULT_LOG_CONFIG_SECTIONS.items():
+        kv = {}
+        for ln in lines:
+            if "=" in ln:
+                k, v = ln.split("=", 1)
+                if k.strip() in enforced_keys:
+                    kv[k.strip()] = v.strip()
+        required[sec] = kv
+
+    out_lines: List[str] = []
+    seen_sections = set()
+    seen_keys: Dict[str, set] = {}
+    current = None
+    changed = False
+
+    def _flush_missing_keys(sec_name):
+        nonlocal changed
+        if sec_name in required:
+            for k, v in required[sec_name].items():
+                if k.lower() not in seen_keys.get(sec_name, set()):
+                    out_lines.append(f"{k}={v}")
+                    changed = True
+
+    for raw in existing_text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if current is not None:
+                # drop trailing blank lines of the previous section before appending keys
+                trailing = []
+                while out_lines and not out_lines[-1].strip():
+                    trailing.append(out_lines.pop())
+                _flush_missing_keys(current)
+                out_lines.extend(trailing)
+            current = stripped[1:-1].strip()
+            seen_sections.add(current)
+            seen_keys.setdefault(current, set())
+            out_lines.append(raw)
+            continue
+        if current in required and "=" in stripped and not stripped.startswith((";", "#")):
+            k, v = stripped.split("=", 1)
+            key = k.strip()
+            seen_keys[current].add(key.lower())
+            want = next((wv for wk, wv in required[current].items() if wk.lower() == key.lower()), None)
+            if want is not None and v.strip().lower() != want.lower():
+                out_lines.append(f"{key}={want}")
+                changed = True
+                continue
+        out_lines.append(raw)
+    if current is not None:
+        _flush_missing_keys(current)
+
+    missing = [sec for sec in DEFAULT_LOG_CONFIG_SECTIONS if sec not in seen_sections]
+    if missing:
+        changed = True
+        while out_lines and not out_lines[-1].strip():
+            out_lines.pop()
+        for sec in missing:
+            if out_lines:
+                out_lines.append("")
+            out_lines.append(f"[{sec}]")
+            out_lines.extend(DEFAULT_LOG_CONFIG_SECTIONS[sec])
+
+    if not changed and existing_text:
         return False
 
     os.makedirs(hs_local_dir, exist_ok=True)
-    blocks = []
-    for sec in missing:
-        lines = [f"[{sec}]"] + DEFAULT_LOG_CONFIG_SECTIONS[sec]
-        blocks.append("\n".join(lines))
-
-    addition = "\n\n".join(blocks) + "\n"
-    new_text = (existing_text.rstrip() + "\n\n" + addition) if existing_text.strip() else addition
     try:
-        with open(log_cfg_path, "w", encoding="utf-8") as f:
-            f.write(new_text)
+        atomic_write_text(log_cfg_path, "\n".join(out_lines) + "\n")
         return True
     except Exception:
         return False
@@ -306,11 +359,10 @@ def ensure_user_config() -> Dict[str, Any]:
     cfg: Dict[str, Any] = {}
     created = False
     if os.path.exists(cfg_path):
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        except Exception:
-            cfg = {}
+        # read_config never treats a transient read failure as "empty"; a truly corrupt file is
+        # quarantined and config.json.bak restored, so the user's settings are not wiped here.
+        from src.utils.config_store import read_config
+        cfg = read_config(cfg_path)
     elif os.path.exists(example_path):
         try:
             with open(example_path, "r", encoding="utf-8") as f:
@@ -346,10 +398,9 @@ def ensure_user_config() -> Dict[str, Any]:
     ensure_hearthstone_log_config()
 
     if changed:
-        os.makedirs(os.path.dirname(cfg_path), exist_ok=True)
         try:
-            with open(cfg_path, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2, ensure_ascii=False)
+            from src.utils.config_store import write_config
+            write_config(cfg, cfg_path)
         except Exception:
             pass
 

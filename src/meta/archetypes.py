@@ -5,6 +5,7 @@ import time
 import urllib.request
 from typing import Dict, List, Any, Optional
 from src.utils.i18n import t
+from src.utils.atomic_io import atomic_write_json
 
 HSGURU_API_URL = "https://www.hsguru.com/api/deck-info/{deckcode}"
 DEFAULT_REMOTE_META_URL = "https://raw.githubusercontent.com/berkaymhc/Topstone-Releases/main/data/meta_archetypes.json"
@@ -40,8 +41,7 @@ class ArchetypePredictor:
 
     def save(self):
         os.makedirs(os.path.dirname(self.data_path), exist_ok=True)
-        with open(self.data_path, "w", encoding="utf-8") as f:
-            json.dump(self.archetypes_by_class, f, ensure_ascii=False, indent=2)
+        atomic_write_json(self.data_path, self.archetypes_by_class, ensure_ascii=False, indent=2)
 
     def query_hsguru_archetype(self, deckcode: str) -> Optional[Dict[str, Any]]:
         """HSGuru API'sine bağlanıp deste kodundan Archetype adını çeker."""

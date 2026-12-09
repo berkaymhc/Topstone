@@ -686,7 +686,7 @@
       if (!cid) return;
       const prev = document.getElementById("hoverPreview");
       el.addEventListener("mouseenter", e => {
-        prev.src = `https://art.hearthstonejson.com/v1/render/latest/enUS/256x/${cid}.png`;
+        prev.src = `https://art.hearthstonejson.com/v1/render/latest/enUS/256x/${encodeURIComponent(cid)}.png`;
         prev.style.display = "block";
         movePreview(e);
       });
@@ -771,7 +771,7 @@
 
       const seenTurns = new Map();
       frames.forEach((f, idx) => {
-        const tr = f.turn || 0;
+        const tr = Math.max(0, parseInt(f.turn, 10) || 0);
         if (!seenTurns.has(tr)) seenTurns.set(tr, idx);
       });
       const pills = document.getElementById("turnPills");
@@ -792,7 +792,8 @@
       const log = document.getElementById("timelineLog");
       const frames = currentReplay.frames || [];
       log.innerHTML = frames.map((f, idx) => {
-        const tr = f.turn === 0 ? "M" : `T${f.turn}`;
+        const turnNum = Math.max(0, parseInt(f.turn, 10) || 0);
+        const tr = turnNum === 0 ? "M" : `T${turnNum}`;
         const who = f.actor === "opponent" ? "🔴" : "🔵";
         return `
           <div class="log-row" data-idx="${idx}">
@@ -827,8 +828,8 @@
           <div class="minion-body">
             <div class="minion-name">${esc(m.name || cid || "Minion")}</div>
             <div class="minion-stats">
-              <span class="stat-atk">⚔️${m.atk ?? 0}</span>
-              <span class="stat-hp">❤️${m.hp ?? 0}</span>
+              <span class="stat-atk">⚔️${Number(m.atk) || 0}</span>
+              <span class="stat-hp">❤️${Number(m.hp) || 0}</span>
             </div>
           </div>
         `;
@@ -855,7 +856,7 @@
         } else {
           div.className = "hand-card" + (c.is_created ? " created" : "");
           div.innerHTML = `
-            <span class="cost-orb">${c.cost ?? 0}</span>
+            <span class="cost-orb">${Number(c.cost) || 0}</span>
             ${cid ? `<img class="tile-mini" src="/api/tile/${esc(cid)}.jpg" alt="" onerror="this.style.display='none'" />` : ""}
             <span class="hand-title">${esc(c.name || cid || "Card")}</span>
             ${c.is_created ? `<span title="Created">🎁</span>` : ""}
@@ -879,13 +880,13 @@
       document.getElementById("oppName").textContent = o.name || "Opponent";
       document.getElementById("oppClass").textContent = [o.hero_class, o.archetype].filter(Boolean).join(" • ");
       const oppHeroImg = document.getElementById("oppHeroImg");
-      if (o.hero_card_id) { oppHeroImg.src = `/api/tile/${o.hero_card_id}.jpg`; oppHeroImg.style.display = "block"; }
+      if (o.hero_card_id) { oppHeroImg.src = `/api/tile/${encodeURIComponent(o.hero_card_id)}.jpg`; oppHeroImg.style.display = "block"; }
       else { oppHeroImg.style.display = "none"; }
 
       document.getElementById("friendlyName").textContent = p.name || "Player";
       document.getElementById("friendlyDeckName").textContent = [p.hero_class, p.deck_name].filter(Boolean).join(" • ");
       const frHeroImg = document.getElementById("friendlyHeroImg");
-      if (p.hero_card_id) { frHeroImg.src = `/api/tile/${p.hero_card_id}.jpg`; frHeroImg.style.display = "block"; }
+      if (p.hero_card_id) { frHeroImg.src = `/api/tile/${encodeURIComponent(p.hero_card_id)}.jpg`; frHeroImg.style.display = "block"; }
       else { frHeroImg.style.display = "none"; }
 
       // Stats
@@ -925,7 +926,7 @@
       document.getElementById("eventSummary").textContent = frame.summary || "-";
       document.getElementById("eventActor").textContent = `${frame.actor || "system"} • ${frame.event_type || "event"}`;
       const evImg = document.getElementById("eventCardImg");
-      if (frame.card_id) { evImg.src = `/api/tile/${frame.card_id}.jpg`; evImg.style.display = "block"; }
+      if (frame.card_id) { evImg.src = `/api/tile/${encodeURIComponent(frame.card_id)}.jpg`; evImg.style.display = "block"; }
       else { evImg.style.display = "none"; }
 
       const isWin = currentReplay.result === "WON";

@@ -489,7 +489,7 @@
     <div class="top-actions">
       <button id="btnOpenFeedback" class="btn" style="border-color:rgba(248,113,113,0.45);background:rgba(239,68,68,0.14);color:#fecaca;">
         <span>🐛</span>
-        <span>Report / Feedback</span>
+        <span data-i18n="stats.report_feedback">Report / Feedback</span>
       </button>
       <button id="btnExportStats" class="btn btn-gold">
         <span>📤</span>
@@ -516,28 +516,28 @@
     <!-- TAB 1: OVERVIEW & MATCHUPS -->
     <section id="tabOverview" style="display:flex;flex-direction:column;gap:14px;">
       <div class="filter-bar">
-        <span style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;">Filters:</span>
+        <span style="font-size:11px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px;" data-i18n="stats.filters">Filters:</span>
         <select id="ovPeriodFilter" class="ctrl-select">
-          <option value="ALL">📅 All Time</option>
-          <option value="TODAY">📅 Today</option>
-          <option value="7D">📅 Last 7 Days</option>
-          <option value="30D">📅 Last 30 Days</option>
+          <option value="ALL" data-i18n="stats.all_time">📅 All Time</option>
+          <option value="TODAY" data-i18n="stats.today">📅 Today</option>
+          <option value="7D" data-i18n="stats.last_7_days">📅 Last 7 Days</option>
+          <option value="30D" data-i18n="stats.last_30_days">📅 Last 30 Days</option>
         </select>
         <select id="ovFormatFilter" class="ctrl-select">
-          <option value="ALL">🏆 All Formats</option>
-          <option value="STANDARD">Standard</option>
-          <option value="WILD">Wild</option>
-          <option value="ARENA">Arena / Other</option>
+          <option value="ALL" data-i18n="stats.all_formats_2">🏆 All Formats</option>
+          <option value="STANDARD" data-i18n="stats.standard">Standard</option>
+          <option value="WILD" data-i18n="stats.wild">Wild</option>
+          <option value="ARENA" data-i18n="stats.arena_other">Arena / Other</option>
         </select>
         <select id="ovOrderFilter" class="ctrl-select">
-          <option value="ALL">🪙 All Play Orders</option>
-          <option value="FIRST">⚡ Going First</option>
-          <option value="COIN">🪙 With The Coin</option>
+          <option value="ALL" data-i18n="stats.all_play_orders">🪙 All Play Orders</option>
+          <option value="FIRST" data-i18n="stats.going_first">⚡ Going First</option>
+          <option value="COIN" data-i18n="stats.with_the_coin">🪙 With The Coin</option>
         </select>
         <select id="ovMatrixSort" class="ctrl-select" style="margin-left:auto;">
-          <option value="GAMES">Sort Matrix: Most Played</option>
-          <option value="WR">Sort Matrix: Highest WR</option>
-          <option value="ALPHA">Sort Matrix: Class A–Z</option>
+          <option value="GAMES" data-i18n="stats.sort_matrix_most_played">Sort Matrix: Most Played</option>
+          <option value="WR" data-i18n="stats.sort_matrix_highest_wr">Sort Matrix: Highest WR</option>
+          <option value="ALPHA" data-i18n="stats.sort_matrix_class_a_z">Sort Matrix: Class A–Z</option>
         </select>
       </div>
 
@@ -563,12 +563,12 @@
           <div id="kpiDuration" class="kpi-sub">-</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Best / Worst Matchup</div>
+          <div class="kpi-label" data-i18n="stats.best_worst_matchup">Best / Worst Matchup</div>
           <div id="kpiBestMu" class="kpi-val" style="font-size:16px;">—</div>
           <div id="kpiWorstMu" class="kpi-sub">—</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Recent Form (Last 10)</div>
+          <div class="kpi-label" data-i18n="stats.recent_form_last_10">Recent Form (Last 10)</div>
           <div id="kpiRecentForm" class="form-pills"></div>
           <div id="kpiRecentFormSub" class="kpi-sub">—</div>
         </div>
@@ -577,7 +577,7 @@
       <div class="section-card">
         <div class="section-title">
           <span data-i18n="stats.matchup_matrix">Class Matchup Matrix</span>
-          <span style="font-size:11px;color:var(--text-muted);font-weight:500;">Click any class to filter Match History</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:500;" data-i18n="stats.click_any_class_to_filter_match_history">Click any class to filter Match History</span>
         </div>
         <div id="matchupMatrix" class="matrix-grid"></div>
       </div>
@@ -585,7 +585,7 @@
       <div class="section-card">
         <div class="section-title">
           <span data-i18n="stats.my_decks">My Decks Performance</span>
-          <span style="font-size:11px;color:var(--text-muted);font-weight:500;">Click any deck row to inspect its matchups</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:500;" data-i18n="stats.click_any_deck_row_to_inspect_its_matchu">Click any deck row to inspect its matchups</span>
         </div>
         <div style="overflow-x:auto;">
           <table class="data-table">
@@ -595,9 +595,9 @@
                 <th data-i18n="stats.games">Games</th>
                 <th data-i18n="stats.record">W - L</th>
                 <th data-i18n="stats.winrate">Winrate</th>
-                <th>1st / Coin</th>
-                <th>Avg Turns</th>
-                <th>Last Played</th>
+                <th data-i18n="stats.1st_coin">1st / Coin</th>
+                <th data-i18n="stats.avg_turns_2">Avg Turns</th>
+                <th data-i18n="stats.last_played">Last Played</th>
                 <th data-i18n="stats.replays">Replays</th>
               </tr>
             </thead>
@@ -609,23 +609,23 @@
       <div class="section-card" id="rivalsSection">
         <div class="section-title" style="flex-wrap:wrap;gap:8px;">
           <div>
-            <span>⚔️ Rivals, Nemesis &amp; Personal Notes</span>
-            <span style="font-size:11px;color:var(--text-muted);font-weight:500;margin-left:8px;">100% local on your PC — notes appear in-game on Rematch</span>
+            <span data-i18n="stats.rivals_nemesis_personal_notes">⚔️ Rivals, Nemesis &amp; Personal Notes</span>
+            <span style="font-size:11px;color:var(--text-muted);font-weight:500;margin-left:8px;" data-i18n="stats.100_local_on_your_pc_notes_appear_in_gam">100% local on your PC — notes appear in-game on Rematch</span>
           </div>
-          <input id="rivalsSearchInput" class="ctrl-input" type="text" placeholder="Search opponent or note..." style="width:210px;padding:4px 9px;font-size:12px;" />
+          <input id="rivalsSearchInput" class="ctrl-input" type="text" placeholder="Search opponent or note..." data-i18n-placeholder="stats.search_opponent_or_note" style="width:210px;padding:4px 9px;font-size:12px;" />
         </div>
         <div id="rivalsHighlights" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:12px;"></div>
         <div style="overflow-x:auto;">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Opponent</th>
-                <th>Games</th>
+                <th data-i18n="web.tab_opponent">Opponent</th>
+                <th data-i18n="stats.games">Games</th>
                 <th>W - L</th>
-                <th>Winrate</th>
-                <th>Last Seen Deck</th>
-                <th>Last Match</th>
-                <th>Personal Note</th>
+                <th data-i18n="stats.winrate">Winrate</th>
+                <th data-i18n="stats.last_seen_deck">Last Seen Deck</th>
+                <th data-i18n="stats.last_match">Last Match</th>
+                <th data-i18n="stats.personal_note">Personal Note</th>
               </tr>
             </thead>
             <tbody id="rivalsTableBody"></tbody>
@@ -637,8 +637,8 @@
       <div class="section-card" style="padding:11px 16px;">
         <div class="section-title" style="font-size:12px;">
           <div>
-            <span>Anonymous Community Telemetry</span>
-            <span style="font-size:11px;color:var(--text-muted);font-weight:500;margin-left:8px;">Shares anonymous deck/winrate summaries (no BattleTags or paths) — toggle off anytime</span>
+            <span data-i18n="telemetry.title">Anonymous Community Telemetry</span>
+            <span style="font-size:11px;color:var(--text-muted);font-weight:500;margin-left:8px;" data-i18n="stats.shares_anonymous_deck_winrate_summaries">Shares anonymous deck/winrate summaries (no BattleTags or paths) — toggle off anytime</span>
           </div>
           <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;user-select:none;">
             <span class="ts-switch">
@@ -658,37 +658,37 @@
         <div class="section-title" style="flex-wrap:wrap;gap:8px;">
           <span data-i18n="stats.tab_history">Match History</span>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input id="histSearchInput" class="ctrl-input" type="text" placeholder="Search deck, opponent, archetype..." style="min-width:200px;" />
+            <input id="histSearchInput" class="ctrl-input" type="text" placeholder="Search deck, opponent, archetype..." data-i18n-placeholder="stats.search_deck_opponent_archetype" style="min-width:200px;" />
             <select id="histDeckFilter" class="ctrl-select"></select>
             <select id="histClassFilter" class="ctrl-select"></select>
             <select id="histResultFilter" class="ctrl-select">
-              <option value="ALL">All Results</option>
-              <option value="WON">Wins Only</option>
-              <option value="LOST">Losses Only</option>
+              <option value="ALL" data-i18n="stats.all_results">All Results</option>
+              <option value="WON" data-i18n="stats.wins_only">Wins Only</option>
+              <option value="LOST" data-i18n="stats.losses_only">Losses Only</option>
             </select>
             <select id="histOrderFilter" class="ctrl-select">
-              <option value="ALL">All Orders</option>
-              <option value="FIRST">⚡ Going First</option>
-              <option value="COIN">🪙 The Coin</option>
+              <option value="ALL" data-i18n="stats.all_orders">All Orders</option>
+              <option value="FIRST" data-i18n="stats.going_first">⚡ Going First</option>
+              <option value="COIN" data-i18n="stats.the_coin">🪙 The Coin</option>
             </select>
             <select id="histFormatFilter" class="ctrl-select">
-              <option value="ALL">All Formats</option>
-              <option value="STANDARD">Standard</option>
-              <option value="WILD">Wild</option>
+              <option value="ALL" data-i18n="stats.all_formats">All Formats</option>
+              <option value="STANDARD" data-i18n="stats.standard">Standard</option>
+              <option value="WILD" data-i18n="stats.wild">Wild</option>
             </select>
             <select id="histPeriodFilter" class="ctrl-select">
-              <option value="ALL">All Time</option>
-              <option value="TODAY">Today</option>
-              <option value="7D">Last 7 Days</option>
-              <option value="30D">Last 30 Days</option>
+              <option value="ALL" data-i18n="stats.all_time_2">All Time</option>
+              <option value="TODAY" data-i18n="stats.today_2">Today</option>
+              <option value="7D" data-i18n="stats.last_7_days_2">Last 7 Days</option>
+              <option value="30D" data-i18n="stats.last_30_days_2">Last 30 Days</option>
             </select>
             <select id="histSortFilter" class="ctrl-select">
-              <option value="NEWEST">Sort: Newest</option>
-              <option value="OLDEST">Sort: Oldest</option>
-              <option value="LONGEST">Sort: Longest</option>
-              <option value="SHORTEST">Sort: Shortest</option>
+              <option value="NEWEST" data-i18n="stats.sort_newest">Sort: Newest</option>
+              <option value="OLDEST" data-i18n="stats.sort_oldest">Sort: Oldest</option>
+              <option value="LONGEST" data-i18n="stats.sort_longest">Sort: Longest</option>
+              <option value="SHORTEST" data-i18n="stats.sort_shortest">Sort: Shortest</option>
             </select>
-            <button id="btnResetHistFilters" class="btn btn-sm">↺ Reset</button>
+            <button id="btnResetHistFilters" class="btn btn-sm" data-i18n="stats.reset">↺ Reset</button>
           </div>
         </div>
         <div id="historySummaryStrip" class="summary-strip">Showing 0 matches</div>
@@ -699,9 +699,9 @@
                 <th data-i18n="stats.result">Result</th>
                 <th data-i18n="stats.deck">Deck</th>
                 <th data-i18n="stats.opponent">Opponent</th>
-                <th>Order</th>
+                <th data-i18n="stats.order">Order</th>
                 <th data-i18n="stats.mode">Format</th>
-                <th>Turns / Time</th>
+                <th data-i18n="stats.turns_time">Turns / Time</th>
                 <th data-i18n="stats.date">Date</th>
                 <th data-i18n="stats.replays">Replays</th>
               </tr>
@@ -718,8 +718,8 @@
       <div class="section-card">
         <div class="section-title">
           <div>
-            <span>🔥 Live Meta Decks</span>
-            <span id="liveMetaStatusBadge" class="pill pill-fmt" style="margin-left:8px;">Loading live feed...</span>
+            <span data-i18n="stats.live_meta_decks">🔥 Live Meta Decks</span>
+            <span id="liveMetaStatusBadge" class="pill pill-fmt" style="margin-left:8px;" data-i18n="stats.loading_live_feed">Loading live feed...</span>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <span id="liveMetaUpdatedTxt" style="font-size:11px;color:var(--text-muted);font-weight:600;"></span>
@@ -729,67 +729,67 @@
 
         <div class="filter-bar">
           <div class="filter-group">
-            <span class="filter-lbl">Mode</span>
+            <span class="filter-lbl" data-i18n="stats.mode">Mode</span>
             <select id="metaFormatFilter" class="ctrl-select">
-              <option value="standard" selected>Standard</option>
-              <option value="wild">Wild</option>
-              <option value="twist">Twist</option>
+              <option value="standard" selected data-i18n="stats.standard">Standard</option>
+              <option value="wild" data-i18n="stats.wild">Wild</option>
+              <option value="twist" data-i18n="stats.twist">Twist</option>
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Rank Bracket</span>
+            <span class="filter-lbl" data-i18n="stats.rank_bracket">Rank Bracket</span>
             <select id="metaRankFilter" class="ctrl-select">
-              <option value="top-2000-legend">Top 2000 Legend</option>
-              <option value="legend">Legend</option>
-              <option value="legend-diamond">Diamond – Legend</option>
-              <option value="diamond" selected>Diamond</option>
-              <option value="bronze-gold">Bronze – Gold</option>
-              <option value="all">All Ranks</option>
+              <option value="top-2000-legend" data-i18n="stats.top_2000_legend">Top 2000 Legend</option>
+              <option value="legend" data-i18n="stats.legend">Legend</option>
+              <option value="legend-diamond" data-i18n="stats.diamond_legend">Diamond – Legend</option>
+              <option value="diamond" selected data-i18n="stats.diamond">Diamond</option>
+              <option value="bronze-gold" data-i18n="stats.bronze_gold">Bronze – Gold</option>
+              <option value="all" data-i18n="stats.all_ranks">All Ranks</option>
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Patch / Period</span>
+            <span class="filter-lbl" data-i18n="stats.patch_period">Patch / Period</span>
             <select id="metaTimeFilter" class="ctrl-select">
-              <option value="last-patch" selected>Current Patch</option>
-              <option value="past-3">Past 3 Days</option>
-              <option value="past-7">Past 7 Days</option>
-              <option value="past-20">Past 20 Days</option>
-              <option value="current-season">Current Season</option>
+              <option value="last-patch" selected data-i18n="stats.current_patch">Current Patch</option>
+              <option value="past-3" data-i18n="stats.past_3_days">Past 3 Days</option>
+              <option value="past-7" data-i18n="stats.past_7_days">Past 7 Days</option>
+              <option value="past-20" data-i18n="stats.past_20_days">Past 20 Days</option>
+              <option value="current-season" data-i18n="stats.current_season">Current Season</option>
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Class</span>
+            <span class="filter-lbl" data-i18n="stats.class">Class</span>
             <select id="metaClassFilter" class="ctrl-select">
-              <option value="ALL">All Classes</option>
-              <option value="DEATHKNIGHT">Death Knight</option>
-              <option value="DEMONHUNTER">Demon Hunter</option>
-              <option value="DRUID">Druid</option>
-              <option value="HUNTER">Hunter</option>
-              <option value="MAGE">Mage</option>
-              <option value="PALADIN">Paladin</option>
-              <option value="PRIEST">Priest</option>
-              <option value="ROGUE">Rogue</option>
-              <option value="SHAMAN">Shaman</option>
-              <option value="WARLOCK">Warlock</option>
-              <option value="WARRIOR">Warrior</option>
+              <option value="ALL" data-i18n="stats.all_classes">All Classes</option>
+              <option value="DEATHKNIGHT" data-i18n="stats.death_knight">Death Knight</option>
+              <option value="DEMONHUNTER" data-i18n="stats.demon_hunter">Demon Hunter</option>
+              <option value="DRUID" data-i18n="stats.druid">Druid</option>
+              <option value="HUNTER" data-i18n="stats.hunter">Hunter</option>
+              <option value="MAGE" data-i18n="stats.mage">Mage</option>
+              <option value="PALADIN" data-i18n="stats.paladin">Paladin</option>
+              <option value="PRIEST" data-i18n="stats.priest">Priest</option>
+              <option value="ROGUE" data-i18n="stats.rogue">Rogue</option>
+              <option value="SHAMAN" data-i18n="stats.shaman">Shaman</option>
+              <option value="WARLOCK" data-i18n="stats.warlock">Warlock</option>
+              <option value="WARRIOR" data-i18n="stats.warrior">Warrior</option>
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Min Games</span>
+            <span class="filter-lbl" data-i18n="stats.min_games">Min Games</span>
             <select id="metaMinGamesFilter" class="ctrl-select">
-              <option value="0" selected>Any Games</option>
-              <option value="1">1+ Games</option>
-              <option value="50">50+ Games</option>
-              <option value="200">200+ Games</option>
-              <option value="500">500+ Games</option>
-              <option value="1000">1,000+ Games</option>
-              <option value="2500">2,500+ Games</option>
+              <option value="0" selected data-i18n="stats.any_games">Any Games</option>
+              <option value="1" data-i18n="stats.1_games">1+ Games</option>
+              <option value="50" data-i18n="stats.50_games">50+ Games</option>
+              <option value="200" data-i18n="stats.200_games">200+ Games</option>
+              <option value="500" data-i18n="stats.500_games">500+ Games</option>
+              <option value="1000" data-i18n="stats.1_000_games">1,000+ Games</option>
+              <option value="2500" data-i18n="stats.2_500_games">2,500+ Games</option>
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Min Winrate</span>
+            <span class="filter-lbl" data-i18n="stats.min_winrate">Min Winrate</span>
             <select id="metaMinWrFilter" class="ctrl-select">
-              <option value="0" selected>Any WR</option>
+              <option value="0" selected data-i18n="stats.any_wr">Any WR</option>
               <option value="50">50%+ WR</option>
               <option value="52">52%+ WR</option>
               <option value="55">55%+ WR</option>
@@ -797,28 +797,28 @@
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Max Craft Dust</span>
+            <span class="filter-lbl" data-i18n="stats.max_craft_dust">Max Craft Dust</span>
             <select id="metaMaxDustFilter" class="ctrl-select">
-              <option value="-1" selected>Any Dust</option>
-              <option value="0">0 Dust (Ready!)</option>
-              <option value="1600">≤ 1,600 Dust</option>
-              <option value="3200">≤ 3,200 Dust</option>
-              <option value="6400">≤ 6,400 Dust</option>
+              <option value="-1" selected data-i18n="stats.any_dust">Any Dust</option>
+              <option value="0" data-i18n="stats.0_dust_ready">0 Dust (Ready!)</option>
+              <option value="1600" data-i18n="stats.1_600_dust">≤ 1,600 Dust</option>
+              <option value="3200" data-i18n="stats.3_200_dust">≤ 3,200 Dust</option>
+              <option value="6400" data-i18n="stats.6_400_dust">≤ 6,400 Dust</option>
             </select>
           </div>
           <div class="filter-group">
-            <span class="filter-lbl">Sort By</span>
+            <span class="filter-lbl" data-i18n="stats.sort_by">Sort By</span>
             <select id="metaSortFilter" class="ctrl-select">
-              <option value="winrate" selected>🏆 Highest Winrate</option>
-              <option value="games">🎮 Most Played</option>
-              <option value="dust">💎 Lowest Missing Dust</option>
-              <option value="completeness">✨ Most Owned (%)</option>
-              <option value="total_dust">💰 Cheapest Total Dust</option>
+              <option value="winrate" selected data-i18n="stats.highest_winrate">🏆 Highest Winrate</option>
+              <option value="games" data-i18n="stats.most_played">🎮 Most Played</option>
+              <option value="dust" data-i18n="stats.lowest_missing_dust">💎 Lowest Missing Dust</option>
+              <option value="completeness" data-i18n="stats.most_owned">✨ Most Owned (%)</option>
+              <option value="total_dust" data-i18n="stats.cheapest_total_dust">💰 Cheapest Total Dust</option>
             </select>
           </div>
           <div class="filter-group" style="flex:1;min-width:170px;">
-            <span class="filter-lbl">Search Archetype or Card</span>
-            <input id="metaSearchInput" class="ctrl-input" type="text" placeholder="e.g. Harold, Mage, Elise..." style="width:100%;" />
+            <span class="filter-lbl" data-i18n="stats.search_archetype_or_card">Search Archetype or Card</span>
+            <input id="metaSearchInput" class="ctrl-input" type="text" placeholder="e.g. Harold, Mage, Elise..." data-i18n-placeholder="stats.e_g_harold_mage_elise" style="width:100%;" />
           </div>
         </div>
 
@@ -834,19 +834,19 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="collectionOwnedSummary" class="pill pill-fmt" style="font-size:11px;">Owned: 0 cards</span>
             <button id="btnSyncCollection" class="btn btn-primary btn-sm" data-i18n="craft.sync_decks">🔍 Deep Scan All Logs</button>
-            <button id="btnOwnStandardCR" class="btn btn-green btn-sm">⚡ Own Standard Commons/Rares</button>
+            <button id="btnOwnStandardCR" class="btn btn-green btn-sm" data-i18n="stats.own_standard_commons_rares">⚡ Own Standard Commons/Rares</button>
             <label class="btn btn-sm" style="cursor:pointer;">
-              <span>📥 Import JSON</span>
+              <span data-i18n="stats.import_json">📥 Import JSON</span>
               <input id="inputImportCollection" type="file" accept=".json,application/json" hidden />
             </label>
-            <a href="/api/collection/export" download="topstone_collection.json" class="btn btn-sm">📤 Export</a>
+            <a href="/api/collection/export" download="topstone_collection.json" class="btn btn-sm" data-i18n="stats.export">📤 Export</a>
           </div>
         </div>
         <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45;">
-          💡 Because Topstone is <b>Zero Memory Reading</b> (Blizzard ToS safe) and Battle.net has no collection API, it learns cards from all your Hearthstone deck logs. Click <b>⚡ Own Standard Commons/Rares</b>, import an HSReplay/Firestone JSON, or click <b>✓ Mark Deck Owned</b> on decks you already have.
+          💡 Because Topstone is <b data-i18n="stats.zero_memory_reading">Zero Memory Reading</b> (Blizzard ToS safe) and Battle.net has no collection API, it learns cards from all your Hearthstone deck logs. Click <b data-i18n="stats.own_standard_commons_rares">⚡ Own Standard Commons/Rares</b>, import an HSReplay/Firestone JSON, or click <b data-i18n="stats.mark_deck_owned">✓ Mark Deck Owned</b> on decks you already have.
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input id="craftDeckstringInput" class="ctrl-input" type="text" placeholder="Paste any Hearthstone Deck Code (AAECA... / AAEBA...)..." style="flex:1;min-width:260px;" />
+          <input id="craftDeckstringInput" class="ctrl-input" type="text" placeholder="Paste any Hearthstone Deck Code (AAECA... / AAEBA...)..." data-i18n-placeholder="stats.paste_any_hearthstone_deck_code_aaeca_aa" style="flex:1;min-width:260px;" />
           <button id="btnAnalyzeDeckstring" class="btn btn-gold" data-i18n="craft.analyze_btn">💎 Analyze Dust Cost</button>
           <select id="craftMetaPicker" class="ctrl-select" style="max-width:320px;"></select>
         </div>
@@ -861,8 +861,8 @@
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span id="craftDustBadge" class="pill pill-gold" style="font-size:13px;padding:4px 10px;">0 Dust</span>
-            <button id="btnCraftMarkAllOwned" class="btn btn-primary btn-sm">✓ I Own This Deck</button>
-            <button id="btnCraftCopyCode" class="btn btn-green btn-sm" style="display:none;">📋 Copy Deck Code</button>
+            <button id="btnCraftMarkAllOwned" class="btn btn-primary btn-sm" data-i18n="stats.i_own_this_deck">✓ I Own This Deck</button>
+            <button id="btnCraftCopyCode" class="btn btn-green btn-sm" style="display:none;" data-i18n="stats.copy_deck_code">📋 Copy Deck Code</button>
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;">
@@ -883,7 +883,7 @@
                 <th data-i18n="craft.rarity">Rarity</th>
                 <th data-i18n="craft.owned_req">Owned / Req</th>
                 <th data-i18n="craft.dust">Dust Cost</th>
-                <th>My Copies</th>
+                <th data-i18n="stats.my_copies">My Copies</th>
               </tr>
             </thead>
             <tbody id="craftMissingBody"></tbody>
@@ -894,8 +894,8 @@
       <!-- BEST CRAFTABLE META DECKS FOR YOUR COLLECTION -->
       <div class="section-card">
         <div class="section-title">
-          <span>✨ Best Meta Decks You Can Craft Right Now</span>
-          <span style="font-size:11px;color:var(--text-muted);font-weight:600;">50%+ WR • 200+ Games • Sorted by Lowest Missing Dust</span>
+          <span data-i18n="stats.best_meta_decks_you_can_craft_right_now">✨ Best Meta Decks You Can Craft Right Now</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:600;" data-i18n="stats.50_wr_200_games_sorted_by_lowest_missing">50%+ WR • 200+ Games • Sorted by Lowest Missing Dust</span>
         </div>
         <div id="craftRecommendationsGrid" class="craft-quick-grid"></div>
       </div>
@@ -903,12 +903,12 @@
       <!-- MY COLLECTION QUICK CARD EDITOR -->
       <div class="section-card">
         <div class="section-title">
-          <span>📚 My Collection Editor</span>
+          <span data-i18n="stats.my_collection_editor">📚 My Collection Editor</span>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input id="collectionSearchInput" class="ctrl-input" type="text" placeholder="Search card name or class..." />
+            <input id="collectionSearchInput" class="ctrl-input" type="text" placeholder="Search card name or class..." data-i18n-placeholder="stats.search_card_name_or_class" />
             <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:var(--text-muted);">
               <input id="chkCollectionOwnedOnly" type="checkbox" checked />
-              <span>Owned Only</span>
+              <span data-i18n="stats.owned_only">Owned Only</span>
             </label>
           </div>
         </div>
@@ -916,11 +916,11 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th>Card</th>
-                <th>Class</th>
-                <th>Rarity</th>
-                <th>Craft Dust</th>
-                <th>Owned Copies</th>
+                <th data-i18n="craft.card">Card</th>
+                <th data-i18n="stats.class">Class</th>
+                <th data-i18n="craft.rarity">Rarity</th>
+                <th data-i18n="stats.craft_dust">Craft Dust</th>
+                <th data-i18n="stats.owned_copies">Owned Copies</th>
               </tr>
             </thead>
             <tbody id="collectionSearchBody"></tbody>
@@ -938,23 +938,23 @@
     <div class="fb-modal" style="max-width:460px;">
       <div class="fb-head">
         <div>
-          <div id="noteModalTitle" style="font-size:15px;font-weight:800;">📝 Personal Scout Note</div>
-          <div id="noteModalSub" style="font-size:11px;color:var(--text-muted);margin-top:2px;">100% local — displayed automatically in-game on Rematch.</div>
+          <div id="noteModalTitle" style="font-size:15px;font-weight:800;" data-i18n="stats.personal_scout_note">📝 Personal Scout Note</div>
+          <div id="noteModalSub" style="font-size:11px;color:var(--text-muted);margin-top:2px;" data-i18n="stats.100_local_displayed_automatically_in_gam">100% local — displayed automatically in-game on Rematch.</div>
         </div>
         <button id="btnCloseNote" type="button" class="btn btn-sm" style="padding:4px 9px;">✕</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:6px;">
-        <textarea id="noteTextInput" class="ctrl-input" rows="3" maxlength="240" style="resize:vertical;font-family:inherit;line-height:1.45;" placeholder="e.g. Greedy Control Warrior, holds Brawl until turn 7..."></textarea>
+        <textarea id="noteTextInput" class="ctrl-input" rows="3" maxlength="240" style="resize:vertical;font-family:inherit;line-height:1.45;" placeholder="e.g. Greedy Control Warrior, holds Brawl until turn 7..." data-i18n-placeholder="stats.e_g_greedy_control_warrior_holds_brawl_u"></textarea>
         <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);">
-          <span>Press Ctrl+Enter to save</span>
+          <span data-i18n="stats.press_ctrl_enter_to_save">Press Ctrl+Enter to save</span>
           <span id="noteCharCount">0 / 240</span>
         </div>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px;">
-        <button type="button" id="btnClearNote" class="btn btn-sm" style="border-color:rgba(248,113,113,0.45);color:#fca5a5;">🗑️ Clear Note</button>
+        <button type="button" id="btnClearNote" class="btn btn-sm" style="border-color:rgba(248,113,113,0.45);color:#fca5a5;" data-i18n="stats.clear_note">🗑️ Clear Note</button>
         <div style="display:flex;gap:8px;">
-          <button type="button" id="btnCancelNote" class="btn">Cancel</button>
-          <button type="button" id="btnSaveNote" class="btn btn-primary">💾 Save Note</button>
+          <button type="button" id="btnCancelNote" class="btn" data-i18n="stats.cancel">Cancel</button>
+          <button type="button" id="btnSaveNote" class="btn btn-primary" data-i18n="stats.save_note">💾 Save Note</button>
         </div>
       </div>
     </div>
@@ -965,29 +965,29 @@
     <div class="fb-modal">
       <div class="fb-head">
         <div>
-          <div id="fbModalTitle" style="font-size:16px;font-weight:800;">🐛 Report Bug / Feature Request</div>
-          <div id="fbDeliveryHint" style="font-size:11px;color:var(--text-muted);margin-top:2px;">Send bugs, missing cards, or feature ideas directly with screenshots.</div>
+          <div id="fbModalTitle" style="font-size:16px;font-weight:800;" data-i18n="stats.report_bug_feature_request">🐛 Report Bug / Feature Request</div>
+          <div id="fbDeliveryHint" style="font-size:11px;color:var(--text-muted);margin-top:2px;" data-i18n="stats.send_bugs_missing_cards_or_feature_ideas">Send bugs, missing cards, or feature ideas directly with screenshots.</div>
         </div>
         <button id="btnCloseFeedback" class="btn btn-sm" style="padding:4px 9px;">✕</button>
       </div>
 
       <div class="fb-cats" id="fbCategoryBar">
-        <button type="button" class="fb-cat-btn active" data-cat="bug">🐛 Bug Report</button>
-        <button type="button" class="fb-cat-btn" data-cat="feature">✨ Feature Request</button>
-        <button type="button" class="fb-cat-btn" data-cat="missing">🃏 Missing Card</button>
-        <button type="button" class="fb-cat-btn" data-cat="other">💬 Feedback</button>
+        <button type="button" class="fb-cat-btn active" data-cat="bug" data-i18n="stats.bug_report">🐛 Bug Report</button>
+        <button type="button" class="fb-cat-btn" data-cat="feature" data-i18n="stats.feature_request">✨ Feature Request</button>
+        <button type="button" class="fb-cat-btn" data-cat="missing" data-i18n="stats.missing_card">🃏 Missing Card</button>
+        <button type="button" class="fb-cat-btn" data-cat="other" data-i18n="stats.feedback">💬 Feedback</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:8px;">
-        <input id="fbTitleInput" class="ctrl-input" type="text" maxlength="160" placeholder="Short title (e.g. Overdrawn card showed wrong name)" />
-        <textarea id="fbDescInput" class="ctrl-input" rows="4" maxlength="4000" style="resize:vertical;font-family:inherit;line-height:1.4;" placeholder="Describe what happened, steps to reproduce, or the feature you would like..."></textarea>
-        <input id="fbContactInput" class="ctrl-input" type="text" maxlength="120" placeholder="Optional: Discord username or email (if you want a reply)" />
+        <input id="fbTitleInput" class="ctrl-input" type="text" maxlength="160" placeholder="Short title (e.g. Overdrawn card showed wrong name)" data-i18n-placeholder="stats.short_title_e_g_overdrawn_card_showed_wr" />
+        <textarea id="fbDescInput" class="ctrl-input" rows="4" maxlength="4000" style="resize:vertical;font-family:inherit;line-height:1.4;" placeholder="Describe what happened, steps to reproduce, or the feature you would like..." data-i18n-placeholder="stats.describe_what_happened_steps_to_reproduc"></textarea>
+        <input id="fbContactInput" class="ctrl-input" type="text" maxlength="120" placeholder="Optional: Discord username or email (if you want a reply)" data-i18n-placeholder="stats.optional_discord_username_or_email_if_yo" />
       </div>
 
       <div>
         <div id="fbDropzone" class="fb-dropzone">
-          <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;">🖼️ Attach Screenshot (Click, Drag & Drop, or press Ctrl+V)</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">PNG, JPG, WEBP — max 5 MB</div>
+          <div style="font-size:12.5px;font-weight:700;color:#e2e8f0;" data-i18n="stats.attach_screenshot_click_drag_drop_or_pre">🖼️ Attach Screenshot (Click, Drag & Drop, or press Ctrl+V)</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-top:3px;" data-i18n="stats.png_jpg_webp_max_5_mb">PNG, JPG, WEBP — max 5 MB</div>
           <input id="fbFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
         </div>
         <div id="fbPreviewWrap" class="fb-preview-wrap" style="margin-top:8px;">
@@ -996,7 +996,7 @@
             <div id="fbPreviewName" style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
             <div id="fbPreviewSize" style="font-size:11px;color:var(--text-muted);"></div>
           </div>
-          <button type="button" id="btnRemoveFbImg" class="btn btn-sm">✕ Remove</button>
+          <button type="button" id="btnRemoveFbImg" class="btn btn-sm" data-i18n="stats.remove">✕ Remove</button>
         </div>
       </div>
 
@@ -1012,8 +1012,8 @@
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:2px;">
         <span id="fbHistoryCount" style="font-size:11px;color:var(--text-muted);"></span>
         <div style="display:flex;gap:8px;">
-          <button type="button" id="btnCancelFeedback" class="btn">Cancel</button>
-          <button type="button" id="btnSubmitFeedback" class="btn btn-primary">🚀 Send Report</button>
+          <button type="button" id="btnCancelFeedback" class="btn" data-i18n="stats.cancel">Cancel</button>
+          <button type="button" id="btnSubmitFeedback" class="btn btn-primary" data-i18n="stats.send_report">🚀 Send Report</button>
         </div>
       </div>
     </div>
@@ -1131,10 +1131,10 @@
         document.execCommand("copy");
         ta.remove();
       }
-      showToast(toastMsg || "📋 Deck copied to clipboard!");
+      showToast(toastMsg || t("stats.deck_copied_toast", "📋 Deck copied to clipboard!"));
       if (btn) {
         const orig = btn.textContent;
-        btn.textContent = "✓ Copied!";
+        btn.textContent = t("stats.copied_short", "✓ Copied!");
         setTimeout(() => { btn.textContent = orig; }, 1400);
       }
     }
@@ -1143,6 +1143,10 @@
       document.querySelectorAll("[data-i18n]").forEach(el => {
         const k = el.getAttribute("data-i18n");
         if (i18nStrings[k]) el.textContent = i18nStrings[k];
+      });
+      document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
+        const k = el.getAttribute("data-i18n-placeholder");
+        if (i18nStrings[k]) el.setAttribute("placeholder", i18nStrings[k]);
       });
     }
 
@@ -1153,6 +1157,7 @@
           if (d && d.strings) {
             i18nStrings = d.strings;
             document.documentElement.lang = (d.locale || "en").slice(0, 2);
+            Object.keys(CLASS_DISPLAY).forEach(c => { CLASS_DISPLAY[c] = t("stats." + CLASS_DISPLAY[c].toLowerCase().replace(/ /g, "_"), CLASS_DISPLAY[c]); });
             applyTranslations();
           }
         })
@@ -1201,7 +1206,7 @@
       if (!cid) return;
       const prev = document.getElementById("hoverPreview");
       el.addEventListener("mouseenter", e => {
-        prev.src = `https://art.hearthstonejson.com/v1/render/latest/enUS/256x/${cid}.png`;
+        prev.src = `https://art.hearthstonejson.com/v1/render/latest/enUS/256x/${encodeURIComponent(cid)}.png`;
         prev.style.display = "block";
         const x = Math.min(window.innerWidth - 220, e.clientX + 16);
         const y = Math.max(12, Math.min(window.innerHeight - 310, e.clientY - 120));
@@ -1361,7 +1366,7 @@
       document.getElementById("kpiBestStreak").textContent = t("stats.best_streak", "Best: {n}W", { n: s.best_win_streak ?? 0 });
 
       document.getElementById("kpiTurns").textContent = s.avg_turns ? `${s.avg_turns} T` : "-";
-      document.getElementById("kpiDuration").textContent = s.avg_duration_sec ? `${formatDuration(s.avg_duration_sec)} • ${s.replay_count ?? 0} replays` : `${s.replay_count ?? 0} replays`;
+      document.getElementById("kpiDuration").textContent = s.avg_duration_sec ? `${formatDuration(s.avg_duration_sec)} • ${t("stats.n_replays", "{n} replays", { n: s.replay_count ?? 0 })}` : t("stats.n_replays", "{n} replays", { n: s.replay_count ?? 0 });
 
       const bestMu = s.best_matchup;
       const worstMu = s.worst_matchup;
@@ -1369,8 +1374,8 @@
         ? `<span class="wr-good">vs ${esc(CLASS_DISPLAY[bestMu.class] || bestMu.class)} (${bestMu.winrate}%)</span>`
         : "—";
       document.getElementById("kpiWorstMu").textContent = worstMu
-        ? `Worst: vs ${CLASS_DISPLAY[worstMu.class] || worstMu.class} (${worstMu.winrate}% • ${worstMu.games}g)`
-        : "Play more matches to unlock";
+        ? t("stats.worst_matchup", "Worst: vs {cls} ({wr}% • {g}g)", { cls: CLASS_DISPLAY[worstMu.class] || worstMu.class, wr: worstMu.winrate, g: worstMu.games })
+        : t("stats.play_more_to_unlock", "Play more matches to unlock");
 
       const form = (s.recent_form || []).slice(0, 10);
       const formEl = document.getElementById("kpiRecentForm");
@@ -1379,7 +1384,7 @@
         const fw = form.filter(r => r === "W").length;
         document.getElementById("kpiRecentFormSub").textContent = `${fw}W - ${form.length - fw}L (${Math.round((fw / form.length) * 100)}%)`;
       } else {
-        formEl.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">No recent games</span>`;
+        formEl.innerHTML = `<span style="color:var(--text-muted);font-size:12px;">${esc(t("stats.no_recent_games", "No recent games"))}</span>`;
         document.getElementById("kpiRecentFormSub").textContent = "—";
       }
 
@@ -1393,7 +1398,7 @@
         const wr = c.games > 0 ? c.winrate : 0;
         const lbl = CLASS_DISPLAY[cls] || cls;
         return `
-          <div class="matrix-cell" onclick="openHistoryForClass('${esc(cls)}')" title="Click to view matches vs ${esc(lbl)}">
+          <div class="matrix-cell" onclick="openHistoryForClass('${esc(cls)}')" title="${esc(t("stats.matrix_cell_tooltip", "Click to view matches vs {cls}", { cls: lbl }))}">
             <div class="matrix-head">
               <span>${esc(lbl)}</span>
               <span class="${wrClass(wr, c.games)}">${c.games > 0 ? wr + "%" : "—"}</span>
@@ -1457,11 +1462,11 @@
       const start = (curPage - 1) * pageSize + 1;
       const end = Math.min(totalItems, curPage * pageSize);
       el.innerHTML = `
-        <span>Showing <strong>${start}–${end}</strong> of <strong>${totalItems}</strong> ${label}</span>
+        <span>${t("stats.pager_showing", "Showing {range} of {total} {label}", { range: `<strong>${start}–${end}</strong>`, total: `<strong>${totalItems}</strong>`, label: esc(t("stats.pager_" + label, label)) })}</span>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="btn btn-sm" ${curPage <= 1 ? "disabled" : ""} onclick="${onPageFnName}(${curPage - 1})">◀ Prev</button>
-          <span style="font-weight:700;color:#e2e8f0;padding:0 4px;">Page ${curPage} / ${totalPages}</span>
-          <button type="button" class="btn btn-sm" ${curPage >= totalPages ? "disabled" : ""} onclick="${onPageFnName}(${curPage + 1})">Next ▶</button>
+          <button type="button" class="btn btn-sm" ${curPage <= 1 ? "disabled" : ""} onclick="${onPageFnName}(${curPage - 1})">${esc(t("stats.pager_prev", "◀ Prev"))}</button>
+          <span style="font-weight:700;color:#e2e8f0;padding:0 4px;">${esc(t("stats.pager_page", "Page {cur} / {total}", { cur: curPage, total: totalPages }))}</span>
+          <button type="button" class="btn btn-sm" ${curPage >= totalPages ? "disabled" : ""} onclick="${onPageFnName}(${curPage + 1})">${esc(t("stats.pager_next", "Next ▶"))}</button>
         </div>
       `;
     }
@@ -1512,7 +1517,7 @@
       const pageSlice = list.slice((rivalsPage - 1) * RIVALS_PAGE_SIZE, rivalsPage * RIVALS_PAGE_SIZE);
 
       if (!pageSlice.length) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">${rq ? "No rivals match your search." : "Play matches to build your local Rivals &amp; Nemesis log."}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="color:var(--text-muted);text-align:center;">${esc(rq ? t("stats.no_rivals_match", "No rivals match your search.") : t("stats.no_rivals_yet", "Play matches to build your local Rivals & Nemesis log."))}</td></tr>`;
         renderPagerHtml("rivalsPagination", 1, 0, RIVALS_PAGE_SIZE, "rivals", "setRivalsPage");
         return;
       }
@@ -1521,7 +1526,7 @@
         const lastTxt = r.last_seen_ts ? formatDate(r.last_seen_ts) : "—";
         const isNem = r.losses >= 2 && r.losses > r.wins;
         const badge = isNem
-          ? `<span class="pill pill-lost" style="margin-left:6px;font-size:10px;">🔥 Nemesis</span>`
+          ? `<span class="pill pill-lost" style="margin-left:6px;font-size:10px;">${esc(t("stats.nemesis_badge", "🔥 Nemesis"))}</span>`
           : (r.games >= 2 ? `<span class="pill" style="margin-left:6px;font-size:10px;background:rgba(56,189,248,0.16);color:#7dd3fc;">⚔️ ×${r.games}</span>` : "");
         const notePreview = r.note
           ? `<span style="color:#fde68a;font-size:11.5px;margin-right:6px;">${esc(r.note)}</span>`
@@ -1539,7 +1544,7 @@
             <td>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                 <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px;" title="${esc(r.note || "")}">${notePreview}</div>
-                <button type="button" class="btn btn-sm" onclick='editOpponentNote(${safeName}, ${safeNote})' title="Add or edit local scout note">📝</button>
+                <button type="button" class="btn btn-sm" onclick='editOpponentNote(${esc(safeName)}, ${esc(safeNote)})' title="${esc(t("stats.edit_note_tooltip", "Add or edit local scout note"))}">📝</button>
               </div>
             </td>
           </tr>
@@ -1551,7 +1556,7 @@
     function editOpponentNote(oppName, currentNote) {
       if (!oppName) return;
       activeNoteOpponent = oppName;
-      document.getElementById("noteModalTitle").textContent = `📝 Scout Note — ${oppName}`;
+      document.getElementById("noteModalTitle").textContent = t("stats.note_modal_title", "📝 Scout Note — {name}", { name: oppName });
       const ta = document.getElementById("noteTextInput");
       ta.value = currentNote || "";
       document.getElementById("noteCharCount").textContent = `${ta.value.length} / 240`;
@@ -1578,7 +1583,7 @@
         });
         if (!resp.ok) throw new Error("Failed to save note");
         closeNoteModal();
-        showToast(noteValue.trim() ? `📝 Saved note for ${oppName}` : `🗑️ Cleared note for ${oppName}`);
+        showToast(noteValue.trim() ? t("stats.note_saved_toast", "📝 Saved note for {name}", { name: oppName }) : t("stats.note_cleared_toast", "🗑️ Cleared note for {name}", { name: oppName }));
         await loadStats();
       } catch (e) {
         showToast("⚠️ Could not save note");
@@ -1628,7 +1633,7 @@
       const deckSel = document.getElementById("histDeckFilter");
       const curDeck = deckSel.value || "ALL";
       const allDecks = Array.from(new Set(hList.map(h => h.deck_name).filter(Boolean))).sort();
-      deckSel.innerHTML = `<option value="ALL">All Decks</option>` +
+      deckSel.innerHTML = `<option value="ALL">${esc(t("stats.all_decks", "All Decks"))}</option>` +
         allDecks.map(d => `<option value="${esc(d)}" ${d === curDeck ? "selected" : ""}>${esc(d)}</option>`).join("");
 
       const resF = document.getElementById("histResultFilter").value || "ALL";
@@ -1667,10 +1672,10 @@
       const avgT = tItems.length ? (tItems.reduce((a, b) => a + b.turns, 0) / tItems.length).toFixed(1) : "—";
       const avgD = dItems.length ? formatDuration(Math.round(dItems.reduce((a, b) => a + b.duration_sec, 0) / dItems.length)) : "—";
       document.getElementById("historySummaryStrip").innerHTML =
-        `<span>Showing <strong>${filtered.length}</strong> of ${hList.length} matches</span>` +
-        `<span>Record: <strong class="${wrClass(fWr, filtered.length)}">${fWins}W - ${fLoss}L (${fWr}%)</strong></span>` +
-        `<span>Avg Turns: <strong>${avgT}</strong></span>` +
-        `<span>Avg Time: <strong>${avgD}</strong></span>`;
+        `<span>${t("stats.history_showing", "Showing {shown} of {total} matches", { shown: `<strong>${filtered.length}</strong>`, total: hList.length })}</span>` +
+        `<span>${esc(t("stats.record_label", "Record:"))} <strong class="${wrClass(fWr, filtered.length)}">${fWins}W - ${fLoss}L (${fWr}%)</strong></span>` +
+        `<span>${esc(t("stats.avg_turns_label", "Avg Turns:"))} <strong>${avgT}</strong></span>` +
+        `<span>${esc(t("stats.avg_time_label", "Avg Time:"))} <strong>${avgD}</strong></span>`;
 
       const tbody = document.getElementById("historyTableBody");
       if (!filtered.length) {
@@ -1688,13 +1693,13 @@
         const safeOpp = h.opponent_name ? JSON.stringify(h.opponent_name) : "";
         const safeNote = JSON.stringify(h.opponent_note || "");
         const oppNoteBtn = h.opponent_name
-          ? ` <button type="button" class="btn btn-sm" style="padding:1px 6px;font-size:10px;margin-left:4px;" onclick='editOpponentNote(${safeOpp}, ${safeNote})' title="${h.opponent_note ? esc(h.opponent_note) : "Add local scout note"}">📝</button>`
+          ? ` <button type="button" class="btn btn-sm" style="padding:1px 6px;font-size:10px;margin-left:4px;" onclick='editOpponentNote(${esc(safeOpp)}, ${esc(safeNote)})' title="${h.opponent_note ? esc(h.opponent_note) : esc(t("stats.add_note_tooltip", "Add local scout note"))}">📝</button>`
           : "";
         const oppNoteLine = h.opponent_note
           ? `<div style="font-size:11px;color:#fde68a;font-style:italic;margin-top:2px;">📝 ${esc(h.opponent_note)}</div>`
           : "";
         const ordHtml = h.play_order === "COIN"
-          ? `<span class="pill" style="background:rgba(245,158,11,0.18);color:#fbbf24;">🪙 Coin</span>`
+          ? `<span class="pill" style="background:rgba(245,158,11,0.18);color:#fbbf24;">${esc(t("stats.coin_pill", "🪙 Coin"))}</span>`
           : (h.play_order === "FIRST"
             ? `<span class="pill" style="background:rgba(56,189,248,0.16);color:#7dd3fc;">⚡ 1st</span>`
             : `<span style="color:var(--text-muted);">—</span>`);
@@ -1734,7 +1739,7 @@
       const q = (document.getElementById("metaSearchInput").value || "").trim();
 
       const badge = document.getElementById("liveMetaStatusBadge");
-      badge.textContent = "⏳ Loading live decks...";
+      badge.textContent = t("stats.loading_live_decks", "⏳ Loading live decks...");
 
       const params = new URLSearchParams({
         format: fmt,
@@ -1756,7 +1761,7 @@
         renderLiveMeta();
         populateCraftMetaPicker();
       } catch (err) {
-        badge.textContent = "⚠️ Live feed unavailable";
+        badge.textContent = t("stats.live_feed_unavailable", "⚠️ Live feed unavailable");
       }
     }
 
@@ -1768,16 +1773,16 @@
 
       const totalGamesStr = Number(liveMetaData?.data_points || 0).toLocaleString();
       const matchCnt = Number(liveMetaData?.total_matching || decks.length).toLocaleString();
-      const isLive = liveMetaData?.source === "topstone_community_kv" || liveMetaData?.source === "live_firestone_hsguru";
+      const isLive = liveMetaData?.source === "topstone_community_d1" || liveMetaData?.source === "topstone_community_kv" || liveMetaData?.source === "live_firestone_hsguru";
       badge.textContent = isLive
-        ? `● LIVE • ${totalGamesStr} games • ${matchCnt} decks`
-        : `Offline • ${matchCnt} decks`;
+        ? t("stats.live_badge", "● LIVE • {games} games • {decks} decks", { games: totalGamesStr, decks: matchCnt })
+        : t("stats.offline_badge", "Offline • {decks} decks", { decks: matchCnt });
       const updFmt = formatIsoDate(liveMetaData?.last_updated);
-      updEl.textContent = updFmt ? `Updated: ${updFmt}` : "";
+      updEl.textContent = updFmt ? t("stats.updated_at", "Updated: {date}", { date: updFmt }) : "";
 
       grid.innerHTML = "";
       if (!decks.length) {
-        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:26px;">${isLive ? "No decks match the selected filters (or no community matches recorded for this mode yet)." : "Live feed unavailable and no offline decks match the selected filters."}</div>`;
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:26px;">${isLive ? esc(t("stats.no_meta_decks", "No decks match the selected filters (or no community matches recorded for this mode yet).")) : "Live feed unavailable and no offline decks match the selected filters."}</div>`;
         return;
       }
 
@@ -1788,7 +1793,7 @@
 
         const isReady = (d.missing_dust || 0) === 0;
         const dustPill = isReady
-          ? `<span class="pill pill-won">✅ Ready (0 Dust)</span>`
+          ? `<span class="pill pill-won">${esc(t("stats.ready_zero_dust", "✅ Ready (0 Dust)"))}</span>`
           : `<span class="pill pill-gold">💎 ${Number(d.missing_dust || 0).toLocaleString()} Dust (${d.completeness_pct}%)</span>`;
 
         const wrCls = wrClass(d.winrate, d.total_games || 1);
@@ -1830,17 +1835,17 @@
         const actions = card.querySelector(".deck-actions");
         const copyBtn = document.createElement("button");
         copyBtn.className = "btn btn-green btn-sm";
-        copyBtn.textContent = "📋 Copy Code";
+        copyBtn.textContent = t("stats.copy_code", "📋 Copy Code");
         copyBtn.disabled = !d.deckstring;
         copyBtn.addEventListener("click", () => {
           const clip = formatHearthstoneDeckClipboard(d.name, d.hero_class, d.format, d.deckstring, d.cards);
-          copyTextToClipboard(clip, copyBtn, `📋 Copied "${cleanDeckTitleForHS(d.name)}" for Hearthstone!`);
+          copyTextToClipboard(clip, copyBtn, t("stats.copied_for_hs", "📋 Copied \"{name}\" for Hearthstone!", { name: cleanDeckTitleForHS(d.name) }));
         });
         actions.appendChild(copyBtn);
 
         const craftBtn = document.createElement("button");
         craftBtn.className = "btn btn-gold btn-sm";
-        craftBtn.textContent = "💎 Craft Details";
+        craftBtn.textContent = t("stats.craft_details", "💎 Craft Details");
         craftBtn.addEventListener("click", () => {
           switchTab("craft");
           if (d.deckstring) {
@@ -1857,7 +1862,7 @@
         const listBox = card.querySelector(".deck-expand-list");
         const toggleListBtn = document.createElement("button");
         toggleListBtn.className = "btn btn-sm";
-        toggleListBtn.textContent = `🃏 Decklist (${d.total_cards || 30})`;
+        toggleListBtn.textContent = t("stats.decklist_btn", "🃏 Decklist ({n})", { n: d.total_cards || 30 });
         toggleListBtn.addEventListener("click", () => {
           const open = listBox.style.display === "grid";
           if (!open && !listBox.childElementCount) {
@@ -1875,7 +1880,7 @@
             });
           }
           listBox.style.display = open ? "none" : "grid";
-          toggleListBtn.textContent = open ? `🃏 Decklist (${d.total_cards || 30})` : "▲ Hide Decklist";
+          toggleListBtn.textContent = open ? t("stats.decklist_btn", "🃏 Decklist ({n})", { n: d.total_cards || 30 }) : t("stats.hide_decklist", "▲ Hide Decklist");
         });
         actions.appendChild(toggleListBtn);
 
@@ -1886,7 +1891,7 @@
     function populateCraftMetaPicker() {
       const picker = document.getElementById("craftMetaPicker");
       const decks = (liveMetaData && liveMetaData.decks) || [];
-      picker.innerHTML = `<option value="">Pick Live Meta Deck to Analyze...</option>` +
+      picker.innerHTML = `<option value="">${esc(t("stats.pick_meta_deck", "Pick Live Meta Deck to Analyze..."))}</option>` +
         decks.slice(0, 50).map((d, idx) =>
           `<option value="${idx}">${esc(d.name)} (${esc(d.hero_class)}) • ${d.winrate}% • ${Number(d.missing_dust || 0).toLocaleString()} Dust</option>`
         ).join("");
@@ -1898,19 +1903,19 @@
         const res = await fetch("/api/collection");
         const c = await res.json();
         document.getElementById("collectionOwnedSummary").textContent =
-          `Owned: ${c.unique_cards ?? 0} cards (${c.total_copies ?? 0} copies)`;
+          t("stats.owned_summary", "Owned: {cards} cards ({copies} copies)", { cards: c.unique_cards ?? 0, copies: c.total_copies ?? 0 });
       } catch (_) {}
     }
 
     async function loadCraftRecommendations() {
       const grid = document.getElementById("craftRecommendationsGrid");
-      grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Calculating cheapest top-winrate meta decks...</div>`;
+      grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">${esc(t("stats.calc_recommendations", "Calculating cheapest top-winrate meta decks..."))}</div>`;
       try {
         const res = await fetch("/api/meta/live?format=standard&rank=diamond&time=last-patch&min_games=1&min_wr=0&sort=dust&limit=6");
         const data = await res.json();
         const decks = data.decks || [];
         if (!decks.length) {
-          grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Sync your decks to see personalized craft recommendations.</div>`;
+          grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">${esc(t("stats.sync_for_recommendations", "Sync your decks to see personalized craft recommendations."))}</div>`;
           return;
         }
         grid.innerHTML = "";
@@ -1932,13 +1937,13 @@
             </div>
             <div class="wr-bar-bg"><div class="wr-bar-fill" style="width:${d.completeness_pct}%;background:${ready ? '#22c55e' : '#f59e0b'};"></div></div>
             <div style="display:flex;gap:6px;">
-              <button class="btn btn-green btn-sm rec-copy">📋 Copy</button>
-              <button class="btn btn-gold btn-sm rec-inspect">💎 Inspect Craft</button>
+              <button class="btn btn-green btn-sm rec-copy">${esc(t("stats.copy_btn", "📋 Copy"))}</button>
+              <button class="btn btn-gold btn-sm rec-inspect">${esc(t("stats.inspect_craft", "💎 Inspect Craft"))}</button>
             </div>
           `;
           el.querySelector(".rec-copy").addEventListener("click", ev => {
             const clip = formatHearthstoneDeckClipboard(d.name, d.hero_class, d.format, d.deckstring, d.cards);
-            copyTextToClipboard(clip, ev.currentTarget, `📋 Copied "${cleanDeckTitleForHS(d.name)}" for Hearthstone!`);
+            copyTextToClipboard(clip, ev.currentTarget, t("stats.copied_for_hs", "📋 Copied \"{name}\" for Hearthstone!", { name: cleanDeckTitleForHS(d.name) }));
           });
           el.querySelector(".rec-inspect").addEventListener("click", () => {
             if (d.deckstring) {
@@ -1949,7 +1954,7 @@
           grid.appendChild(el);
         });
       } catch (_) {
-        grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">Unable to load live recommendations.</div>`;
+        grid.innerHTML = `<div style="color:var(--text-muted);font-size:12px;">${esc(t("stats.recommendations_failed", "Unable to load live recommendations."))}</div>`;
       }
     }
 
@@ -1975,11 +1980,11 @@
       const data = lastCraftResult;
       if (!data) return;
       document.getElementById("craftResultCard").style.display = "flex";
-      document.getElementById("craftResultTitle").textContent = data.deck_name || "Analyzed Deck";
+      document.getElementById("craftResultTitle").textContent = data.deck_name || t("stats.analyzed_deck", "Analyzed Deck");
       document.getElementById("craftResultMetaInfo").textContent = data.format ? `[${data.format}]` : "";
       const dustVal = Number(data.missing_dust || 0);
       const dustBadge = document.getElementById("craftDustBadge");
-      dustBadge.textContent = dustVal === 0 ? "✅ 0 Dust (Ready!)" : `💎 ${dustVal.toLocaleString()} Dust`;
+      dustBadge.textContent = dustVal === 0 ? t("stats.zero_dust_ready", "✅ 0 Dust (Ready!)") : t("stats.dust_amount", "💎 {n} Dust", { n: dustVal.toLocaleString() });
       dustBadge.className = "pill " + (dustVal === 0 ? "pill-won" : "pill-gold");
 
       const markAllBtn = document.getElementById("btnCraftMarkAllOwned");
@@ -1999,7 +2004,7 @@
           loadCraftRecommendations();
           loadCollectionSearch();
           if (liveMetaData) loadLiveMeta(false);
-          showToast("✓ All cards in this deck marked as owned!");
+          showToast(t("stats.marked_owned_toast", "✓ All cards in this deck marked as owned!"));
         };
       }
 
@@ -2009,22 +2014,22 @@
         copyBtn.onclick = () => {
           const allCards = [...(data.missing || []), ...(data.owned || [])].sort((a, b) => (a.cost - b.cost) || a.name.localeCompare(b.name));
           const clip = formatHearthstoneDeckClipboard(data.deck_name, data.hero_class || "", data.format || "STANDARD", data.deckstring, allCards);
-          copyTextToClipboard(clip, copyBtn, `📋 Copied "${cleanDeckTitleForHS(data.deck_name)}" for Hearthstone!`);
+          copyTextToClipboard(clip, copyBtn, t("stats.copied_for_hs", "📋 Copied \"{name}\" for Hearthstone!", { name: cleanDeckTitleForHS(data.deck_name) }));
         };
       } else {
         copyBtn.style.display = "none";
       }
 
       document.getElementById("craftResultSub").textContent =
-        `${data.completeness_pct ?? 0}% Complete • ${data.owned_cards ?? 0}/${data.total_cards ?? 0} Cards Owned • ${data.missing_cards ?? 0} Missing`;
+        t("stats.craft_progress", "{pct}% Complete • {owned}/{total} Cards Owned • {missing} Missing", { pct: data.completeness_pct ?? 0, owned: data.owned_cards ?? 0, total: data.total_cards ?? 0, missing: data.missing_cards ?? 0 });
       document.getElementById("craftProgressBar").style.width = `${data.completeness_pct ?? 0}%`;
 
       const missList = data.missing || [];
       const ownedList = data.owned || [];
       const btnMiss = document.getElementById("btnSubMissing");
       const btnOwn = document.getElementById("btnSubOwned");
-      btnMiss.textContent = `Missing Cards (${missList.length})`;
-      btnOwn.textContent = `Owned Cards (${ownedList.length})`;
+      btnMiss.textContent = t("stats.missing_cards_btn", "Missing Cards ({n})", { n: missList.length });
+      btnOwn.textContent = t("stats.owned_cards_btn", "Owned Cards ({n})", { n: ownedList.length });
       btnMiss.className = "btn btn-sm " + (craftViewMode === "missing" ? "btn-gold" : "");
       btnOwn.className = "btn btn-sm " + (craftViewMode === "owned" ? "btn-green" : "");
 
@@ -2032,7 +2037,7 @@
       const tbody = document.getElementById("craftMissingBody");
       tbody.innerHTML = "";
       if (!rows.length) {
-        const msg = craftViewMode === "missing" ? "✅ All cards owned — 0 Dust needed!" : "No owned cards recorded for this deck yet.";
+        const msg = craftViewMode === "missing" ? esc(t("stats.all_cards_owned", "✅ All cards owned — 0 Dust needed!")) : esc(t("stats.no_owned_cards", "No owned cards recorded for this deck yet."));
         tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:#4ade80;font-weight:700;padding:16px;">${msg}</td></tr>`;
         return;
       }
@@ -2092,7 +2097,7 @@
         const tbody = document.getElementById("collectionSearchBody");
         tbody.innerHTML = "";
         if (!cards.length) {
-          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:14px;">No cards found. Uncheck "Owned Only" to add any Hearthstone card.</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:14px;">${esc(t("stats.no_cards_found", "No cards found. Uncheck \"Owned Only\" to add any Hearthstone card."))}</td></tr>`;
           return;
         }
         cards.forEach(c => {
@@ -2204,7 +2209,7 @@
         chk.checked = Boolean(st.enabled);
         badge.textContent = st.enabled ? "ON" : "OFF";
         badge.className = st.enabled ? "ts-state-pill on" : "ts-state-pill";
-        qInfo.textContent = `Queued: ${st.pending_count ?? 0} • Sent: ${st.sent_count ?? 0}`;
+        qInfo.textContent = t("stats.telemetry_queue", "Queued: {q} • Sent: {s}", { q: st.pending_count ?? 0, s: st.sent_count ?? 0 });
       } catch (_) {}
     }
 
@@ -2271,7 +2276,7 @@
           await loadCraftRecommendations();
           await loadCollectionSearch();
           if (liveMetaData) await loadLiveMeta(false);
-          showToast(`📥 Imported ${data.imported_cards || 0} cards into your collection!`);
+          showToast(t("stats.imported_toast", "📥 Imported {n} cards into your collection!", { n: data.imported_cards || 0 }));
         } else {
           showToast("⚠️ Invalid collection JSON file.");
         }
@@ -2369,15 +2374,15 @@
         const st = await res.json();
         const hint = document.getElementById("fbDeliveryHint");
         if (st.direct_enabled) {
-          hint.textContent = "Direct delivery active — your report & screenshot are sent in 1 click (no login needed).";
+          hint.textContent = t("stats.fb_direct_hint", "Direct delivery active — your report & screenshot are sent in 1 click (no login needed).");
         } else {
-          hint.textContent = "Hybrid delivery — prepares a pre-filled report & GitHub Issue (with your diagnostics & screenshot).";
+          hint.textContent = t("stats.fb_hybrid_hint", "Hybrid delivery — prepares a pre-filled report & GitHub Issue (with your diagnostics & screenshot).");
         }
         const d = st.diagnostics || {};
         const dTxt = [d.app_version, d.os, d.locale].filter(Boolean).join(" • ");
         if (dTxt) document.getElementById("fbDiagPreview").textContent = dTxt;
         document.getElementById("fbHistoryCount").textContent =
-          st.submitted_count ? `Saved reports on this PC: ${st.submitted_count}` : "";
+          st.submitted_count ? t("stats.fb_saved_count", "Saved reports on this PC: {n}", { n: st.submitted_count }) : "";
       } catch (_) {}
     }
 
@@ -2437,13 +2442,13 @@
 
       if (title.length < 3 || description.length < 5) {
         resBox.className = "fb-result err";
-        resBox.textContent = "⚠️ Please fill in both a short title (3+ chars) and description (5+ chars).";
+        resBox.textContent = t("stats.fb_validation", "⚠️ Please fill in both a short title (3+ chars) and description (5+ chars).");
         resBox.style.display = "block";
         return;
       }
 
       btn.disabled = true;
-      btn.textContent = "⏳ Sending...";
+      btn.textContent = t("stats.fb_sending", "⏳ Sending...");
       try {
         const resp = await fetch("/api/feedback/submit", {
           method: "POST",
@@ -2461,7 +2466,7 @@
         const data = await resp.json();
         if (!resp.ok) {
           resBox.className = "fb-result err";
-          resBox.textContent = `⚠️ ${data.error || "Could not submit report."}`;
+          resBox.textContent = `⚠️ ${data.error || t("stats.fb_submit_failed", "Could not submit report.")}`;
           resBox.style.display = "block";
           return;
         }
@@ -2493,11 +2498,11 @@
         }
       } catch (err) {
         resBox.className = "fb-result err";
-        resBox.textContent = "⚠️ Network/local server error while sending report.";
+        resBox.textContent = t("stats.fb_network_error", "⚠️ Network/local server error while sending report.");
         resBox.style.display = "block";
       } finally {
         btn.disabled = false;
-        btn.textContent = "🚀 Send Report";
+        btn.textContent = t("stats.send_report", "🚀 Send Report");
       }
     });
 
