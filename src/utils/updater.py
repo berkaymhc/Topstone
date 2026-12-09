@@ -11,7 +11,7 @@ import urllib.request
 import zipfile
 from typing import Any, Callable, Dict, Optional
 
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 DEFAULT_GITHUB_REPO = "berkaymhc/Topstone-Releases"
 CHECKSUMS_ASSET = "SHA256SUMS.txt"
 
