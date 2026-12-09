@@ -474,21 +474,21 @@ class GameState:
 
         return None
 
-    def card_returned_to_deck(self, card_id: str):
+    def card_returned_to_deck(self, card_id: str, is_created: bool = False):
         """Mulligan sırasında veya Tradeable/Shuffle ile kart desteye geri döndüğünde kalan sayıyı artırır."""
         if not card_id:
             return
         with self.lock:
             matched = self._find_matching_deck_cid(card_id)
-            if matched:
+            if matched and not is_created:
                 max_count = self.initial_deck.get(matched, 0)
                 current_count = self.remaining_deck.get(matched, 0)
                 if current_count < max_count:
                     self.remaining_deck[matched] = current_count + 1
                     self.notify()
-                    return
-            # Orijinal destede olmayan (Discover/Created Tradeable vb.) veya ek kopya ise deck_created_cards'a ekle
-            if not self.mulligan_active:
+                return
+            # Orijinal destede olmayan (Discover/Created Tradeable, Typhoon vb.) ise deck_created_cards'a ekle
+            if not self.mulligan_active and self.turn > 0:
                 self.deck_created_cards[card_id] = self.deck_created_cards.get(card_id, 0) + 1
         self.notify()
 
