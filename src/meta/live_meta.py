@@ -184,3 +184,6 @@ class LiveMetaClient:
             "total_matching": len(decks),
             "decks": decks[:lim],
         }
+
+    # Alias used by web_server.py (/api/meta/live)
+    query_live_decks = get_live_meta
