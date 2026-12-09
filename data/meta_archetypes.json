@@ -62,6 +62,21 @@
         "CORE_EX1_619": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Libram / Call to Arms Paladin",
+      "winrate": "58.6%",
+      "signature_cards": [
+        "LOOT_093",
+        "BT_024"
+      ],
+      "cards": {
+        "LOOT_093": 2,
+        "BT_024": 2,
+        "CORE_CS2_093": 2,
+        "CORE_EX1_619": 2
+      },
+      "format": "WILD"
     }
   ],
   "WARRIOR": [
@@ -142,6 +157,36 @@
         "TOY_606": 1
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Lost City Quest Warrior",
+      "winrate": "55.0%",
+      "signature_cards": [
+        "TLC_602",
+        "TLC_602t"
+      ],
+      "cards": {
+        "TLC_602": 1,
+        "CORE_EX1_407": 2,
+        "CORE_EX1_606": 2,
+        "CORE_CS2_108": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Odyn / Skipper Warrior",
+      "winrate": "56.8%",
+      "signature_cards": [
+        "TTN_811",
+        "YOD_022"
+      ],
+      "cards": {
+        "TTN_811": 1,
+        "YOD_022": 2,
+        "CORE_EX1_407": 2,
+        "CORE_EX1_606": 2
+      },
+      "format": "WILD"
     }
   ],
   "DEATHKNIGHT": [
@@ -178,6 +223,34 @@
         "TTN_455": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "BBU Control / Starship DK",
+      "winrate": "56.3%",
+      "signature_cards": [
+        "TLC_433",
+        "GDB_100",
+        "GDB_112"
+      ],
+      "cards": {
+        "TLC_433": 1,
+        "GDB_100": 2,
+        "GDB_112": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Even / Plague Death Knight",
+      "winrate": "54.9%",
+      "signature_cards": [
+        "GIL_692",
+        "TTN_450"
+      ],
+      "cards": {
+        "GIL_692": 1,
+        "TTN_450": 1
+      },
+      "format": "WILD"
     }
   ],
   "WARLOCK": [
@@ -209,6 +282,35 @@
         "CORE_CS2_065": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Rafaam / Quest Warlock",
+      "winrate": "55.4%",
+      "signature_cards": [
+        "TIME_005",
+        "TLC_446"
+      ],
+      "cards": {
+        "TIME_005": 1,
+        "TLC_446": 1,
+        "CORE_CS2_062": 2,
+        "CORE_EX1_302": 2,
+        "CORE_EX1_319": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Questline / Discard Warlock",
+      "winrate": "58.1%",
+      "signature_cards": [
+        "SW_091"
+      ],
+      "cards": {
+        "SW_091": 1,
+        "CORE_EX1_319": 2,
+        "CORE_CS2_062": 2
+      },
+      "format": "WILD"
     }
   ],
   "SHAMAN": [
@@ -237,6 +339,35 @@
         "CORE_EX1_246": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Mountain Quest / Shatter Shaman",
+      "winrate": "55.8%",
+      "signature_cards": [
+        "TLC_229",
+        "CATA_134"
+      ],
+      "cards": {
+        "TLC_229": 1,
+        "CATA_134": 2,
+        "CORE_EX1_259": 2,
+        "CORE_EX1_246": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Even Shaman",
+      "winrate": "58.4%",
+      "signature_cards": [
+        "GIL_692",
+        "CORE_EX1_259"
+      ],
+      "cards": {
+        "GIL_692": 1,
+        "CORE_EX1_259": 2,
+        "CORE_EX1_246": 2
+      },
+      "format": "WILD"
     }
   ],
   "ROGUE": [
@@ -299,6 +430,35 @@
         "CORE_NEW1_027": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Lie in Wait Quest Rogue",
+      "winrate": "55.1%",
+      "signature_cards": [
+        "TLC_513",
+        "TLC_513t"
+      ],
+      "cards": {
+        "TLC_513": 1,
+        "CORE_EX1_145": 2,
+        "CORE_EX1_144": 2,
+        "CORE_CS2_072": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Miracle / Pirate Rogue",
+      "winrate": "58.9%",
+      "signature_cards": [
+        "CORE_EX1_145",
+        "CORE_EX1_144"
+      ],
+      "cards": {
+        "CORE_EX1_145": 2,
+        "CORE_EX1_144": 2,
+        "CORE_CS2_072": 2
+      },
+      "format": "WILD"
     }
   ],
   "PRIEST": [
@@ -328,6 +488,41 @@
         "CORE_EX1_622": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Reach Equilibrium Quest Priest",
+      "winrate": "54.8%",
+      "signature_cards": [
+        "TLC_817",
+        "TLC_817t",
+        "TLC_817t2",
+        "TLC_817t5"
+      ],
+      "cards": {
+        "TLC_817": 1,
+        "CORE_CS1_112": 2,
+        "CORE_EX1_622": 2,
+        "CORE_CS2_234": 2,
+        "CORE_EX1_625": 2,
+        "TOY_381": 2,
+        "EDR_252": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Shadow Aggro Priest",
+      "winrate": "59.2%",
+      "signature_cards": [
+        "SW_446",
+        "CORE_EX1_625"
+      ],
+      "cards": {
+        "SW_446": 1,
+        "CORE_EX1_625": 2,
+        "CORE_CS2_004": 2,
+        "REV_290": 2
+      },
+      "format": "WILD"
     }
   ],
   "MAGE": [
@@ -356,6 +551,40 @@
         "CORE_CS2_029": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Summoner / Shatter Mage",
+      "winrate": "56.1%",
+      "signature_cards": [
+        "CATA_479",
+        "TLC_460",
+        "EDR_846"
+      ],
+      "cards": {
+        "TLC_460": 1,
+        "CATA_479": 2,
+        "EDR_846": 1,
+        "CORE_CS2_029": 2,
+        "CORE_CS2_023": 2,
+        "CORE_CS2_032": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Hostage / Reno Mage",
+      "winrate": "56.4%",
+      "signature_cards": [
+        "EX1_295",
+        "LOE_011"
+      ],
+      "cards": {
+        "EX1_295": 2,
+        "LOE_011": 1,
+        "CORE_CS2_029": 2,
+        "CORE_CS2_023": 2,
+        "CORE_CS2_032": 2
+      },
+      "format": "WILD"
     }
   ],
   "DRUID": [
@@ -370,6 +599,37 @@
         "CORE_CS2_013": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Imbue / Dragon Druid",
+      "winrate": "56.2%",
+      "signature_cards": [
+        "EDR_846",
+        "TLC_239"
+      ],
+      "cards": {
+        "EDR_846": 1,
+        "TLC_239": 1,
+        "CORE_EX1_169": 2,
+        "CORE_CS2_013": 2,
+        "CORE_CS2_012": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Reno / Mill Druid",
+      "winrate": "55.7%",
+      "signature_cards": [
+        "LOE_011",
+        "CORE_EX1_169"
+      ],
+      "cards": {
+        "LOE_011": 1,
+        "CORE_EX1_169": 2,
+        "CORE_CS2_013": 2,
+        "CORE_CS2_012": 2
+      },
+      "format": "WILD"
     }
   ],
   "HUNTER": [
@@ -385,6 +645,36 @@
         "TOY_353": 1
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Food Chain Quest Hunter",
+      "winrate": "55.6%",
+      "signature_cards": [
+        "TLC_830",
+        "TLC_830t"
+      ],
+      "cards": {
+        "TLC_830": 1,
+        "CORE_DS1_184": 2,
+        "CORE_EX1_539": 2,
+        "CORE_EX1_611": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Reno / Beast Hunter",
+      "winrate": "56.0%",
+      "signature_cards": [
+        "LOE_011",
+        "CORE_DS1_184"
+      ],
+      "cards": {
+        "LOE_011": 1,
+        "CORE_DS1_184": 2,
+        "CORE_EX1_539": 2,
+        "CORE_EX1_611": 2
+      },
+      "format": "WILD"
     }
   ],
   "DEMONHUNTER": [
@@ -418,6 +708,35 @@
         "CORE_SCH_713": 2
       },
       "format": "STANDARD"
+    },
+    {
+      "name": "Colossus Quest / Broxigar DH",
+      "winrate": "55.5%",
+      "signature_cards": [
+        "TLC_631",
+        "TLC_901"
+      ],
+      "cards": {
+        "TLC_631": 1,
+        "TLC_901": 2,
+        "CORE_BT_351": 2,
+        "CORE_BT_491": 2
+      },
+      "format": "STANDARD"
+    },
+    {
+      "name": "Questline Demon Hunter",
+      "winrate": "57.2%",
+      "signature_cards": [
+        "SW_039",
+        "CORE_BT_351"
+      ],
+      "cards": {
+        "SW_039": 1,
+        "CORE_BT_351": 2,
+        "CORE_BT_491": 2
+      },
+      "format": "WILD"
     }
   ]
 }
