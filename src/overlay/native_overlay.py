@@ -5571,13 +5571,27 @@ class PlayerDeckOverlay(ResizableOverlay):
         self._settings_open = True
         try:
             dlg = SettingsDialog(self)
-            # Hearthstone'un bulunduğu ekranın ortasına al ve öne getir
-            # (aksi halde oyuncu paneli ayarların önünde kalabiliyordu).
+            # Ayarlar, deste panelinin hemen soluna açılır (sığmazsa sağına).
+            # Panel gizliyse (yüzen logo modu) veya iki yana da sığmıyorsa
+            # Hearthstone'un bulunduğu ekranın ortasına alınır.
             try:
                 dlg.adjustSize()
                 scr = get_screen_bounds()
-                dlg.move(scr.center().x() - dlg.width() // 2,
-                         scr.center().y() - dlg.height() // 2)
+                w, h = dlg.width(), dlg.height()
+                gap = 8
+                pos = None
+                if self.isVisible() and not self.isMinimized():
+                    pg = self.frameGeometry()
+                    y = max(scr.top(), min(pg.top(), scr.bottom() + 1 - h))
+                    left_x = pg.left() - gap - w
+                    right_x = pg.right() + 1 + gap
+                    if h <= scr.height() and left_x >= scr.left():
+                        pos = (left_x, y)
+                    elif h <= scr.height() and right_x + w <= scr.right() + 1:
+                        pos = (right_x, y)
+                if pos is None:
+                    pos = (scr.center().x() - w // 2, scr.center().y() - h // 2)
+                dlg.move(*pos)
             except Exception as e:
                 log_exception("settings_dialog_position", e)
             dlg.show()

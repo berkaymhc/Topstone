@@ -617,7 +617,6 @@
   "stats.turns_time": "Tur / Süre",
   "stats.live_meta_decks": "🔥 Canlı Meta Desteleri",
   "stats.loading_live_feed": "Canlı veri yükleniyor...",
-  "stats.twist": "Twist",
   "stats.rank_bracket": "Rütbe Aralığı",
   "stats.top_2000_legend": "İlk 2000 Efsane",
   "stats.legend": "Efsane",
@@ -768,5 +767,10 @@
   "stats.fb_validation": "⚠️ Lütfen kısa bir başlık (3+ karakter) ve açıklama (5+ karakter) gir.",
   "stats.fb_sending": "⏳ Gönderiliyor...",
   "stats.fb_submit_failed": "Rapor gönderilemedi.",
-  "stats.fb_network_error": "⚠️ Rapor gönderilirken ağ/yerel sunucu hatası oluştu."
+  "stats.fb_network_error": "⚠️ Rapor gönderilirken ağ/yerel sunucu hatası oluştu.",
+  "stats.queue": "Mod Türü",
+  "stats.queue_ranked": "Sadece Ranked",
+  "stats.queue_all": "Ranked + Casual",
+  "stats.ranked": "Ranked",
+  "stats.casual": "Casual"
 }

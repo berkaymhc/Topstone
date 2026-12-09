@@ -7,7 +7,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.cards.deckstrings import DEFAULT_HERO_DBFID, FORMAT_BY_NAME, encode_deckstring
 
-VALID_FORMATS = ("standard", "wild", "twist")
+VALID_FORMATS = ("standard", "wild")
+VALID_QUEUES = ("ranked", "all")
 VALID_RANKS = ("all", "bronze-gold", "diamond", "legend-diamond", "legend", "top-2000-legend")
 VALID_TIME_PERIODS = ("last-patch", "past-3", "past-7", "past-20", "current-season")
 
@@ -108,10 +109,11 @@ class LiveMetaClient:
             return max(1, datetime.now(timezone.utc).day)
         return 30  # last-patch: patch date unknown server-side, use a 30-day window
 
-    def _fetch_community_meta(self, fmt: str, force_refresh: bool = False, days: int = 30) -> Optional[Dict[str, Any]]:
+    def _fetch_community_meta(self, fmt: str, force_refresh: bool = False, days: int = 30, queue: str = "ranked") -> Optional[Dict[str, Any]]:
         """Fetches live community deck stats from the Cloudflare Worker /meta endpoint with a short TTL cache."""
         now = time.time()
-        cache_key = f"{fmt}|{int(days)}"
+        queue = queue if queue in VALID_QUEUES else "ranked"
+        cache_key = f"{fmt}|{int(days)}|{queue}"
         cached = self._community_cache.get(cache_key)
         if not force_refresh and cached and (now - cached.get("ts", 0.0)) < self.CACHE_TTL_SEC:
             return cached.get("data")
@@ -119,7 +121,7 @@ class LiveMetaClient:
         if not force_refresh and (now - self._community_fail_ts) < self.FAIL_BACKOFF_SEC:
             return cached.get("data") if cached else None
         try:
-            url = f"{self.COMMUNITY_META_URL}?format={fmt}&days={int(days)}"
+            url = f"{self.COMMUNITY_META_URL}?format={fmt}&days={int(days)}&mode={queue}"
             req = urllib.request.Request(
                 url,
                 headers={
@@ -318,6 +320,7 @@ class LiveMetaClient:
         sort_by: str = "winrate",
         limit: int = 60,
         force_refresh: bool = False,
+        queue: str = "ranked",
         collection_mgr=None,
         fallback_predictor=None,
     ) -> Dict[str, Any]:
@@ -343,7 +346,10 @@ class LiveMetaClient:
             except Exception:
                 pass
 
-        community_data = self._fetch_community_meta(fmt, force_refresh=force_refresh, days=self._period_to_days(tp))
+        qu = str(queue or "ranked").lower().strip()
+        if qu not in VALID_QUEUES:
+            qu = "ranked"
+        community_data = self._fetch_community_meta(fmt, force_refresh=force_refresh, days=self._period_to_days(tp), queue=qu)
         community_decks = (community_data or {}).get("decks") or []
         community_by_sig: Dict[str, Tuple[int, Dict[str, Any]]] = {}
         community_by_cards: Dict[tuple, Tuple[int, Dict[str, Any]]] = {}

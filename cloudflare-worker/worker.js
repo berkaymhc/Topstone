@@ -309,7 +309,8 @@ const metaCache = new Map(); // per-isolate cache (Cache API is a no-op on worke
 
 async function queryMeta(db, fmt, days, mode, nowSec) {
   const since = daysAgo(nowSec, days - 1);
-  const modeSql = mode === "ranked" ? "AND mode = 'RANKED'" : "";
+  // Old KV-imported rows (mode OTHER) were ranked games, so ranked includes them; CASUAL stays out.
+  const modeSql = mode === "ranked" ? "AND mode IN ('RANKED', 'OTHER')" : "";
   const { results } = await db
     .prepare(
       `SELECT a.hero_class, a.deck_signature, a.games, a.wins, a.last_ts, COALESCE(k.cards, '{}') AS cards

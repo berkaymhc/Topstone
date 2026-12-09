@@ -675,6 +675,8 @@
               <option value="ALL" data-i18n="stats.all_formats">All Formats</option>
               <option value="STANDARD" data-i18n="stats.standard">Standard</option>
               <option value="WILD" data-i18n="stats.wild">Wild</option>
+              <option value="RANKED" data-i18n="stats.ranked">Ranked</option>
+              <option value="CASUAL" data-i18n="stats.casual">Casual</option>
             </select>
             <select id="histPeriodFilter" class="ctrl-select">
               <option value="ALL" data-i18n="stats.all_time_2">All Time</option>
@@ -733,7 +735,13 @@
             <select id="metaFormatFilter" class="ctrl-select">
               <option value="standard" selected data-i18n="stats.standard">Standard</option>
               <option value="wild" data-i18n="stats.wild">Wild</option>
-              <option value="twist" data-i18n="stats.twist">Twist</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <span class="filter-lbl" data-i18n="stats.queue">Queue</span>
+            <select id="metaQueueFilter" class="ctrl-select">
+              <option value="ranked" selected data-i18n="stats.queue_ranked">Ranked Only</option>
+              <option value="all" data-i18n="stats.queue_all">Ranked + Casual</option>
             </select>
           </div>
           <div class="filter-group">
@@ -1254,8 +1262,18 @@
       return true;
     }
 
+    function matchModeLabel(h) {
+      const fmt = String(h.game_format || h.game_mode || "STANDARD").toUpperCase();
+      const fmtLbl = fmt === "STANDARD" ? t("stats.standard", "Standard") : (fmt === "WILD" ? t("stats.wild", "Wild") : fmt);
+      const mode = String(h.game_mode || "").toUpperCase();
+      if (mode === "CASUAL") return `${t("stats.casual", "Casual")} • ${fmtLbl}`;
+      if (mode === "RANKED") return `${t("stats.ranked", "Ranked")} • ${fmtLbl}`;
+      return fmtLbl;
+    }
+
     function matchFormatOk(h, fmt) {
       if (!fmt || fmt === "ALL") return true;
+      if (fmt === "RANKED" || fmt === "CASUAL") return String(h.game_mode || "").toUpperCase() === fmt;
       const hf = String(h.game_format || h.game_mode || "STANDARD").toUpperCase();
       if (fmt === "ARENA") return hf !== "STANDARD" && hf !== "WILD";
       return hf === fmt;
@@ -1715,7 +1733,7 @@
             <td style="font-weight:700;">${esc(h.deck_name)}</td>
             <td><div>${esc(oppLabel)}${oppNoteBtn}</div>${oppNoteLine}</td>
             <td>${ordHtml}</td>
-            <td><span class="pill pill-fmt">${esc(h.game_format || h.game_mode || "STANDARD")}</span></td>
+            <td><span class="pill pill-fmt">${esc(matchModeLabel(h))}</span></td>
             <td style="font-size:12px;color:var(--text-muted);">${esc(turnsTime)}</td>
             <td style="color:var(--text-muted);font-size:12px;">${esc(formatDate(h.timestamp))}</td>
             <td>${rplBtn}</td>
@@ -1728,6 +1746,7 @@
     // ==================== LIVE META EXPLORER (HSGURU / FIRESTONE FEED) ====================
     async function loadLiveMeta(forceRefresh = false) {
       const fmt = document.getElementById("metaFormatFilter").value || "standard";
+      const queue = (document.getElementById("metaQueueFilter") || {}).value || "ranked";
       const rank = document.getElementById("metaRankFilter").value || "diamond";
       const time = document.getElementById("metaTimeFilter").value || "last-patch";
       const cls = document.getElementById("metaClassFilter").value || "ALL";
@@ -1743,6 +1762,7 @@
 
       const params = new URLSearchParams({
         format: fmt,
+        queue,
         rank,
         time,
         class: cls,
@@ -2159,6 +2179,7 @@
 
     [
       "metaFormatFilter",
+      "metaQueueFilter",
       "metaRankFilter",
       "metaTimeFilter",
       "metaClassFilter",

@@ -256,6 +256,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 sort_by = (qs.get("sort") or ["winrate"])[0]
                 q_txt = (qs.get("q") or [""])[0]
                 refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true", "True")
+                queue = (qs.get("queue") or ["ranked"])[0]
                 try:
                     min_games = int((qs.get("min_games") or ["0"])[0])
                 except ValueError:
@@ -297,6 +298,7 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         search_query=q_txt,
                         limit=limit,
                         force_refresh=refresh,
+                        queue=queue,
                         collection_mgr=cm,
                         fallback_predictor=ap,
                     )

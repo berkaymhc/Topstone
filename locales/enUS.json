@@ -616,7 +616,6 @@
   "stats.turns_time": "Turns / Time",
   "stats.live_meta_decks": "🔥 Live Meta Decks",
   "stats.loading_live_feed": "Loading live feed...",
-  "stats.twist": "Twist",
   "stats.rank_bracket": "Rank Bracket",
   "stats.top_2000_legend": "Top 2000 Legend",
   "stats.legend": "Legend",
@@ -767,5 +766,10 @@
   "stats.fb_validation": "⚠️ Please fill in both a short title (3+ chars) and description (5+ chars).",
   "stats.fb_sending": "⏳ Sending...",
   "stats.fb_submit_failed": "Could not submit report.",
-  "stats.fb_network_error": "⚠️ Network/local server error while sending report."
+  "stats.fb_network_error": "⚠️ Network/local server error while sending report.",
+  "stats.queue": "Queue",
+  "stats.queue_ranked": "Ranked Only",
+  "stats.queue_all": "Ranked + Casual",
+  "stats.ranked": "Ranked",
+  "stats.casual": "Casual"
 }
