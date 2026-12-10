@@ -1,6 +1,8 @@
 import re
 from typing import Dict, Any, List, Set, Optional
 
+from src.utils.i18n import t
+
 TRIBES = {
     "beast": "BEAST",
     "demon": "DEMON",
@@ -106,7 +108,9 @@ class CardSynergyDetector:
                 target_schools.add(s_enum)
 
         # Discover & Deck Tutor Kuralları (Firestone Stili Deste Aydınlatma)
-        is_discover_deck = "discover" in stext and ("deck" in stext or "from your deck" in stext or "in your deck" in stext)
+        # Only "Discover ... from/in your deck" pulls from the deck. "Discover a spell. Shuffle it into your
+        # deck" or "If your deck has no minions, Discover ..." are generic Discovers.
+        is_discover_deck = bool(re.search(r"discover[^.]{0,60}\b(?:from|in) your deck", stext))
         is_dredge = "dredge" in stext
         
         # Büyü Discover / Tutor (yalnızca desteden çekme/keşfetme yapan kartlar)
@@ -329,13 +333,16 @@ class CardSynergyDetector:
             if tutor_minion and ttype == "MINION":
                 matched.add(t_cid)
                 continue
-            if tutor_secret and ("secret" in ttext or "secret" in tmechanics):
+            # Tutors need the card to actually BE a Secret / have Deathrattle / Taunt. Matching the word
+            # in the text also caught cards that only mention it (e.g. Tricksy Improviser "cast two
+            # random Mage Secrets" lit up for "Draw a Secret").
+            if tutor_secret and self._has_keyword(tmechanics, ttext, "secret"):
                 matched.add(t_cid)
                 continue
-            if tutor_deathrattle and ("deathrattle" in ttext or "deathrattle" in tmechanics):
+            if tutor_deathrattle and self._has_keyword(tmechanics, ttext, "deathrattle"):
                 matched.add(t_cid)
                 continue
-            if tutor_taunt and ("taunt" in ttext or "taunt" in tmechanics):
+            if tutor_taunt and self._has_keyword(tmechanics, ttext, "taunt"):
                 matched.add(t_cid)
                 continue
 
@@ -367,6 +374,15 @@ class CardSynergyDetector:
             self._cache.clear()
         self._cache[cache_key] = matched
         return matched
+
+    @staticmethod
+    def _has_keyword(mechanics: List[str], clean_text: str, kw: str) -> bool:
+        """True if the card itself has the keyword (mechanics tag; text only as a fallback when the
+        card data has no mechanics list, and only as a leading keyword like 'Secret: ...')."""
+        if mechanics:
+            return kw in mechanics
+        text = re.sub(r"^\s*\[x\]", "", clean_text or "")
+        return bool(re.match(rf"\s*(?:[a-z ]+\.\s*)*{kw}\b", text))
 
     def is_explicit_deck_tutor(self, source_cid: str) -> bool:
         """Returns True if source_cid explicitly draws, tutors, or buffs specific cards from the deck."""
@@ -415,7 +431,9 @@ class CardSynergyDetector:
         cards_out = []
         for c in matched_rows:
             cnt = int(c.get("count", 1) or 1)
-            prob = round((cnt / total_cnt) * 100.0, 1) if total_cnt > 0 else 0.0
+            # Draw odds only make sense when the card really pulls from the deck; for a generic
+            # Discover (random cards from the whole card pool) these are just related cards.
+            prob = round((cnt / total_cnt) * 100.0, 1) if (is_tutor and total_cnt > 0) else 0.0
             cards_out.append({
                 "card_id": c["card_id"],
                 "name": c.get("name", c["card_id"]),
@@ -427,8 +445,9 @@ class CardSynergyDetector:
         return {
             "type": "DISCOVER_DECK_TARGETS",
             "title": f"🎯 {sname}",
-            "subtitle": "Deck Targets / Draw Pool" if is_tutor else "Deck Synergies",
+            "subtitle": t("impact.deck_targets") if is_tutor else t("impact.deck_synergies_generic"),
+            "is_tutor": is_tutor,
             "total_count": total_cnt,
             "cards": cards_out,
-            "empty_msg": "No matching cards left in your deck.",
+            "empty_msg": t("impact.no_matching_left"),
         }

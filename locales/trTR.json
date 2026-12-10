@@ -803,5 +803,8 @@
   "stats.fb_prepared_desc": "Topstone GitHub Issues yeni sekmede açılıyor (bilgilerin ve tanılama verileriyle önceden doldurulmuş):",
   "stats.fb_open_issue": "🚀 Hazır GitHub Issue'yu Aç ↗",
   "stats.fb_diag_label": "Anonim sistem bilgisini ekle",
-  "stats.fb_diag_note": "BattleTag veya yerel dosya yolu asla toplanmaz"
+  "stats.fb_diag_note": "BattleTag veya yerel dosya yolu asla toplanmaz",
+  "impact.deck_targets": "Destedeki Hedefler / Çekiliş Havuzu",
+  "impact.deck_synergies_generic": "Destedeki ilgili kartlar (genel Discover — desteden çekmez)",
+  "impact.no_matching_left": "Destende eşleşen kart kalmadı."
 }

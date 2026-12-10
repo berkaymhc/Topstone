@@ -312,5 +312,68 @@ class InspectorTests(unittest.TestCase):
             self.assertEqual(len(f.readlines()), 2)
 
 
+class SynergyTutorTests(unittest.TestCase):
+    def test_draw_secret_ignores_cards_that_only_mention_secrets(self):
+        from src.engine.synergy import CardSynergyDetector
+        cards = {
+            "ULD_726": {"id": "ULD_726", "type": "SPELL", "text": "Draw a <b>Secret</b> from your deck. It costs (0)."},
+            "JAIL_321": {"id": "JAIL_321", "type": "MINION", "mechanics": ["BATTLECRY"],
+                         "text": "<b>Battlecry:</b> If you've cast a spell this turn, cast two random Mage <b>Secrets</b>."},
+            "AT_002": {"id": "AT_002", "type": "SPELL", "mechanics": ["SECRET"], "text": "<b>Secret:</b> When a minion dies..."},
+            "OLD_SEC": {"id": "OLD_SEC", "type": "SPELL", "text": "[x]<b>Secret:</b> Block fatal damage."},
+        }
+
+        class _DB:
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+        det = CardSynergyDetector(_DB())
+        got = det.find_synergies("ULD_726", ["JAIL_321", "AT_002", "OLD_SEC"], include_self_copy=False)
+        self.assertEqual(got, {"AT_002", "OLD_SEC"})
+
+    def test_generic_discover_is_not_a_deck_tutor(self):
+        from src.engine.synergy import CardSynergyDetector
+        cards = {
+            "GEN": {"id": "GEN", "type": "SPELL", "text": "Discover two <b>Arcane</b> spells from the past."},
+            "SHUF": {"id": "SHUF", "type": "SPELL", "text": "<b>Discover</b> a spell. Shuffle it into your deck."},
+            "DECK": {"id": "DECK", "type": "SPELL", "text": "<b>Discover</b> a spell from your deck."},
+            "ARC": {"id": "ARC", "type": "SPELL", "spellSchool": "ARCANE", "cost": 2, "name": "Arc", "text": "x"},
+        }
+
+        class _DB:
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+        det = CardSynergyDetector(_DB())
+        self.assertFalse(det.is_explicit_deck_tutor("GEN"))
+        self.assertFalse(det.is_explicit_deck_tutor("SHUF"))
+        self.assertTrue(det.is_explicit_deck_tutor("DECK"))
+        deck = [{"card_id": "ARC", "name": "Arc", "cost": 2, "count": 1}]
+        imp = det.build_discover_deck_impact("GEN", deck)
+        self.assertFalse(imp["is_tutor"])
+        self.assertEqual(imp["cards"][0]["prob"], 0.0)  # no fake "draw odds" for a generic Discover
+        self.assertTrue(det.build_discover_deck_impact("DECK", deck)["is_tutor"])
+
+
+class RedditMonitorTests(unittest.TestCase):
+    def test_classify_flatten_and_report(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+        import reddit_monitor as rm
+        self.assertEqual(rm.classify("It crashes when I open stats"), "bug")
+        self.assertEqual(rm.classify("Would be nice to have arena support"), "feature")
+        self.assertEqual(rm.classify("Is this against Blizzard ToS?"), "concern")
+        self.assertEqual(rm.classify("How do I move the overlay?"), "question")
+        self.assertEqual(rm.classify("Looks great, thanks!"), "other")
+        tree = [{"kind": "t1", "data": {"name": "t1_a", "author": "u1", "body": "bug here", "score": 3, "permalink": "/x",
+                 "replies": {"data": {"children": [{"kind": "t1", "data": {"name": "t1_b", "author": "u2", "body": "me too?", "score": 1, "permalink": "/y", "replies": ""}},
+                                                    {"kind": "more", "data": {}}]}}}}]
+        flat = rm.flatten_comments(tree)
+        self.assertEqual([c["id"] for c in flat], ["t1_a", "t1_b"])
+        post = {"title": "T", "permalink": "https://r/x", "score": 5, "num_comments": 2}
+        md = rm.build_report([{"post": post, "new_comments": flat}], [], 0)
+        self.assertIn("Bug reports", md)
+        self.assertIn("u/u2", md)
+
+
 if __name__ == "__main__":
     unittest.main()

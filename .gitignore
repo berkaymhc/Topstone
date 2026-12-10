@@ -59,3 +59,8 @@ cloudflare-worker/.wrangler/
 
 # Cloudflare Worker npm deps
 cloudflare-worker/node_modules/
+
+# Reddit community monitor (credentials, state, reports)
+scripts/.reddit_monitor.json
+scripts/.reddit_monitor_state.json
+community/

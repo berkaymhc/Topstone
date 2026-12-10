@@ -2785,32 +2785,23 @@ class OpponentHandScreenOverlay(QWidget):
             bw.deleteLater()
         self.badge_widgets.clear()
 
-        # Hearthstone 16:9 opponent ZoneHand fan geometry (calibrated on 1920x1080 and scaled by game_h/1080):
-        # Cards fan symmetrically around cx = 0.483 * game_w (slightly left of hero center due to opponent mana bar).
-        # Each card's spacing narrows smoothly as hand grows from 1..12 cards so card i stays anchored on card i's
-        # exposed bottom-left tip even as new cards enter or leave the hand.
+        # Hearthstone 16:9 opponent ZoneHand geometry (calibrated on 1920x1080, scaled by game_h/1080).
+        # Measured on 1920x1080 (2026-12-11): an opponent card is ~106 px wide. Small hands sit side by
+        # side (step = card width); larger hands are squeezed into a ~302 px span that widens slightly
+        # past 6 cards (5 -> 75.5 px, 6 -> 60.5 px, 8 -> 45 px). The old table under-estimated small hands,
+        # and the badge was pinned to each card's left edge, so it landed in the gap between two cards.
         scale = game_h / 1080.0
         cx = (game_x + game_w * 0.483) - overlay_x
-        spacing_table = {
-            1: 0.0,
-            2: 96.0,
-            3: 92.0,
-            4: 86.0,
-            5: 76.0,
-            6: 66.0,
-            7: 58.0,
-            8: 51.0,
-            9: 45.0,
-            10: 40.5,
-            11: 36.5,
-            12: 33.0,
-        }
-        base_spacing = spacing_table.get(n_cards, max(30.0, 405.0 / max(n_cards, 1)))
+        card_w = 106.0
+        hand_span = 302.0 + max(0, n_cards - 6) * 6.25
+        base_spacing = min(card_w, hand_span / (n_cards - 1)) if n_cards >= 2 else 0.0
         spacing = base_spacing * scale
         total_span = (n_cards - 1) * spacing
-        # Anchor onto each card's uncovered bottom-left tip (off the right-hand card's overlap seam)
-        exposed_left_shift = (min(16.0, base_spacing * 0.28) * scale) if n_cards >= 2 else 0.0
-        start_x = cx - (total_span / 2.0) - exposed_left_shift
+        # Left edge of the first card, then centre the badge on the visible part of each card
+        # (the whole card when they don't overlap, the uncovered strip when they do).
+        first_left = cx - (total_span / 2.0) - 19.0 * scale
+        visible_w = (min(base_spacing, card_w) if n_cards >= 2 else card_w) * scale
+        start_x = first_left + visible_w / 2.0
 
         badge_size = max(22, min(28, int(26.0 * scale)))
         mask_region = QRegion()
@@ -5745,7 +5736,14 @@ class PlayerDeckOverlay(ResizableOverlay):
         cfg = get_config().get("overlay", {})
         deck_items = [it for it in self.card_items if getattr(it, "_section_kind", "") == "in_deck" and it.card_id and not it.is_drawn]
         candidate_cids = [it.card_id for it in deck_items]
-        synergy_cids = self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False) if cfg.get("show_synergies", True) else set()
+        # Only glow IN DECK when the choice really pulls from the deck. A generic Discover
+        # ("Discover a spell / an Arcane spell / a Demon") picks from the whole card pool, so glowing
+        # deck cards made it look like it draws them; the popup still lists them as related cards.
+        is_tutor = self.synergy_detector.is_explicit_deck_tutor(source_cid)
+        synergy_cids = (
+            self.synergy_detector.find_synergies(source_cid, candidate_cids, include_self_copy=False)
+            if (is_tutor and cfg.get("show_synergies", True)) else set()
+        )
         has_synergy = bool(synergy_cids)
         for item in self.card_items:
             if getattr(item, "_section_kind", "") == "in_deck" and not item.is_drawn and item.card_id in synergy_cids:

@@ -802,5 +802,8 @@
   "stats.fb_prepared_desc": "Opening Topstone GitHub Issues in a new tab (pre-filled with your details & diagnostics):",
   "stats.fb_open_issue": "🚀 Open Pre-Filled GitHub Issue ↗",
   "stats.fb_diag_label": "Include anonymous system info",
-  "stats.fb_diag_note": "never collects BattleTags or local paths"
+  "stats.fb_diag_note": "never collects BattleTags or local paths",
+  "impact.deck_targets": "Deck Targets / Draw Pool",
+  "impact.deck_synergies_generic": "Related cards in deck (generic Discover — not drawn from deck)",
+  "impact.no_matching_left": "No matching cards left in your deck."
 }
