@@ -4,7 +4,7 @@
 
 Topstone is an open-source, **Memory-Injection-Free / Zero-Overwolf** Hearthstone companion powered purely by Blizzard's official local game logs (`Power.log`, `Decks.log`, `LoadingScreen.log`). It combines a **Direct-to-Game Transparent HUD**, **Interactive Match Replay Viewer**, **Personal Analytics & Meta Explorer**, **Collection & Arcane Dust Craft Advisor**, and **OBS Streamer Studio** in one lightweight Windows app.
 
-> **Quick Install & Automatic Updates:** Download **`Topstone-Setup-v1.4.6.exe`** (1-Click Installer) or **`Topstone-v1.4.6-win64-portable.zip`** from [GitHub Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) — no Python or third-party launcher required. New Hearthstone cards & balance patches (`HearthstoneJSON`), live meta archetypes (`GitHub Raw`), and app updates (`AutoUpdater`) sync automatically from inside the app.
+> **Quick Install & Automatic Updates:** Download **`Topstone-Setup-v1.4.7.exe`** (1-Click Installer) or **`Topstone-v1.4.7-win64-portable.zip`** from [GitHub Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) — no Python or third-party launcher required. New Hearthstone cards & balance patches (`HearthstoneJSON`), live meta archetypes (`GitHub Raw`), and app updates (`AutoUpdater`) sync automatically from inside the app.
 
 ---
 
@@ -42,7 +42,7 @@ Topstone automatically runs a local HTTP/SSE server (`http://127.0.0.1:5878`), a
 ## 🚀 Installation
 
 ### Option A — One-Click Windows Installer (Recommended)
-1. Download **`Topstone-Setup-v1.4.6.exe`** from the [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) page and run it.
+1. Download **`Topstone-Setup-v1.4.7.exe`** from the [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) page and run it.
 2. Launch **Topstone** from your Desktop or Start Menu — your Hearthstone path, `log.config`, and language are configured automatically.
 3. Use the Windows **System Tray** icon to open Settings, Replays, Stats/Craft, OBS Studio, or check for 1-click in-app updates.
 
