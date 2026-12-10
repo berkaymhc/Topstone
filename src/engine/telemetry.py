@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from src.utils.paths import get_config_path, get_writable_data_path
 from src.utils.updater import APP_VERSION
 from src.utils.atomic_io import atomic_write_json, load_json_safe
+from src.utils.errlog import log_exception
 
 
 class TelemetryManager:
@@ -23,6 +24,8 @@ class TelemetryManager:
     MAX_QUEUE_ITEMS = 200
     BATCH_SIZE = 50  # must not exceed the Worker's MAX_MATCHES_PER_REQUEST
     DEFAULT_ENDPOINT = "https://topstone-telemetry.berkaymhc37.workers.dev/telemetry"
+    HEARTBEAT_INTERVAL_SEC = 300  # Worker counts an install as "online" for 11 minutes after a ping
+    PUBLIC_STATS_TTL_SEC = 60
 
     def __init__(self, queue_file: Optional[str] = None, config_path: Optional[str] = None):
         self.queue_file = queue_file or get_writable_data_path("telemetry_queue.json", seed_from_bundle=False)
@@ -32,6 +35,13 @@ class TelemetryManager:
         # send the same matches twice and drop newer queued matches.
         self._flush_lock = threading.Lock()
         self._flush_again = False
+        self._heartbeat_thread: Optional[threading.Thread] = None
+        self._heartbeat_stop = threading.Event()
+        self._public_stats: Optional[Dict[str, Any]] = None
+        self._public_stats_at = 0.0
+        self._public_stats_lock = threading.Lock()
+        self._downloads: Optional[int] = None
+        self._downloads_at = 0.0
         os.makedirs(os.path.dirname(self.queue_file), exist_ok=True)
         self._store: Dict[str, Any] = self._load_store()
 
@@ -56,8 +66,8 @@ class TelemetryManager:
     def _save_store(self) -> None:
         try:
             atomic_write_json(self.queue_file, self._store, ensure_ascii=False, separators=(",", ":"))
-        except Exception:
-            pass
+        except Exception as _e:
+            log_exception("telemetry._save_store", _e)
 
     def is_enabled(self) -> bool:
         cfg = self._load_config()
@@ -147,6 +157,129 @@ class TelemetryManager:
     def _get_endpoint(self) -> str:
         cfg = self._load_config()
         return str((cfg.get("telemetry") or {}).get("endpoint", "") or self.DEFAULT_ENDPOINT).strip()
+
+    def _service_url(self, path: str) -> str:
+        """Builds another Worker URL (e.g. /ping) from the telemetry endpoint's origin."""
+        endpoint = self._get_endpoint()
+        if not endpoint.startswith("https://"):
+            return ""
+        from urllib.parse import urlsplit
+        parts = urlsplit(endpoint)
+        return f"{parts.scheme}://{parts.netloc}{path}"
+
+    # ---------- presence heartbeat (online counter) ----------
+
+    def start_heartbeat(self) -> None:
+        """Pings the Worker every few minutes while the app runs (only when telemetry is enabled).
+        Sends just the random anonymous id and app version, nothing else."""
+        if self._heartbeat_thread and self._heartbeat_thread.is_alive():
+            return
+        self._heartbeat_stop.clear()
+        self._heartbeat_thread = threading.Thread(target=self._heartbeat_loop, name="TelemetryHeartbeat", daemon=True)
+        self._heartbeat_thread.start()
+
+    def stop_heartbeat(self) -> None:
+        self._heartbeat_stop.set()
+
+    def _heartbeat_loop(self) -> None:
+        while not self._heartbeat_stop.is_set():
+            try:
+                if self.is_enabled():
+                    self.send_heartbeat()
+            except Exception as e:
+                try:
+                    from src.utils.errlog import log_exception
+                    log_exception("telemetry.heartbeat", e, interval=3600)
+                except Exception:
+                    pass
+            self._heartbeat_stop.wait(self.HEARTBEAT_INTERVAL_SEC)
+
+    def send_heartbeat(self) -> bool:
+        url = self._service_url("/ping")
+        if not url:
+            return False
+        body = json.dumps(
+            {"client_hash": self._store.get("anonymous_id", ""), "app_version": APP_VERSION},
+            separators=(",", ":"),
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": "application/json", "User-Agent": f"Topstone/{APP_VERSION}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return 200 <= resp.status < 300
+        except Exception:
+            return False
+
+    # ---------- public community stats (users / online / downloads) ----------
+
+    def get_public_stats(self, force: bool = False) -> Dict[str, Any]:
+        """Returns the Worker's public counters, cached for a minute. Works even with telemetry off
+        (it only reads public numbers). On failure returns the last good value with ok=False."""
+        with self._public_stats_lock:
+            now = time.time()
+            if not force and self._public_stats and now - self._public_stats_at < self.PUBLIC_STATS_TTL_SEC:
+                return dict(self._public_stats)
+            url = self._service_url("/stats/public")
+            data: Optional[Dict[str, Any]] = None
+            if url:
+                req = urllib.request.Request(url, headers={"User-Agent": f"Topstone/{APP_VERSION}"})
+                try:
+                    with urllib.request.urlopen(req, timeout=6) as resp:
+                        if 200 <= resp.status < 300:
+                            raw = json.loads(resp.read().decode("utf-8") or "{}")
+                            if isinstance(raw, dict) and "users_total" in raw:
+                                data = raw
+                except Exception:
+                    data = None
+            if data is None:
+                stale = dict(self._public_stats or {})
+                stale["ok"] = False
+                # Retry sooner than the normal TTL, but not on every request.
+                self._public_stats_at = now - self.PUBLIC_STATS_TTL_SEC + 15
+                return stale
+            keys = ("users_total", "online_now", "active_24h", "active_7d", "matches_total", "downloads_total", "generated_at")
+            clean = {k: (int(data[k]) if isinstance(data.get(k), (int, float)) else None) for k in keys}
+            if clean["downloads_total"] is None:
+                # The Worker's GitHub calls are often rate limited on Cloudflare's shared IPs; ask GitHub
+                # directly from this PC instead (cached for 30 min, well under the 60/hour anonymous limit).
+                clean["downloads_total"] = self._fetch_downloads_direct()
+            clean["ok"] = True
+            self._public_stats = clean
+            self._public_stats_at = now
+            return dict(clean)
+
+    DOWNLOADS_TTL_SEC = 30 * 60
+
+    def _fetch_downloads_direct(self) -> Optional[int]:
+        now = time.time()
+        if self._downloads_at and now - self._downloads_at < self.DOWNLOADS_TTL_SEC:
+            return self._downloads
+        self._downloads_at = now
+        try:
+            from src.utils.updater import DEFAULT_GITHUB_REPO
+            total = 0
+            for page in range(1, 6):
+                req = urllib.request.Request(
+                    f"https://api.github.com/repos/{DEFAULT_GITHUB_REPO}/releases?per_page=100&page={page}",
+                    headers={"User-Agent": f"Topstone/{APP_VERSION}", "Accept": "application/vnd.github+json"},
+                )
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    rels = json.loads(resp.read().decode("utf-8") or "[]")
+                if not isinstance(rels, list) or not rels:
+                    break
+                for r in rels:
+                    for a in (r.get("assets") or []):
+                        name = str(a.get("name") or "").lower()
+                        if name.endswith((".exe", ".zip")):
+                            total += int(a.get("download_count") or 0)
+                if len(rels) < 100:
+                    break
+            self._downloads = total
+        except Exception:
+            pass  # keep the previous value; network/rate-limit failures are expected here
+        return self._downloads
 
     def _start_flush(self) -> None:
         endpoint = self._get_endpoint()

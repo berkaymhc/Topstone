@@ -8,6 +8,7 @@ from src.engine.stats_manager import StatsManager
 from src.engine.quests import QuestsManager
 from src.engine.turn_advisor import TurnPlayAdvisor
 from src.utils.i18n import t
+from src.utils.errlog import log_exception
 
 def get_config() -> Dict[str, Any]:
     from src.utils.config_store import read_config
@@ -1491,10 +1492,9 @@ class GameState:
             self.screen_mode = mode
             if prev_mode:
                 self.prev_screen_mode = prev_mode
-            if prev_mode == "TAVERN_BRAWL" or mode == "TAVERN_BRAWL":
-                self.set_brawl_mode()
-            elif prev_mode == "BACON" or mode == "BACON":
-                self.set_battlegrounds_mode()
+            # Just visiting the Tavern Brawl / Battlegrounds screen must not wipe the selected deck.
+            # The real mode is set when a game starts: Power.log GameType -> set_game_type(), and
+            # CREATE_GAME / "Finding Game With Hero" still look at screen_mode for early detection.
 
             if mode in ("TOURNAMENT", "HUB", "COLLECTIONMANAGER", "DRAFT", "TAVERN_BRAWL", "BACON") and self.game_status in ("IN_GAME", "MATCH_OVER"):
                 self.game_status = "WAITING"
@@ -1504,11 +1504,7 @@ class GameState:
                     self.game_mode = "TOURNAMENT"
                     self.is_brawl = False
                     self.is_dynamic_deck = False
-                    self.remaining_deck = dict(self.initial_deck)
-                elif mode == "TAVERN_BRAWL":
-                    self.set_brawl_mode()
-                elif mode == "BACON":
-                    self.set_battlegrounds_mode()
+                self.remaining_deck = dict(self.initial_deck)
                 self.player_hand.clear()
                 self.player_hand_cards.clear()
                 self.player_other_cards.clear()
@@ -1708,8 +1704,8 @@ class GameState:
             if self.initial_deck and hasattr(self, "collection_mgr") and self.collection_mgr:
                 try:
                     self.collection_mgr.mark_cards_owned(dict(self.initial_deck))
-                except Exception:
-                    pass
+                except Exception as _e:
+                    log_exception("game_state.set_deck", _e)
 
             if self.game_status != "IN_GAME":
                 self.friendly_deck_count = None
@@ -1794,8 +1790,8 @@ class GameState:
                         is_win=(result.upper() in ("WON", "WIN")),
                         opp_class=o_cls,
                     )
-            except Exception:
-                pass
+            except Exception as _e:
+                log_exception("game_state.record_match_result", _e)
             try:
                 if hasattr(self, "secret_tracker") and self.secret_tracker:
                     self.secret_tracker.reset()
@@ -1807,14 +1803,14 @@ class GameState:
                         created_at_ts=_bf_ts,
                         duration_sec_override=_bf_dur,
                     )
-            except Exception:
-                pass
+            except Exception as _e:
+                log_exception("game_state.record_match_result", _e)
             if not _is_bf:
                 try:
                     if hasattr(self, "telemetry_mgr") and self.telemetry_mgr:
                         self.telemetry_mgr.enqueue_match(self, result)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    log_exception("game_state.record_match_result", _e)
                 is_win = (result.upper() in ("WON", "WIN"))
                 is_ranked = (getattr(self, "game_mode", "") == "RANKED" or self.game_format != "CASUAL")
                 if hasattr(self, "quests_mgr") and self.quests_mgr:

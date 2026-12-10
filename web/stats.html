@@ -46,7 +46,7 @@
       z-index: 30;
       flex-wrap: wrap;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 800; font-size: 16px; }
     .brand-logo { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; box-shadow: 0 2px 10px rgba(56, 189, 248, 0.35); }
     .brand-badge {
       padding: 2px 8px;
@@ -102,6 +102,12 @@
       color: #fde68a;
     }
     .btn-sm { padding: 4px 9px; font-size: 11px; border-radius: 6px; }
+    .community-strip { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .community-strip[hidden] { display: none; }
+    .cs-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-panel); font-size: 11px; font-weight: 700; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .cs-pill strong { color: var(--text); font-weight: 800; }
+    .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18); }
+    .community-strip.stale .cs-dot { background: #94a3b8; box-shadow: none; }
 
     main.wrap {
       width: 100%;
@@ -485,6 +491,11 @@
       <img src="/api/logo.png" alt="Topstone" class="brand-logo" />
       <span>Topstone</span>
       <span class="brand-badge" data-i18n="stats.title">Analytics & Live Meta Dashboard</span>
+      <div id="communityStrip" class="community-strip" hidden>
+        <span class="cs-pill" id="csOnline"><span class="cs-dot"></span><strong id="csOnlineN">0</strong> <span data-i18n="stats.cs_online">online</span></span>
+        <span class="cs-pill" id="csUsers">👥 <strong id="csUsersN">0</strong> <span data-i18n="stats.cs_users">users</span></span>
+        <span class="cs-pill" id="csDownloads">⬇ <strong id="csDownloadsN">0</strong> <span data-i18n="stats.cs_downloads">downloads</span></span>
+      </div>
     </div>
     <div class="top-actions">
       <button id="btnOpenFeedback" class="btn" style="border-color:rgba(248,113,113,0.45);background:rgba(239,68,68,0.14);color:#fecaca;">
@@ -744,7 +755,8 @@
               <option value="all" data-i18n="stats.queue_all">Ranked + Casual</option>
             </select>
           </div>
-          <div class="filter-group">
+          <!-- Hidden: community telemetry has no rank data, so this filter changed nothing. Kept for JS/params. -->
+          <div class="filter-group" style="display:none;">
             <span class="filter-lbl" data-i18n="stats.rank_bracket">Rank Bracket</span>
             <select id="metaRankFilter" class="ctrl-select">
               <option value="top-2000-legend" data-i18n="stats.top_2000_legend">Top 2000 Legend</option>
@@ -787,6 +799,10 @@
             <select id="metaMinGamesFilter" class="ctrl-select">
               <option value="0" selected data-i18n="stats.any_games">Any Games</option>
               <option value="1" data-i18n="stats.1_games">1+ Games</option>
+              <option value="3" data-i18n="stats.3_games">3+ Games</option>
+              <option value="5" data-i18n="stats.5_games">5+ Games</option>
+              <option value="10" data-i18n="stats.10_games">10+ Games</option>
+              <option value="25" data-i18n="stats.25_games">25+ Games</option>
               <option value="50" data-i18n="stats.50_games">50+ Games</option>
               <option value="200" data-i18n="stats.200_games">200+ Games</option>
               <option value="500" data-i18n="stats.500_games">500+ Games</option>
@@ -1011,7 +1027,7 @@
       <label style="display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:var(--text-muted);cursor:pointer;">
         <input type="checkbox" id="chkFbDiagnostics" checked style="margin-top:2px;" />
         <span>
-          Include anonymous system info (<span id="fbDiagPreview">Topstone version, Windows OS, locale</span> — never collects BattleTags or local paths)
+          <span data-i18n="stats.fb_diag_label">Include anonymous system info</span> (<span id="fbDiagPreview">Topstone version, Windows OS, locale</span>) — <span data-i18n="stats.fb_diag_note">never collects BattleTags or local paths</span>
         </span>
       </label>
 
@@ -1507,22 +1523,22 @@
 
       const cardHtml = (label, icon, item, accent, emptyTxt) => {
         if (!item) {
-          return `<div class="kpi-card" style="padding:10px 12px;"><div class="kpi-label">${icon} ${label}</div><div class="kpi-sub" style="margin-top:6px;">${emptyTxt}</div></div>`;
+          return `<div class="kpi-card" style="padding:10px 12px;"><div class="kpi-label">${icon} ${esc(label)}</div><div class="kpi-sub" style="margin-top:6px;">${esc(emptyTxt)}</div></div>`;
         }
         const clsLbl = item.last_archetype || CLASS_DISPLAY[item.last_class] || item.last_class || "";
         return `
           <div class="kpi-card" style="padding:10px 12px;border-color:${accent};">
-            <div class="kpi-label">${icon} ${label}</div>
+            <div class="kpi-label">${icon} ${esc(label)}</div>
             <div class="kpi-val" style="font-size:17px;margin-top:2px;">${esc(item.opponent_name)}</div>
-            <div class="kpi-sub">${item.wins}W - ${item.losses}L (${item.winrate}%)${clsLbl ? " • " + esc(clsLbl) : ""}</div>
+            <div class="kpi-sub">${Number(item.wins)}W - ${Number(item.losses)}L (${Number(item.winrate)}%)${clsLbl ? " • " + esc(clsLbl) : ""}</div>
           </div>
         `;
       };
 
       hlBox.innerHTML =
-        cardHtml("Biggest Nemesis", "🔥", rv.nemesis, "rgba(248,113,113,0.45)", "No nemesis yet (2+ losses vs same rival)") +
-        cardHtml("Favorite Matchup Rival", "🏆", rv.favorite_prey, "rgba(52,211,153,0.45)", "No dominated rival yet (2+ wins)") +
-        cardHtml("Most Frequent Rival", "⚔️", rv.most_frequent, "rgba(56,189,248,0.45)", "No repeat opponents yet");
+        cardHtml(t("stats.rv_nemesis", "Biggest Nemesis"), "🔥", rv.nemesis, "rgba(248,113,113,0.45)", t("stats.rv_nemesis_empty", "No nemesis yet (2+ losses vs same rival)")) +
+        cardHtml(t("stats.rv_prey", "Favorite Matchup Rival"), "🏆", rv.favorite_prey, "rgba(52,211,153,0.45)", t("stats.rv_prey_empty", "No dominated rival yet (2+ wins)")) +
+        cardHtml(t("stats.rv_frequent", "Most Frequent Rival"), "⚔️", rv.most_frequent, "rgba(56,189,248,0.45)", t("stats.rv_frequent_empty", "No repeat opponents yet"));
 
       const rq = ((document.getElementById("rivalsSearchInput") || {}).value || "").trim().toLowerCase();
       const allList = rv.top_rivals || [];
@@ -1814,9 +1830,11 @@
         const isReady = (d.missing_dust || 0) === 0;
         const dustPill = isReady
           ? `<span class="pill pill-won">${esc(t("stats.ready_zero_dust", "✅ Ready (0 Dust)"))}</span>`
-          : `<span class="pill pill-gold">💎 ${Number(d.missing_dust || 0).toLocaleString()} Dust (${d.completeness_pct}%)</span>`;
+          : `<span class="pill pill-gold">💎 ${esc(t("stats.dust_n", "{n} Dust", { n: Number(d.missing_dust || 0).toLocaleString() }))} (${Number(d.completeness_pct || 0)}%)</span>`;
 
-        const wrCls = wrClass(d.winrate, d.total_games || 1);
+        const games = Number(d.total_games || 0);
+        const lowSample = games < 10;
+        const wrCls = lowSample ? "" : wrClass(Number(d.winrate), games || 1);
         card.innerHTML = `
           <div class="meta-top">
             <div>
@@ -1826,17 +1844,17 @@
                 <span>•</span>
                 <span>${esc(d.format)}</span>
                 <span>•</span>
-                <span>Total: ${Number(d.total_dust || 0).toLocaleString()} Dust</span>
+                <span>${esc(t("stats.meta_total_dust", "Total: {n} Dust", { n: Number(d.total_dust || 0).toLocaleString() }))}</span>
               </div>
             </div>
             <div class="meta-stats-col">
-              <div class="meta-wr ${wrCls}">${d.winrate}%</div>
-              <div class="meta-games">${Number(d.total_games || 0).toLocaleString()} games</div>
+              <div class="meta-wr ${wrCls}"${lowSample ? ` style="opacity:0.6" title="${esc(t("stats.meta_low_sample_tip", "Too few games for a reliable winrate"))}"` : ""}>${Number(d.winrate)}%</div>
+              <div class="meta-games">${esc(t("stats.meta_games", "{n} games", { n: games.toLocaleString() }))}${lowSample ? ` • ${esc(t("stats.meta_low_sample", "low sample"))}` : ""}</div>
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
             ${dustPill}
-            <span style="font-size:11px;color:var(--text-muted);">${d.owned_cards || 0}/${d.total_cards || 30} owned</span>
+            <span style="font-size:11px;color:var(--text-muted);">${esc(t("stats.meta_owned", "{a}/{b} owned", { a: Number(d.owned_cards || 0), b: Number(d.total_cards || 30) }))}</span>
           </div>
           <div class="sig-strip"></div>
           <div class="deck-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;"></div>
@@ -1913,7 +1931,7 @@
       const decks = (liveMetaData && liveMetaData.decks) || [];
       picker.innerHTML = `<option value="">${esc(t("stats.pick_meta_deck", "Pick Live Meta Deck to Analyze..."))}</option>` +
         decks.slice(0, 50).map((d, idx) =>
-          `<option value="${idx}">${esc(d.name)} (${esc(d.hero_class)}) • ${d.winrate}% • ${Number(d.missing_dust || 0).toLocaleString()} Dust</option>`
+          `<option value="${idx}">${esc(d.name)} (${esc(d.hero_class)}) • ${Number(d.winrate)}% • ${esc(t("stats.dust_n", "{n} Dust", { n: Number(d.missing_dust || 0).toLocaleString() }))}</option>`
         ).join("");
     }
 
@@ -1947,15 +1965,15 @@
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
               <div>
                 <div style="font-size:13px;font-weight:800;">${esc(d.name)}</div>
-                <div style="font-size:11px;color:var(--text-muted);">${esc(d.hero_class)} • ${Number(d.total_games || 0).toLocaleString()} games</div>
+                <div style="font-size:11px;color:var(--text-muted);">${esc(CLASS_DISPLAY[d.hero_class] || d.hero_class)} • ${esc(t("stats.meta_games", "{n} games", { n: Number(d.total_games || 0).toLocaleString() }))}</div>
               </div>
-              <div class="${wrClass(d.winrate, d.total_games || 1)}" style="font-size:14px;font-weight:800;">${d.winrate}%</div>
+              <div class="${wrClass(Number(d.winrate), d.total_games || 1)}" style="font-size:14px;font-weight:800;">${Number(d.winrate)}%</div>
             </div>
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
-              <span class="pill ${ready ? 'pill-won' : 'pill-gold'}">${ready ? '✅ Ready (0 Dust)' : '💎 ' + Number(d.missing_dust).toLocaleString() + ' Dust'}</span>
-              <span style="color:var(--text-muted);">${d.owned_cards}/${d.total_cards} owned (${d.completeness_pct}%)</span>
+              <span class="pill ${ready ? 'pill-won' : 'pill-gold'}">${esc(ready ? t("stats.ready_zero_dust", "✅ Ready (0 Dust)") : '💎 ' + t("stats.dust_n", "{n} Dust", { n: Number(d.missing_dust || 0).toLocaleString() }))}</span>
+              <span style="color:var(--text-muted);">${esc(t("stats.meta_owned", "{a}/{b} owned", { a: Number(d.owned_cards || 0), b: Number(d.total_cards || 30) }))} (${Number(d.completeness_pct || 0)}%)</span>
             </div>
-            <div class="wr-bar-bg"><div class="wr-bar-fill" style="width:${d.completeness_pct}%;background:${ready ? '#22c55e' : '#f59e0b'};"></div></div>
+            <div class="wr-bar-bg"><div class="wr-bar-fill" style="width:${Number(d.completeness_pct || 0)}%;background:${ready ? '#22c55e' : '#f59e0b'};"></div></div>
             <div style="display:flex;gap:6px;">
               <button class="btn btn-green btn-sm rec-copy">${esc(t("stats.copy_btn", "📋 Copy"))}</button>
               <button class="btn btn-gold btn-sm rec-inspect">${esc(t("stats.inspect_craft", "💎 Inspect Craft"))}</button>
@@ -2493,22 +2511,22 @@
         }
         if (data.delivery_mode === "direct") {
           resBox.className = "fb-result ok";
-          resBox.innerHTML = `<strong>✅ Report sent directly!</strong> (ID: <code>${esc(data.report_id)}</code>)<br/>Thank you for helping improve Topstone.`;
+          resBox.innerHTML = `<strong>${esc(t("stats.fb_sent_title", "✅ Report sent directly!"))}</strong> (ID: <code>${esc(data.report_id)}</code>)<br/>${esc(t("stats.fb_sent_thanks", "Thank you for helping improve Topstone."))}`;
           resBox.style.display = "block";
           document.getElementById("fbTitleInput").value = "";
           document.getElementById("fbDescInput").value = "";
           resetFbImage();
-          showToast("✅ Feedback report sent!");
+          showToast(t("stats.fb_sent_toast", "✅ Feedback report sent!"));
         } else {
           const imgNote = data.saved_screenshot
-            ? `<div style="margin-top:4px;font-size:11.5px;opacity:0.9;">📎 Screenshot saved locally — just press <strong>Ctrl+V</strong> inside the GitHub Issue box to attach it.</div>`
+            ? `<div style="margin-top:4px;font-size:11.5px;opacity:0.9;">${esc(t("stats.fb_screenshot_hint", "📎 Screenshot saved locally — just press Ctrl+V inside the GitHub Issue box to attach it."))}</div>`
             : "";
           resBox.className = "fb-result gh";
           resBox.innerHTML = `
-            <div><strong>✅ Report prepared!</strong> Opening Topstone GitHub Issues in a new tab (pre-filled with your details & diagnostics):</div>
+            <div><strong>${esc(t("stats.fb_prepared_title", "✅ Report prepared!"))}</strong> ${esc(t("stats.fb_prepared_desc", "Opening Topstone GitHub Issues in a new tab (pre-filled with your details & diagnostics):"))}</div>
             ${imgNote}
             <div style="margin-top:10px;">
-              <a href="${esc(data.github_issue_url)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">🚀 Open Pre-Filled GitHub Issue ↗</a>
+              <a href="${esc(data.github_issue_url)}" target="_blank" rel="noopener" class="btn btn-primary btn-sm">${esc(t("stats.fb_open_issue", "🚀 Open Pre-Filled GitHub Issue ↗"))}</a>
             </div>
           `;
           if (data.github_issue_url) {
@@ -2527,7 +2545,30 @@
       }
     });
 
+    async function loadCommunityStats() {
+      const strip = document.getElementById("communityStrip");
+      try {
+        const res = await fetch("/api/community/stats", { cache: "no-store" });
+        const d = await res.json();
+        if (!d || d.users_total == null) return;
+        const fmt = (v) => (v == null ? "–" : Number(v).toLocaleString());
+        document.getElementById("csOnlineN").textContent = fmt(d.online_now);
+        document.getElementById("csUsersN").textContent = fmt(d.users_total);
+        document.getElementById("csDownloadsN").textContent = fmt(d.downloads_total);
+        document.getElementById("csDownloads").hidden = d.downloads_total == null;
+        document.getElementById("csOnline").title = t("stats.cs_online_tip", "Topstone apps running right now (last ~10 min). Installs with telemetry turned off are not counted.");
+        document.getElementById("csUsers").title = t("stats.cs_users_tip", "Total installs that shared anonymous data. Active in the last 24h: {n}", { n: fmt(d.active_24h) });
+        document.getElementById("csDownloads").title = t("stats.cs_downloads_tip", "Total installer/portable downloads from GitHub (includes auto-updates).");
+        strip.classList.toggle("stale", d.ok === false);
+        strip.hidden = false;
+      } catch (err) {
+        /* offline: keep the last numbers (or stay hidden) */
+      }
+    }
+
     loadTranslations().finally(() => {
+      loadCommunityStats();
+      setInterval(loadCommunityStats, 60000);
       loadStats();
       loadCollectionSummary().then(() => loadLiveMeta(false));
       loadTelemetryStatus();

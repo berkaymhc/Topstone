@@ -61,16 +61,16 @@ def mark_deck_as_deleted(deck_id: str, deck_name: str):
         deleted.add(str(deck_name))
     try:
         atomic_write_json(deleted_path, sorted(list(deleted)), indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+    except Exception as _e:
+        log_exception("main.mark_deck_as_deleted", _e)
 
 def reset_deleted_decks():
     """Clears hidden deck records."""
     deleted_path = get_writable_data_path("deleted_decks.json", seed_from_bundle=False)
     try:
         atomic_write_json(deleted_path, [], indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+    except Exception as _e:
+        log_exception("main.reset_deleted_decks", _e)
 
 _global_card_db = None
 
@@ -87,8 +87,8 @@ def get_shared_card_db():
             resolved_cache = cache_path if os.path.isabs(cache_path) else get_writable_data_path(os.path.basename(cache_path))
             _global_card_db = CardDatabase(resolved_cache)
             _global_card_db.load()
-        except Exception:
-            pass
+        except Exception as _e:
+            log_exception("main.get_shared_card_db", _e)
     return _global_card_db
 
 def get_deck_class_from_parsed(parsed: dict) -> str:
@@ -358,8 +358,8 @@ def power_log_watcher(logs_dir: str, power_parser: PowerParser):
                         ]
                         if preload_ids:
                             CardImageManager.get_instance().preload_cards(preload_ids)
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        log_exception("main.power_log_watcher", _e)
                     gs.notify()
                 else:
                     for line in batch:
@@ -430,8 +430,8 @@ def loading_screen_watcher(logs_dir: str, game_state: GameState):
                         next_mode = line.split("nextMode=")[1].split()[0]
                         if next_mode in ("GAMEPLAY", "HUB", "LUCKY_DRAW", "SHOP", "STORE", "JOURNAL", "PACKOPENING", "TOURNAMENT"):
                             game_state.set_screen_mode(next_mode, prev_mode=prev_mode)
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        log_exception("main.trigger_journal_quest_sync", _e)
 
                 if "BoardStandardGame" in line:
                     if not getattr(game_state, "is_brawl", False):
@@ -461,6 +461,12 @@ def main():
 
     # 2. Oyun Durumu
     game_state = GameState(card_db)
+    try:
+        # Presence heartbeat for the public "online now" counter (no-op while telemetry is off).
+        game_state.telemetry_mgr.start_heartbeat()
+    except Exception as e:
+        from src.utils.errlog import log_exception
+        log_exception("main.heartbeat", e)
     if hasattr(game_state, "archetype_predictor") and game_state.archetype_predictor:
         game_state.archetype_predictor.sync_remote_meta_async(max_age_hours=6.0)
     power_parser = PowerParser(game_state, card_db, logs_dir=logs_dir)
@@ -559,8 +565,8 @@ def main():
                 if parsed and parsed.get("cards"):
                     game_state.set_deck(dname, parsed["cards"], dstring)
                     return True
-            except Exception:
-                pass
+            except Exception as _e:
+                log_exception("main._web_select_deck", _e)
             return False
 
         web_port = int(config.get("web_port", 5878) or 5878)

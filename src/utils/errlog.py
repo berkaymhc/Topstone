@@ -25,7 +25,28 @@ def log_exception(tag: str, exc: BaseException = None, interval: float = 60.0) -
             _seen[key] = (now, 0)
         suffix = f" (+{count - 1} similar)" if count > 1 else ""
         print(f"[Error] {tag}{suffix}: {exc!r}")
+        tb = ""
         if exc is not None:
             traceback.print_exception(type(exc), exc, exc.__traceback__, limit=6)
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__, limit=6))
+        _write_file(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {tag}{suffix}: {exc!r}\n{tb}")
+    except Exception:
+        pass
+
+
+_MAX_FILE_BYTES = 512 * 1024
+
+
+def _write_file(text: str) -> None:
+    """The windowed (frozen) build has no console, so errors are also kept in data/errors.log."""
+    try:
+        import os
+        from src.utils.paths import get_writable_data_path
+        path = get_writable_data_path("errors.log", seed_from_bundle=False)
+        with _lock:
+            if os.path.exists(path) and os.path.getsize(path) > _MAX_FILE_BYTES:
+                os.replace(path, path + ".1")
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text)
     except Exception:
         pass

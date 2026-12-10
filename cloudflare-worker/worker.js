@@ -4,12 +4,14 @@
  * Endpoints:
  *   POST /telemetry        {"matches":[...]}  -> dedup'd, validated, rate limited ingest
  *   GET  /meta             ?format=standard|wild&days=1..60&mode=ranked|all
+ *   POST /ping             {"client_hash","app_version"} -> presence heartbeat (online counter)
+ *   GET  /stats/public     -> {users_total, online_now, active_24h, matches_total, downloads_total}
  *   GET  /health
  *   GET  /admin            -> stats dashboard (HTML; data needs ADMIN_TOKEN)
  *   GET  /admin/api/stats  -> JSON stats      (Authorization: Bearer <ADMIN_TOKEN>)
  *   POST /admin/api/cleanup -> run retention cleanup now
  *
- * Bindings: DB (D1). Secrets: ADMIN_TOKEN, IP_SALT (optional).
+ * Bindings: DB (D1). Secrets: ADMIN_TOKEN, IP_SALT (optional), GITHUB_TOKEN (optional, for download counts).
  * Cron: daily retention cleanup (see wrangler.toml).
  */
 
@@ -29,6 +31,13 @@ const CFG = {
   META_CACHE_SEC: 60,
   MAX_DECK_CARDS_ENTRIES: 45,
   MAX_DECK_TOTAL_CARDS: 45,
+  // Presence: the app pings every 5 min while running; "online" = seen within ONLINE_WINDOW_SEC.
+  ONLINE_WINDOW_SEC: 11 * 60,
+  PING_MIN_INTERVAL_SEC: 60,
+  MAX_NEW_INSTALLS_PER_IP_DAY: 5,
+  PUBLIC_STATS_CACHE_SEC: 60,
+  DOWNLOADS_REFRESH_SEC: 30 * 60,
+  RELEASES_REPO: "berkaymhc/Topstone-Releases",
 };
 
 // D1 allows max 100 bound params per statement.
@@ -381,6 +390,156 @@ async function handleMeta(url, env, ctx) {
   return jsonResponse(body, 200, { "Cache-Control": `public, max-age=${CFG.META_CACHE_SEC}`, "X-Cache": "MISS" });
 }
 
+// ---------- POST /ping (presence) ----------
+
+async function handlePing(request, env) {
+  const db = env.DB;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const today = dayOf(nowSec);
+  let body;
+  try {
+    const text = await request.text();
+    if (text.length > 2048) return jsonResponse({ ok: false, error: "Payload too large" }, 413);
+    body = JSON.parse(text || "{}");
+  } catch {
+    return jsonResponse({ ok: false, error: "Invalid JSON payload" }, 400);
+  }
+  const client = cleanStr(body?.client_hash, 64, RE_HASH);
+  if (!client) return jsonResponse({ ok: false, error: "Invalid client" }, 400);
+  const ver = cleanStr(body?.app_version, 24, RE_VERSION);
+
+  try {
+    const row = await db.prepare("SELECT last_seen FROM clients WHERE client_hash = ?").bind(client).first();
+    if (row) {
+      if (nowSec - (row.last_seen || 0) < CFG.PING_MIN_INTERVAL_SEC) return jsonResponse({ ok: true });
+      await db
+        .prepare(
+          `UPDATE clients SET last_seen = ?, app_version = CASE WHEN ? <> '' THEN ? ELSE app_version END
+           WHERE client_hash = ?`,
+        )
+        .bind(nowSec, ver, ver, client)
+        .run();
+      return jsonResponse({ ok: true });
+    }
+    // New install: cap how many new ids one IP can register per day (keeps the public user count honest).
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const newKey = "n:" + (await sha256Hex(`${env.IP_SALT || "topstone"}|${today}|${ip}`)).slice(0, 24);
+    const used = await db.prepare("SELECT n FROM rate WHERE key = ? AND day = ?").bind(newKey, today).first();
+    if ((used?.n || 0) >= CFG.MAX_NEW_INSTALLS_PER_IP_DAY) {
+      return jsonResponse({ ok: false, error: "Rate limited" }, 429, { "Retry-After": "3600" });
+    }
+    await db.batch([
+      db.prepare(
+        `INSERT INTO clients (client_hash, first_seen, last_seen, app_version, matches) VALUES (?, ?, ?, ?, 0)
+         ON CONFLICT (client_hash) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`,
+      ).bind(client, nowSec, nowSec, ver),
+      db.prepare(
+        `INSERT INTO rate (key, day, n) VALUES (?, ?, 1) ON CONFLICT (key, day) DO UPDATE SET n = n + 1`,
+      ).bind(newKey, today),
+    ]);
+    return jsonResponse({ ok: true, new: true });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: "Storage unavailable" }, 503);
+  }
+}
+
+// ---------- GET /stats/public ----------
+
+let publicStatsCache = null; // {at, body}
+
+async function fetchReleaseDownloads(env) {
+  // Counts installer + portable downloads (auto-updates download the same assets, so this is
+  // "total downloads", not unique people). SHA256SUMS.txt is excluded.
+  let total = 0;
+  for (let page = 1; page <= 5; page++) {
+    const res = await fetch(
+      `https://api.github.com/repos/${CFG.RELEASES_REPO}/releases?per_page=100&page=${page}`,
+      {
+        headers: {
+          "User-Agent": "topstone-telemetry-worker",
+          Accept: "application/vnd.github+json",
+          // Anonymous GitHub API calls from Cloudflare's shared egress IPs are usually rate limited (403).
+          // Optional secret: npx wrangler secret put GITHUB_TOKEN (a fine-grained token with no extra scopes is enough).
+          ...(env?.GITHUB_TOKEN ? { Authorization: `Bearer ${env.GITHUB_TOKEN}` } : {}),
+        },
+      },
+    );
+    if (!res.ok) throw new Error("github " + res.status + " " + (await res.text()).slice(0, 200));
+    const rels = await res.json();
+    if (!Array.isArray(rels) || rels.length === 0) break;
+    for (const r of rels) {
+      for (const a of r.assets || []) {
+        if (/\.(exe|zip)$/i.test(a.name || "")) total += Number(a.download_count) || 0;
+      }
+    }
+    if (rels.length < 100) break;
+  }
+  return total;
+}
+
+async function getDownloads(env, nowSec) {
+  // Persisted in D1 so all isolates share one GitHub call per refresh window (GitHub's anonymous
+  // API limit is 60 req/hour per egress IP).
+  const row = await env.DB.prepare("SELECT n, day FROM counters WHERE day = '_meta' AND name = 'downloads_total'").first()
+    .catch(() => null);
+  const cached = row ? Number(row.n) || 0 : null;
+  const upd = await env.DB.prepare("SELECT n FROM counters WHERE day = '_meta' AND name = 'downloads_updated_at'").first()
+    .catch(() => null);
+  const updatedAt = upd ? Number(upd.n) || 0 : 0;
+  if (cached !== null && nowSec - updatedAt < CFG.DOWNLOADS_REFRESH_SEC) return cached;
+  try {
+    const total = await fetchReleaseDownloads(env);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO counters (day, name, n) VALUES ('_meta', 'downloads_total', ?)
+         ON CONFLICT (day, name) DO UPDATE SET n = excluded.n`,
+      ).bind(total),
+      env.DB.prepare(
+        `INSERT INTO counters (day, name, n) VALUES ('_meta', 'downloads_updated_at', ?)
+         ON CONFLICT (day, name) DO UPDATE SET n = excluded.n`,
+      ).bind(nowSec),
+    ]);
+    return total;
+  } catch (err) {
+    console.log("downloads refresh failed:", String(err?.message || err));
+    return cached; // may be null if GitHub was never reachable
+  }
+}
+
+async function handlePublicStats(env) {
+  const nowMs = Date.now();
+  if (publicStatsCache && nowMs - publicStatsCache.at < CFG.PUBLIC_STATS_CACHE_SEC * 1000) {
+    return jsonResponse(publicStatsCache.body, 200, { "Cache-Control": `public, max-age=${CFG.PUBLIC_STATS_CACHE_SEC}` });
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  try {
+    const t = await env.DB.prepare(
+      `SELECT COUNT(*) AS users_total,
+              SUM(last_seen >= ?) AS online_now,
+              SUM(last_seen >= ?) AS active_24h,
+              SUM(last_seen >= ?) AS active_7d,
+              (SELECT COUNT(*) FROM matches) AS matches_total
+       FROM clients`,
+    ).bind(nowSec - CFG.ONLINE_WINDOW_SEC, nowSec - 86400, nowSec - 7 * 86400).first();
+    const downloads = await getDownloads(env, nowSec);
+    const body = {
+      users_total: Number(t?.users_total) || 0,
+      online_now: Number(t?.online_now) || 0,
+      active_24h: Number(t?.active_24h) || 0,
+      active_7d: Number(t?.active_7d) || 0,
+      matches_total: Number(t?.matches_total) || 0,
+      downloads_total: downloads,
+      online_window_sec: CFG.ONLINE_WINDOW_SEC,
+      generated_at: nowSec,
+    };
+    publicStatsCache = { at: nowMs, body };
+    return jsonResponse(body, 200, { "Cache-Control": `public, max-age=${CFG.PUBLIC_STATS_CACHE_SEC}` });
+  } catch (err) {
+    if (publicStatsCache) return jsonResponse(publicStatsCache.body, 200, { "X-Cache": "STALE" });
+    return jsonResponse({ ok: false, error: "Storage unavailable" }, 503);
+  }
+}
+
 // ---------- retention ----------
 
 async function runCleanup(env) {
@@ -480,10 +639,10 @@ async function adminStats(env) {
               (SELECT COUNT(*) FROM decks) AS decks`,
     ).bind(today),
     db.prepare(
-      `SELECT SUM(last_seen >= ?) AS d1, SUM(last_seen >= ?) AS d7, SUM(last_seen >= ?) AS d30,
-              SUM(first_seen >= ?) AS new_7d
+      `SELECT SUM(last_seen >= ?) AS online, SUM(last_seen >= ?) AS d1, SUM(last_seen >= ?) AS d7,
+              SUM(last_seen >= ?) AS d30, SUM(first_seen >= ?) AS new_7d
        FROM clients`,
-    ).bind(nowSec - 86400, nowSec - 7 * 86400, nowSec - 30 * 86400, nowSec - 7 * 86400),
+    ).bind(nowSec - CFG.ONLINE_WINDOW_SEC, nowSec - 86400, nowSec - 7 * 86400, nowSec - 30 * 86400, nowSec - 7 * 86400),
     db.prepare(
       `SELECT day, COUNT(*) AS matches, COUNT(DISTINCT client_hash) AS clients
        FROM matches WHERE day >= ? GROUP BY day ORDER BY day`,
@@ -501,7 +660,7 @@ async function adminStats(env) {
     ).bind(d7),
     db.prepare(
       `SELECT name, SUM(n) AS n, SUM(CASE WHEN day = ? THEN n ELSE 0 END) AS today
-       FROM counters WHERE day >= ? GROUP BY name ORDER BY name`,
+       FROM counters WHERE day >= ? AND day <> '_meta' GROUP BY name ORDER BY name`,
     ).bind(today, d7),
     db.prepare(
       `SELECT fmt, hero_class, deck_signature, SUM(games) AS games, SUM(wins) AS wins
@@ -510,8 +669,10 @@ async function adminStats(env) {
     ).bind(d7),
   ]);
 
+  const downloads = await getDownloads(env, nowSec);
   return {
     generated_at: nowSec,
+    downloads_total: downloads,
     totals: totals.results[0],
     active_clients: active.results[0],
     per_day: perDay.results,
@@ -555,7 +716,7 @@ async function load(){const tok=sessionStorage.getItem('tk')||'';if(!tok)return;
   if(r.status===401){$('#out').innerHTML='<span class="err">Token hatalı.</span>';return}
   if(!r.ok){$('#out').innerHTML='<span class="err">Hata: '+r.status+'</span>';return}
   const d=await r.json();const t=d.totals,a=d.active_clients;const max=Math.max(1,...d.per_day.map(x=>x.matches));
-  $('#out').innerHTML='<div class="row">'+stat('Toplam maç',t.matches)+stat('Bugün maç',t.matches_today)+stat('Toplam kurulum',t.clients)+stat('Aktif (24s)',a.d1)+stat('Aktif (7g)',a.d7)+stat('Aktif (30g)',a.d30)+stat('Yeni (7g)',a.new_7d)+stat('Deste',t.decks)+'</div>'+
+  $('#out').innerHTML='<div class="row">'+stat('Toplam maç',t.matches)+stat('Bugün maç',t.matches_today)+stat('Toplam kurulum',t.clients)+stat('Şu an çevrimiçi',a.online)+stat('İndirme (GitHub)',d.downloads_total??'-')+stat('Aktif (24s)',a.d1)+stat('Aktif (7g)',a.d7)+stat('Aktif (30g)',a.d30)+stat('Yeni (7g)',a.new_7d)+stat('Deste',t.decks)+'</div>'+
   '<div class="grid">'+
   '<div class="card"><h2>Günlük maç (14 gün)</h2><div class="bar">'+d.per_day.map(x=>'<div title="'+x.day+': '+x.matches+' maç, '+x.clients+' kurulum" style="height:'+(x.matches*100/max)+'%"><span>'+x.day.slice(5)+'</span></div>').join('')+'</div><div style="height:20px"></div></div>'+
   '<div class="card"><h2>Sayaçlar (7 gün)</h2>'+tbl([['Ad','name'],['Bugün','today','n'],['7 gün','n','n']],d.counters_7d)+'</div>'+
@@ -586,6 +747,14 @@ export default {
 
       if (request.method === "POST" && (path === "/telemetry" || path === "/")) {
         return await handleTelemetry(request, env);
+      }
+
+      if (request.method === "POST" && path === "/ping") {
+        return await handlePing(request, env);
+      }
+
+      if (request.method === "GET" && path === "/stats/public") {
+        return await handlePublicStats(env);
       }
 
       if (request.method === "GET" && path === "/meta") {

@@ -233,6 +233,84 @@ class TelemetryFlushTests(unittest.TestCase):
         self.assertEqual(calls, [50, 50])
         self.assertEqual(len(tm._store["pending"]), 40)
 
+    def test_service_url_and_public_stats_cache(self):
+        from src.engine.telemetry import TelemetryManager
+        d = tempfile.mkdtemp()
+        tm = TelemetryManager(queue_file=os.path.join(d, "q.json"), config_path=os.path.join(d, "c.json"))
+        self.assertTrue(tm._service_url("/ping").endswith(".workers.dev/ping"))
+        tm._public_stats = {"users_total": 3, "online_now": 1, "ok": True}
+        tm._public_stats_at = time.time()
+        self.assertEqual(tm.get_public_stats()["users_total"], 3)
+
+
+class InspectorTests(unittest.TestCase):
+    class _FakeState:
+        def __init__(self):
+            self.lock = threading.RLock()
+            self.game_status = "WAITING"
+            self.initial_deck = {}
+            self.remaining_deck = {}
+            self.deck_created_cards = {}
+            self.mulligan_active = False
+            self.friendly_deck_count = None
+            self.notified = 0
+
+        def to_dict(self):
+            return {"status": self.game_status, "player": {"in_hand": [], "other": []}}
+
+        def notify(self):
+            self.notified += 1
+
+    def _make(self):
+        from src.engine.inspector import TopstoneInspector
+        d = tempfile.mkdtemp()
+        st = self._FakeState()
+        ins = TopstoneInspector.__new__(TopstoneInspector)
+        ins.game_state = st
+        ins.doctor_log_file = os.path.join(d, "doctor.log")
+        ins._last_doctor_lines = {}
+        ins._st_cache = None
+        ins.stats = {"auto_healed": 0, "deck_sync_pct": 100.0}
+        return ins, st
+
+    def test_no_heal_loop_without_fixed_deck(self):
+        ins, st = self._make()  # Tavern Brawl / Battlegrounds: no initial deck
+        for _ in range(3):
+            ins._st_cache = None
+            self.assertEqual(ins.inspect_deck_sync()["status"], "OK")
+        self.assertEqual(ins.stats["auto_healed"], 0)
+        self.assertFalse(os.path.exists(ins.doctor_log_file))
+
+    def test_heal_restores_counts_without_changing_status(self):
+        ins, st = self._make()
+        st.initial_deck = {"A": 2, "B": 1}
+        st.remaining_deck = {"A": 1, "B": 0}
+        self.assertEqual(ins.inspect_deck_sync()["status"], "HEALED")
+        self.assertEqual(st.remaining_deck, {"A": 2, "B": 1})
+        self.assertEqual(st.game_status, "WAITING")
+        ins._st_cache = None
+        self.assertEqual(ins.inspect_deck_sync()["status"], "OK")
+
+    def test_mulligan_is_not_reported_as_desync(self):
+        ins, st = self._make()
+        st.game_status = "IN_GAME"
+        st.initial_deck = {"A": 30}
+        st.remaining_deck = {"A": 0}
+        st.friendly_deck_count = 26
+        st.mulligan_active = True
+        self.assertEqual(ins.inspect_deck_sync()["status"], "OK")
+        st.mulligan_active = False
+        ins._st_cache = None
+        self.assertEqual(ins.inspect_deck_sync()["status"], "DESYNC")
+
+    def test_doctor_log_suppresses_repeats(self):
+        ins, _ = self._make()
+        for _ in range(50):
+            ins.doctor_log("X", "same")
+        ins.doctor_log("X", "different")
+        with open(ins.doctor_log_file, encoding="utf-8") as f:
+            self.assertEqual(len(f.readlines()), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

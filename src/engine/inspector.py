@@ -35,6 +35,10 @@ class TopstoneInspector(threading.Thread):
         self.log_file = get_writable_data_path("diagnostics.log", seed_from_bundle=False)
         self.doctor_log_file = get_writable_data_path("topstone_doctor.log", seed_from_bundle=False)
         self.last_check_time = 0.0
+        # Same tag+message is written at most once per DOCTOR_LOG_REPEAT_SEC (the loop runs every 2 s
+        # and used to write hundreds of identical lines per minute).
+        self._last_doctor_lines: Dict[str, tuple] = {}
+        self._st_cache: Optional[Dict[str, Any]] = None
         
         self.health_status = "EXCELLENT"
         self.stats = {
@@ -49,16 +53,37 @@ class TopstoneInspector(threading.Thread):
             "active_quests": 0
         }
 
+    DOCTOR_LOG_REPEAT_SEC = 300.0
+    DOCTOR_LOG_MAX_BYTES = 1024 * 1024
+
     def doctor_log(self, tag: str, message: str, context: Optional[Dict[str, Any]] = None):
         """Uçuş kara kutusu stili detaylı zaman damgalı doktor günlüğü kaydeder."""
+        now = time.time()
+        prev = self._last_doctor_lines.get(tag)
+        repeats = 0
+        if prev and prev[0] == message:
+            if now - prev[1] < self.DOCTOR_LOG_REPEAT_SEC:
+                self._last_doctor_lines[tag] = (message, prev[1], prev[2] + 1)
+                return
+            repeats = prev[2]
+        self._last_doctor_lines[tag] = (message, now, 0)
         now_str = time.strftime("%Y-%m-%d %H:%M:%S")
         ctx_str = f" | CTX: {json.dumps(context, ensure_ascii=False)}" if context else ""
-        line = f"[{now_str}] [{tag}] {message}{ctx_str}\n"
+        rep_str = f" (x{repeats} tekrar bastırıldı)" if repeats else ""
+        line = f"[{now_str}] [{tag}] {message}{ctx_str}{rep_str}\n"
         try:
+            if os.path.exists(self.doctor_log_file) and os.path.getsize(self.doctor_log_file) > self.DOCTOR_LOG_MAX_BYTES:
+                os.replace(self.doctor_log_file, self.doctor_log_file + ".1")
             with open(self.doctor_log_file, "a", encoding="utf-8") as f:
                 f.write(line)
         except Exception:
             pass
+
+    def _state_dict(self) -> Dict[str, Any]:
+        """to_dict() builds the full card views; compute it once per diagnostics cycle."""
+        if self._st_cache is None:
+            self._st_cache = self.game_state.to_dict()
+        return self._st_cache
 
     def log_event(self, level: str, category: str, message: str):
         entry = {
@@ -105,29 +130,45 @@ class TopstoneInspector(threading.Thread):
 
     def inspect_deck_sync(self) -> Dict[str, Any]:
         """Destedeki kalan, eldeki ve oynanan kartların toplamının 30 kartla uyuşmasını denetler."""
-        st = self.game_state.to_dict()
+        st = self._state_dict()
         p = st.get("player", {})
-        
-        initial = getattr(self.game_state, "initial_deck", {})
-        rem = getattr(self.game_state, "remaining_deck", {})
+        gs = self.game_state
         in_hand = p.get("in_hand", [])
         other = p.get("other", [])
-        
-        init_total = sum(initial.values()) if initial else 30
-        rem_total = sum(rem.values()) if rem else 0
-        
+
+        with gs.lock:
+            initial = dict(getattr(gs, "initial_deck", {}) or {})
+            rem_total = sum((getattr(gs, "remaining_deck", {}) or {}).values())
+            status = getattr(gs, "game_status", st.get("status"))
+            mulligan = bool(getattr(gs, "mulligan_active", False))
+            phys_deck = getattr(gs, "friendly_deck_count", None)
+
+        # Brawl / Battlegrounds / hero mode / no deck selected: nothing to compare against.
+        # (Previously an empty deck counted as "30" here, so the heal fired every 2 s forever.)
+        if not initial:
+            return {"status": "OK", "message": "Sabit deste yok (dinamik mod)."}
+        init_total = sum(initial.values())
+
         # Oyun içi değilken tam başlangıç destesi olmalı
-        if st.get("status") in ("WAITING", "MATCH_OVER"):
-            if rem_total != init_total and init_total > 0:
-                self.game_state.reset_deck_on_match_end()
+        if status in ("WAITING", "MATCH_OVER"):
+            if rem_total != init_total:
+                # Only restore the deck counts. The old full reset_deck_on_match_end() also flipped
+                # WAITING -> MATCH_OVER and wiped the opponent's played cards on the post-game screen.
+                with gs.lock:
+                    if gs.game_status in ("WAITING", "MATCH_OVER") and gs.initial_deck:
+                        gs.remaining_deck = dict(gs.initial_deck)
+                        gs.deck_created_cards.clear()
+                gs.notify()
                 self.stats["auto_healed"] += 1
-                self.doctor_log("DOCTOR_HEAL", "Deste maç dışında eksik kalmıştı, 30/30'a eşitlendi.")
-                return {"status": "HEALED", "message": "Deste 30/30'a otomatik eşitlendi."}
+                self.doctor_log("DOCTOR_HEAL", f"Deste maç dışında eksik kalmıştı ({rem_total}/{init_total}), tam haline getirildi.")
+                return {"status": "HEALED", "message": f"Deste {init_total}/{init_total}'a otomatik eşitlendi."}
             return {"status": "OK", "message": f"Deste hazır ({init_total}/{init_total} kart)."}
-            
-        # Maç içindeyken (IN_GAME)
-        # Fiziksel yetkili deste sayısı ile karşılaştır
-        phys_deck = getattr(self.game_state, "friendly_deck_count", None)
+
+        # Mulligan sırasında deste/el sayıları geçici olarak tutarsızdır (kartlar destede-elde yer değiştirir).
+        if mulligan:
+            return {"status": "OK", "message": "Mulligan sürüyor."}
+
+        # Maç içindeyken (IN_GAME): fiziksel yetkili deste sayısı ile karşılaştır
         if phys_deck is not None and phys_deck > 0 and abs(rem_total - phys_deck) > 2:
             self.doctor_log("ANOMALY_DECK", f"Deste takip farkı: Hesaplanan={rem_total}, Fiziksel={phys_deck}")
             return {
@@ -141,7 +182,7 @@ class TopstoneInspector(threading.Thread):
 
     def inspect_mana_and_discover(self) -> Dict[str, Any]:
         """Kullanıcının güncel manası ile Discover tavsiyelerinin tutarlılığını denetler."""
-        st = self.game_state.to_dict()
+        st = self._state_dict()
         avail_mana = st.get("available_mana", 1)
         self.stats["available_mana"] = avail_mana
         
@@ -167,7 +208,7 @@ class TopstoneInspector(threading.Thread):
 
     def inspect_cards_integrity(self) -> Dict[str, Any]:
         """El ve Other listesinde adı çözülememiş 'Bilinmeyen Kart' var mı denetler."""
-        st = self.game_state.to_dict()
+        st = self._state_dict()
         p = st.get("player", {})
         in_hand = p.get("in_hand", [])
         other = p.get("other", [])
@@ -225,7 +266,8 @@ class TopstoneInspector(threading.Thread):
     def run_full_diagnostics(self) -> Dict[str, Any]:
         """Tüm denetimleri çalıştırıp canlı teşhis özeti üretir."""
         self.stats["checks_run"] += 1
-        
+        self._st_cache = None
+
         log_res = self.inspect_logs_health()
         deck_res = self.inspect_deck_sync()
         mana_res = self.inspect_mana_and_discover()
@@ -279,4 +321,6 @@ class TopstoneInspector(threading.Thread):
                 self.run_full_diagnostics()
             except Exception as e:
                 self.doctor_log("DOCTOR_ERROR", f"Teşhis döngüsü hatası: {e}")
+            finally:
+                self._st_cache = None
             time.sleep(2.0)

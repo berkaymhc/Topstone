@@ -5,6 +5,7 @@ import hashlib
 import threading
 from typing import Dict, Any, List, Optional, Tuple, Union
 from src.utils.atomic_io import atomic_write_json, load_json_safe
+from src.utils.errlog import log_exception
 
 def compute_deck_signature(cards: Union[Dict[Any, int], List[Any]], card_db=None) -> str:
     """
@@ -97,8 +98,8 @@ class StatsManager:
             data = self.stats
         try:
             atomic_write_json(self.data_file, data, keep_backup=True, indent=2, ensure_ascii=False)
-        except Exception:
-            pass
+        except Exception as _e:
+            log_exception("stats_manager._save", _e)
 
     def _migrate_and_link_decks(self):
         """
@@ -116,8 +117,8 @@ class StatsManager:
         try:
             from main import get_all_decks
             decks_info = get_all_decks(self.logs_dir)
-        except Exception:
-            pass
+        except Exception as _e:
+            log_exception("stats_manager._migrate_and_link_decks", _e)
 
         # Tüm Decks.log seanslarındaki Deck ID -> İsim geçmişini topla
         id_names_map: Dict[str, set] = {}

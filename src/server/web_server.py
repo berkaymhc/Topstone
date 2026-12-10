@@ -5,6 +5,7 @@ import threading
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from typing import Set
 from src.utils.i18n import get_all_translations, get_locale, t
+from src.utils.errlog import log_exception
 
 ACTIVE_WEB_PORT = 5878
 
@@ -157,6 +158,16 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/community/stats":
+                tm = getattr(game_state, "telemetry_mgr", None)
+                payload = tm.get_public_stats() if tm else {"ok": False}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/api/feedback/status":
                 fm = getattr(game_state, "feedback_mgr", None)
                 if fm is None:
@@ -190,8 +201,8 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                             cm.sync_from_all_logs(detect_hearthstone_logs_path(), extra_decks=decks)
                         elif decks:
                             cm.sync_from_decks(decks)
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        log_exception("web_server._handle_get", _e)
                 payload = cm.get_summary() if cm else {"unique_cards": 0, "total_copies": 0, "last_sync": 0}
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -280,8 +291,8 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                         decks = get_recent_decks_func() or []
                         if decks:
                             cm.sync_from_decks(decks)
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        log_exception("web_server._handle_get", _e)
 
                 lm = getattr(game_state, "live_meta_client", None)
                 ap = getattr(game_state, "archetype_predictor", None)

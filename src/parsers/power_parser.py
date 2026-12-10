@@ -1,6 +1,7 @@
 import re
 import time
 from typing import Optional, Dict, Any, Set, List
+from src.utils.errlog import log_exception
 
 START_OF_GAME_CARD_IDS = {
     "REV_018", "REV_784", "REV_785", "CORE_REV_018",  # Prince Renathal
@@ -327,8 +328,8 @@ class PowerParser:
                 board_snapshot=self._build_replay_snapshot(),
                 state=self.state,
             )
-        except Exception:
-            pass
+        except Exception as _e:
+            log_exception("power_parser._record_replay", _e)
 
     def _record_opponent_play_replay(self, eid: int, cid: str, cinfo: Optional[Dict[str, Any]] = None) -> None:
         if not eid or eid in self.seen_opponent_entities:
@@ -480,8 +481,8 @@ class PowerParser:
                 try:
                     from main import get_all_decks
                     self.all_saved_decks = get_all_decks(self.logs_dir)
-                except Exception:
-                    pass
+                except Exception as _e:
+                    log_exception("power_parser._validate_and_realign_friendly_deck", _e)
                     
             if self.all_saved_decks:
                 # 1. Öncelik: deck_id eşleşmesi
@@ -670,8 +671,8 @@ class PowerParser:
             try:
                 from main import get_all_decks
                 self.all_saved_decks = get_all_decks(self.logs_dir)
-            except Exception:
-                pass
+            except Exception as _e:
+                log_exception("power_parser._match_deck_from_drawn_cards", _e)
                 
         if not self.all_saved_decks:
             return
@@ -1214,8 +1215,8 @@ class PowerParser:
                             self.friendly_weapon_eid = w_eid if w_eid > 0 else None
                         elif ent.get("controller") == self.state.opponent_id:
                             self.opponent_weapon_eid = w_eid if w_eid > 0 else None
-                    except Exception:
-                        pass
+                    except Exception as _e:
+                        log_exception("power_parser.parse_line", _e)
                 elif stag == "GAME_SEED":
                     if sval and str(sval) != "0":
                         self.state.current_game_seed = str(sval)
@@ -2416,8 +2417,8 @@ class PowerParser:
                         self.friendly_weapon_eid = w_eid if w_eid > 0 else None
                     else:
                         self.opponent_weapon_eid = w_eid if w_eid > 0 else None
-                except Exception:
-                    pass
+                except Exception as _e:
+                    log_exception("power_parser.parse_line", _e)
 
             # ZONE Değişimi
             elif tag == "ZONE" and ent and "PowerTaskList." not in line:
