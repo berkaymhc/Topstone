@@ -213,6 +213,7 @@ class PowerParser:
             if eid in self.seen_friendly_draw_entities:
                 return
             self.seen_friendly_draw_entities.add(eid)
+            self.state.deck_bottom_entity_left(eid)
         self.seen_friendly_cards.add(card_id) if hasattr(self, "seen_friendly_cards") else None
         self.state.card_drawn_by_friendly(card_id)
         if counts_as_draw:
@@ -672,6 +673,17 @@ class PowerParser:
         if ent.get("controller") == self.state.opponent_id and ent.get("zone") == "HAND":
             self._sync_opponent_hand_now()
 
+    def _arm_bottom_tracking(self) -> None:
+        """Our choice is being resolved: if its source puts the other options on the bottom of the deck,
+        remember the options so the picked one can be told apart from the put-back ones."""
+        if getattr(self, "_pending_bottom", None) is not None or not self.card_db:
+            return
+        eids = list(getattr(self, "current_discover_eids", None) or [])
+        info = self.card_db.get_by_id(getattr(self, "current_discover_source_cid", "") or "")
+        txt = re.sub(r"<[^>]+>|\s+", " ", str((info or {}).get("text") or "")).lower()
+        if eids and "bottom" in txt and "your deck" in txt:
+            self._pending_bottom = {"eids": eids, "chosen": set()}
+
     def _apply_copied_from_entity(self, ent: Dict[str, Any], src_eid_str: str) -> None:
         """
         Propagates known card identity bidirectionally across COPIED_FROM_ENTITY_ID.
@@ -686,6 +698,7 @@ class PowerParser:
         if src_eid <= 0:
             return
         src_ent = self._get_entity(src_eid)
+        ent["copied_from"] = src_eid
         src_cid = src_ent.get("card_id", "")
         ent_cid = ent.get("card_id", "")
 
@@ -853,8 +866,33 @@ class PowerParser:
             self.block_source_stack = {"GS": [], "PTL": []}
             return
 
+        # "Discover a card from your deck. The others get put on the bottom." (Waveshaping...):
+        # the options are copies linked to real deck cards; the ones not picked now sit at the bottom.
+        pend = getattr(self, "_pending_bottom", None)
+        if pend is not None:
+            if ("m_chosenEntities[" in line or ("DebugPrintEntitiesChosen()" in line and "Entities[" in line)):
+                m_pick = re.search(r'\bid=(\d+)\b', line)
+                if m_pick:
+                    pend["chosen"].add(int(m_pick.group(1)))
+                return
+            if line.strip() and "DebugPrintEntitiesChosen() - id=" not in line:
+                self._pending_bottom = None
+                put_back = []
+                for opt in pend["eids"]:
+                    if opt in pend["chosen"]:
+                        continue
+                    o_ent = self.entities.get(opt) or {}
+                    deck_eid = o_ent.get("copied_from")
+                    if deck_eid:
+                        put_back.append((deck_eid, o_ent.get("card_id") or self.entities.get(deck_eid, {}).get("card_id", "")))
+                if put_back and pend["chosen"]:
+                    self.state.mark_deck_bottom(put_back)
+
         if "GameState.SendChoices" in line:
             if "ChoiceType=TARGET" not in line:
+                m_sc = re.search(r'SendChoices\(\) - id=(\d+)', line)
+                if m_sc and int(m_sc.group(1)) == getattr(self, "current_choice_id", None):
+                    self._arm_bottom_tracking()
                 self.in_discover_choices = False
                 self.current_discover_cids.clear()
                 self.current_discover_source_cid = ""
@@ -1052,6 +1090,7 @@ class PowerParser:
         if "DebugPrintEntitiesChosen() - id=" in line and getattr(self, "current_choice_id", None) is not None:
             m_ch = re.search(r'\bid=(\d+)\b', line)
             if m_ch and int(m_ch.group(1)) == self.current_choice_id:
+                self._arm_bottom_tracking()
                 self.current_choice_id = None
                 self.in_discover_choices = False
                 self.current_discover_cids.clear()
@@ -1289,9 +1328,15 @@ class PowerParser:
                                     self.state.friendly_card_added_to_hand(self.current_entity_id, cid_val, is_created=False)
                                 self._sync_friendly_hand_now()
                             elif c_val == self.state.opponent_id:
-                                cid_val = ent.get("card_id", "")
-                                self.state.opponent_card_added_to_hand(self.current_entity_id, self.state.turn, is_created=True, card_id=cid_val)
-                                self._sync_opponent_hand_now()
+                                # PowerTaskList repeats the game-start FULL_ENTITY block after GameState already
+                                # dealt the cards: an opening-hand card must not come back as a "created" card.
+                                already_in_hand = any(h.get("entity_id") == self.current_entity_id for h in self.state.opponent_hand_cards)
+                                if "PowerTaskList." not in line and not already_in_hand:
+                                    cid_val = ent.get("card_id", "")
+                                    created = not (self.state.mulligan_active or self.state.turn <= 0)
+                                    ent["is_created"] = created
+                                    self.state.opponent_card_added_to_hand(self.current_entity_id, self.state.turn, is_created=created, card_id=cid_val)
+                                    self._sync_opponent_hand_now()
                         elif ent.get("zone") == "DECK":
                             self._sync_deck_counts_now()
                     except ValueError:
@@ -2158,6 +2203,13 @@ class PowerParser:
                     pass  # sonuç aşağıda takım bazında işlenir
                 elif duos_pid != self.state.opponent_id:
                     return
+
+            # Counter pack: player-level game counters (Corpses, spells cast, minions died...)
+            if tag in self.state.PLAYER_COUNTER_TAG_NAMES and "[" not in estr and estr != "GameEntity" and not estr.isdigit():
+                try:
+                    self.state.set_player_tag(is_friendly_player, tag, int(val))
+                except ValueError:
+                    pass
 
             # Gerçek Mana Kristalleri Takibi (Available Mana)
             if is_friendly_player:

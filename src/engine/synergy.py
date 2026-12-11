@@ -28,6 +28,13 @@ SPELL_SCHOOLS = {
     "fel": "FEL"
 }
 
+# The Old Gods themselves (for "Draw an Old God" - Drest'agath)
+OLD_GOD_IDS = {
+    "BE_009", "BE_013", "BE_017", "BE_784",
+    "DMF_002", "DMF_004", "DMF_188", "DMF_254",
+    "OG_042", "OG_133", "OG_134", "OG_280", "WON_135", "YOG_516",
+}
+
 KEYWORDS = [
     "imbue", "combo", "deathrattle", "excavate", "tradeable", 
     "forge", "outcast", "overheal", "infuse", "starship", 
@@ -48,7 +55,9 @@ class CardSynergyDetector:
     def _clean_text(self, text: Optional[str]) -> str:
         if not text:
             return ""
-        return re.sub(r'<[^>]+>', '', text).lower().replace('\xa0', ' ')
+        # [x] texts carry hard line breaks ("in your\ndeck"); flatten them so phrases match
+        text = re.sub(r'<[^>]+>|\[x\]', '', text).replace('\xa0', ' ')
+        return re.sub(r'\s+', ' ', text).strip().lower()
 
     def _normalize_cid(self, cid: str) -> str:
         if not cid:
@@ -150,6 +159,12 @@ class CardSynergyDetector:
             target_attack = int(m_atk.group(1))
         elif source_cid == "DINO_411" or "holy eggbearer" in stext:
             target_attack = 0
+        # Several attack values (Zer'Ontu: "Summon a 0, 1, and 2-Attack minion from your deck")
+        target_attacks: Set[int] = set()
+        m_atks = re.search(r'((?:\d+,?\s*(?:and|or)?\s*)+)-attack minions? from your deck', stext)
+        if m_atks:
+            target_attacks = {int(x) for x in re.findall(r'\d+', m_atks.group(1))}
+        tutor_old_god = "draw an old god" in stext or "old god from your deck" in stext
 
         # Cost Tutor (Örn: "draw an 8-cost minion", "draw a 2-cost spell", "draw a 1-cost card")
         target_cost = None
@@ -170,10 +185,11 @@ class CardSynergyDetector:
         # Destedeki tüm minyonları/büyüleri etkileyen kartlar (Lor'themar, Keleseth, Embiggen vb.)
         buffs_all_deck_minions = any(p in stext for p in [
             "minions in your deck", "all minions in your deck", "deck have +", "deck gain",
+            "minions in your hand and deck",
             "double the stats of all minions in your deck", "set the cost of all minions in your deck"
         ])
         buffs_all_deck_spells = any(p in stext for p in [
-            "spells in your deck", "all spells in your deck"
+            "spells in your deck", "all spells in your deck", "spells in your hand and deck"
         ])
 
         # Genel Desteden Kart Keşfetme veya Dredge (Destedeki tüm kartları aydınlatır)
@@ -248,6 +264,15 @@ class CardSynergyDetector:
                 if ttype == "MINION" and tinfo.get("attack") == target_attack:
                     matched.add(t_cid)
                     continue
+
+            if target_attacks:
+                if ttype == "MINION" and tinfo.get("attack") in target_attacks:
+                    matched.add(t_cid)
+                continue
+            if tutor_old_god:
+                if norm_t in OLD_GOD_IDS or t_cid in OLD_GOD_IDS:
+                    matched.add(t_cid)
+                continue
 
             # 3. Cost Tutor Eşleşmesi
             if target_cost is not None:
@@ -348,7 +373,9 @@ class CardSynergyDetector:
 
             # 6. Karşılıklı Anahtar Kelime Sinerjisi (Örn: Deathrattle tetikleyici, Combo vb.)
             if "deathrattle" in active_keywords and ("deathrattle" in ttext or "deathrattle" in tmechanics):
-                if "trigger" in stext or "draw" in stext:
+                # Only cards that act on Deathrattles ("trigger a friendly minion's Deathrattle"),
+                # not cards whose own Deathrattle happens to draw.
+                if re.search(r"(?:trigger|draw)[^.]{0,40}deathrattle", stext):
                     matched.add(t_cid)
                     continue
             if "overheal" in active_keywords and ("restore" in ttext or "heal" in ttext or "overheal" in ttext):
@@ -392,19 +419,14 @@ class CardSynergyDetector:
         stext = self._clean_text(sinfo.get("text", ""))
         if not stext:
             return False
-        if "from your deck" in stext or "in your deck" in stext or "dredge" in stext:
+        if "from your deck" in stext or "in your deck" in stext or "hand and deck" in stext or "dredge" in stext:
             return True
-        if re.search(r'\bdraw (?:a|an|your|two|three|\d+)\b', stext):
-            # Generic "draw a card" / "draw 2 cards" is not a selective tutor
-            if re.search(r'\bdraw (?:a|an|\d+|two|three) cards?\b', stext) and not any(
-                w in stext for w in (list(TRIBES.keys()) + list(SPELL_SCHOOLS.keys()) + [
-                    "minion", "spell", "weapon", "secret", "location", "hero", "legendary",
-                    "deathrattle", "taunt", "rush", "battlecry", "divine shield", "reborn",
-                    "lifesteal", "combo", "outcast", "-cost", "-attack", "highest", "lowest"
-                ])
-            ):
-                return False
-            return True
+        # Selective only if some "draw ..." clause names what it draws; "draw a card" / "draw two
+        # cards" / "draw cards equal to ..." is plain card draw even when the rest of the text
+        # mentions minions or spells (Icebelt Magi, Elder Word: Foresight).
+        for m in re.finditer(r'\bdraw (?:a|an|your|two|three|\d+|the)\b([^.]{0,40})', stext):
+            if not re.match(r'\s*(?:different\s+)?cards?\b(?!\s+(?:that|with|which|of)\b)', m.group(1)):
+                return True
         return False
 
     def build_discover_deck_impact(self, source_cid: str, deck_cards: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -419,10 +441,12 @@ class CardSynergyDetector:
             if c.get("card_id") and not c.get("is_drawn", False) and int(c.get("count", 0) or 0) > 0
         ]
         cand_cids = [c["card_id"] for c in remaining]
-        matched_cids = self.find_synergies(source_cid, cand_cids, include_self_copy=False)
         is_tutor = self.is_explicit_deck_tutor(source_cid)
-        if not matched_cids and not is_tutor:
+        if not is_tutor:
+            # A generic Discover option (Spire of Solitude: "Summon a Demon") does not touch the deck;
+            # listing deck cards that merely share a word confused more than it helped.
             return None
+        matched_cids = self.find_synergies(source_cid, cand_cids, include_self_copy=False)
 
         sinfo = self.card_db.get_by_id(source_cid) or {}
         sname = sinfo.get("name", source_cid)

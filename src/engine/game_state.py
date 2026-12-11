@@ -122,6 +122,9 @@ class GameState:
             self.opponent_deck_count = 30
             self.opponent_hand_cards: List[Dict[str, Any]] = []
             self.opponent_played_cards: Dict[str, int] = {}
+            self.player_tags: Dict[bool, Dict[str, int]] = {True: {}, False: {}}
+            self.deck_bottom: Dict[int, str] = {}  # friendly deck entity id -> card id known to be at the bottom
+            self._counter_relevance_cache: Dict[Any, Any] = {}
             self.opponent_played_ids: List[str] = []
             self.opponent_start_of_game_cards: List[Dict[str, Any]] = []
             self.opponent_other_cards: List[Dict[str, Any]] = []
@@ -221,6 +224,8 @@ class GameState:
             self.opponent_deck_count = 30
             self.opponent_hand_cards.clear()
             self.opponent_played_cards.clear()
+            self.player_tags = {True: {}, False: {}}
+            self.deck_bottom = {}
             self.opponent_played_ids.clear()
             self.opponent_start_of_game_cards.clear()
             self.opponent_other_cards.clear()
@@ -285,6 +290,8 @@ class GameState:
             if hasattr(self, "quests_mgr"):
                 self.quests_mgr.quests = self.quests_mgr._load()
             self.opponent_played_cards.clear()
+            self.player_tags = {True: {}, False: {}}
+            self.deck_bottom = {}
             self.opponent_played_ids.clear()
             self.opponent_start_of_game_cards.clear()
             self.opponent_other_cards.clear()
@@ -323,6 +330,8 @@ class GameState:
             if hasattr(self, "quests_mgr"):
                 self.quests_mgr.quests = self.quests_mgr._load()
             self.opponent_played_cards.clear()
+            self.player_tags = {True: {}, False: {}}
+            self.deck_bottom = {}
             self.opponent_played_ids.clear()
             self.opponent_start_of_game_cards.clear()
             self.opponent_other_cards.clear()
@@ -1360,6 +1369,71 @@ class GameState:
             st["summoned"] = st["summoned"][-6:]
         self.notify()
 
+    # Player-level counters Hearthstone itself keeps (Power.log player TAG_CHANGEs).
+    # key -> (tag, regex on card text that makes the counter worth showing)
+    PLAYER_COUNTER_TAGS = {
+        "corpses": ("CORPSES", r"corpse"),
+        "spells_cast": ("NUM_SPELLS_PLAYED_THIS_GAME", r"spells? (?:you'?ve |you )?cast(?: this game)?|for each spell you'?ve cast|spells? you'?ve played this game"),
+        "minions_died": ("NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME", r"minions? (?:that )?died this game|friendly minions? (?:that )?died"),
+        "herald": ("HERALD_COLOSSAL_AMOUNT", r"\bherald"),
+        "armor_gained": ("ARMOR_GAINED_THIS_GAME", r"armor (?:you'?ve )?gained this game|gained armor this game|armor you'?ve gained"),
+        "healed": ("AMOUNT_HEALED_THIS_GAME", r"(?:restored|healed) this game|health restored this game|healing you'?ve done"),
+    }
+    PLAYER_COUNTER_TAG_NAMES = frozenset(v[0] for v in PLAYER_COUNTER_TAGS.values())
+
+    def mark_deck_bottom(self, items) -> None:
+        """Cards put on the bottom of our deck (Waveshaping: the options not picked)."""
+        with self.lock:
+            for eid, cid in items:
+                if eid and cid:
+                    self.deck_bottom[int(eid)] = cid
+        self.notify()
+
+    def deck_bottom_entity_left(self, eid: int) -> None:
+        with self.lock:
+            if self.deck_bottom.pop(int(eid), None) is None:
+                return
+        self.notify()
+
+    def set_player_tag(self, is_friendly: bool, tag: str, value: int) -> None:
+        with self.lock:
+            side = self.player_tags.setdefault(bool(is_friendly), {})
+            if side.get(tag) == value:
+                return
+            side[tag] = value
+        self.notify()
+
+    def _player_counter_pack(self, is_friendly: bool) -> Optional[Dict[str, int]]:
+        """Values of the player counters whose mechanic appears on a card this side owns."""
+        tags = self.player_tags.get(bool(is_friendly)) or {}
+        if not tags or not self.card_db:
+            return None
+        if is_friendly:
+            ids = set((self.initial_deck or {}).keys()) | {c.get("card_id") for c in (self.player_other_cards or []) if c.get("card_id")}
+        else:
+            ids = set((self.opponent_played_cards or {}).keys())
+        ids.discard("")
+        ids.discard(None)
+        cache_key = (bool(is_friendly), frozenset(ids))
+        rel = self._counter_relevance_cache.get(cache_key)
+        if rel is None:
+            texts = []
+            for cid in ids:
+                info = self.card_db.get_by_id(cid)
+                if info:
+                    texts.append(re.sub(r"<[^>]+>|\[x\]|\$|#", "", str(info.get("text") or "")).replace("\n", " ").lower())
+            blob = " | ".join(texts)
+            rel = frozenset(k for k, (_tag, rx) in self.PLAYER_COUNTER_TAGS.items() if re.search(rx, blob))
+            if len(self._counter_relevance_cache) > 64:
+                self._counter_relevance_cache.clear()
+            self._counter_relevance_cache[cache_key] = rel
+        out = {}
+        for key, (tag, _rx) in self.PLAYER_COUNTER_TAGS.items():
+            val = int(tags.get(tag, 0) or 0)
+            if key in rel and val > 0:
+                out[key] = val
+        return out or None
+
     def _companion_counter(self, is_friendly: bool) -> Optional[Dict[str, Any]]:
         st = self.friendly_companions if is_friendly else self.opponent_companions
         relevant = st.get("used")
@@ -1611,6 +1685,8 @@ class GameState:
                 self.discover_cards.clear()
                 self.discover_advice.clear()
                 self.opponent_played_cards.clear()
+                self.player_tags = {True: {}, False: {}}
+                self.deck_bottom = {}
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()
                 self.opponent_hand_count = 0
@@ -1828,6 +1904,8 @@ class GameState:
 
     def friendly_card_shuffled_to_deck(self, entity_id: int, card_id: str, is_created: bool = True):
         """Dışarıdan veya efektlerle desteye kart eklendiğinde (Azalina, Bombs vb.) takip eder."""
+        # A card shuffled in can land below the known bottom cards: they are no longer surely last
+        self.deck_bottom = {}
         with self.lock:
             if card_id:
                 self.deck_created_cards[card_id] = self.deck_created_cards.get(card_id, 0) + 1
@@ -1920,6 +1998,8 @@ class GameState:
                 self.player_hand.clear()
                 self.player_hand_cards.clear()
                 self.opponent_played_cards.clear()
+                self.player_tags = {True: {}, False: {}}
+                self.deck_bottom = {}
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()
                 self.opponent_hand_count = 0
@@ -2064,6 +2144,21 @@ class GameState:
                 effective_deck_size = 0
                 total_remaining = 0
             
+            # Known bottom-of-deck cards are drawn last: odds come from the cards above them
+            bottom_by_cid: Dict[str, int] = {}
+            for _bcid in self.deck_bottom.values():
+                bottom_by_cid[_bcid] = bottom_by_cid.get(_bcid, 0) + 1
+            bottom_total = sum(bottom_by_cid.values())
+            top_pool = effective_deck_size - bottom_total if 0 < bottom_total < effective_deck_size else 0
+
+            def _draw_prob(cid: str, eff_cnt: int) -> float:
+                if eff_cnt <= 0:
+                    return 0.0
+                if top_pool > 0:
+                    above = max(0, eff_cnt - bottom_by_cid.get(cid, 0))
+                    return min(100.0, round(above / top_pool * 100, 1))
+                return min(100.0, max(0.0, round((eff_cnt / effective_deck_size * 100), 1)))
+
             # 1. In Deck: Destede kalan kartlar
             cards_view = []
             if getattr(self, "is_dynamic_deck", False) and not self.initial_deck:
@@ -2099,7 +2194,7 @@ class GameState:
                     else:
                         eff_rem = min(rem_cnt, effective_deck_size)
                         drawn_cnt = max(0, init_cnt - eff_rem)
-                        prob = min(100.0, max(0.0, round((eff_rem / effective_deck_size * 100), 1))) if eff_rem > 0 else 0.0
+                        prob = _draw_prob(cid, eff_rem)
                     
                     cinfo = self.card_db.get_by_id(cid)
                     name = cinfo.get("name", cid) if cinfo else cid
@@ -2118,7 +2213,8 @@ class GameState:
                         "is_created": False,
                         "rarity": rarity,
                         "set": cset,
-                        "probability": prob
+                        "probability": prob,
+                        "bottom": min(bottom_by_cid.get(cid, 0), eff_rem) if effective_deck_size > 0 else 0,
                     })
 
             # Desteye sonradan eklenen kartlar (Created by Azalina Soulsever, Bombs vb.)
@@ -2129,7 +2225,7 @@ class GameState:
                     cost = cinfo.get("cost", 0) if cinfo else 0
                     rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
                     eff_cnt = min(cnt, effective_deck_size)
-                    cr_prob = min(100.0, max(0.0, round((eff_cnt / effective_deck_size * 100), 1))) if eff_cnt > 0 else 0.0
+                    cr_prob = _draw_prob(cid, eff_cnt)
                     cards_view.append({
                         "card_id": cid,
                         "name": name,
@@ -2141,7 +2237,8 @@ class GameState:
                         "is_created": True,
                         "rarity": rarity,
                         "set": "",
-                        "probability": cr_prob
+                        "probability": cr_prob,
+                        "bottom": min(bottom_by_cid.get(cid, 0), eff_cnt),
                     })
             cards_view.sort(key=lambda c: (c["cost"], c["name"]))
 
@@ -2471,6 +2568,7 @@ class GameState:
                 } if (self.friendly_shattered_cthun_pieces or "DMF_254" in (self.initial_deck or {})) else None,
                 "excavate": {"tier": self.friendly_excavate_tier} if self.friendly_excavate_tier > 0 else None,
                 "companions": self._companion_counter(True),
+                "pack": self._player_counter_pack(True),
                 "starship": {
                     "count": len(self.friendly_starship_pieces),
                     "attack": f_star_atk,
@@ -2508,6 +2606,7 @@ class GameState:
                 } if self.opponent_shattered_cthun_pieces else None,
                 "excavate": {"tier": self.opponent_excavate_tier} if self.opponent_excavate_tier > 0 else None,
                 "companions": self._companion_counter(False),
+                "pack": self._player_counter_pack(False),
                 "starship": {
                     "count": len(self.opponent_starship_pieces),
                     "attack": o_star_atk,

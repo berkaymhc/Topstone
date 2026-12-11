@@ -1379,6 +1379,7 @@ class MinimalCardItem(QFrame):
         self.parent_overlay = parent_overlay
         
         self.is_synergy = False
+        self.bottom_count = 0
         self.is_dimmed = False
         # Kullanıcı isteği doğrultusunda kompakt 21px yükseklik
         self.setFixedHeight(21)
@@ -1588,6 +1589,18 @@ class MinimalCardItem(QFrame):
                 painter.setPen(text_col)
                 painter.drawText(prob_rect, Qt.AlignCenter, p_text)
                 prob_w += 3
+
+            # Known to be at the bottom of the deck (Waveshaping): drawn last
+            if getattr(self, "bottom_count", 0) and not self.is_drawn:
+                b_w = 16
+                b_rect = QRect(right_offset - gift_w - prob_w - b_w - 3, 3, b_w, h - 6)
+                painter.fillRect(b_rect, QColor(10, 15, 26, 225))
+                painter.setPen(QPen(QColor(251, 191, 36, 140), 1))
+                painter.drawRoundedRect(b_rect, 3, 3)
+                painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                painter.setPen(QColor("#fbbf24"))
+                painter.drawText(b_rect, Qt.AlignCenter, "⤓")
+                prob_w += b_w + 3
 
             # 6. Kart İsmi
             text_x = mana_w + 5
@@ -5021,6 +5034,21 @@ class CounterBadgeWidget(QWidget):
         elif "overdrawn" in self.labels:
             self.labels["overdrawn"].hide()
 
+        # 8. Counter pack (Corpses, spells cast, minions died, Herald, armor, healing)
+        pack = counters.get("pack") or {}
+        for key in ("corpses", "spells_cast", "minions_died", "herald", "armor_gained", "healed"):
+            lkey = f"pack_{key}"
+            val = pack.get(key)
+            if val:
+                has_any = True
+                lbl = self._get_label(lkey)
+                lbl.setStyleSheet("background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 3px; color: #e0f2fe; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
+                lbl.setText(f"{pfx}{t(f'counters.{key}_badge', count=int(val))}")
+                lbl.setToolTip(t(f"counters.{key}_tooltip", count=int(val)))
+                lbl.show()
+            elif lkey in self.labels:
+                self.labels[lkey].hide()
+
         if has_any:
             self.show()
         else:
@@ -6025,6 +6053,9 @@ class PlayerDeckOverlay(ResizableOverlay):
                 side="left",
                 parent_overlay=self
             )
+            w.bottom_count = int(c.get("bottom", 0) or 0)
+            if w.bottom_count:
+                w.setToolTip(t("deck.bottom_tooltip", count=w.bottom_count))
             w._section_kind = "in_deck"
             self.sec_in_deck.add_widget(w)
             self.card_items.append(w)

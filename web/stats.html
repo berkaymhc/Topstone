@@ -1898,7 +1898,7 @@
             </div>
             <div class="meta-stats-col">
               <div class="meta-wr ${wrCls}"${lowSample ? ` style="opacity:0.6" title="${esc(t("stats.meta_low_sample_tip", "Too few games for a reliable winrate"))}"` : ""}>${Number(d.winrate)}%</div>
-              <div class="meta-games">${esc(gamesTxt(games))}${lowSample ? ` • ${esc(t("stats.meta_low_sample", "low sample"))}` : ""}</div>
+              <div class="meta-games">${esc(gamesTxt(games))}${lowSample ? ` • ${esc(t("stats.meta_low_sample", "low sample"))}` : ""}${Number(d.variants || 1) > 1 ? `<br><span title="${esc(t("stats.meta_variants_tip", "Near-identical lists (80%+ shared cards) are merged; the most played list is shown"))}">${esc(t("stats.meta_variants", "{n} lists", { n: Number(d.variants) }))}</span>` : ""}</div>
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">

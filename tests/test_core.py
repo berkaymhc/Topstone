@@ -349,9 +349,8 @@ class SynergyTutorTests(unittest.TestCase):
         self.assertFalse(det.is_explicit_deck_tutor("SHUF"))
         self.assertTrue(det.is_explicit_deck_tutor("DECK"))
         deck = [{"card_id": "ARC", "name": "Arc", "cost": 2, "count": 1}]
-        imp = det.build_discover_deck_impact("GEN", deck)
-        self.assertFalse(imp["is_tutor"])
-        self.assertEqual(imp["cards"][0]["prob"], 0.0)  # no fake "draw odds" for a generic Discover
+        # A generic Discover does not touch the deck: no "related cards in deck" popup at all
+        self.assertIsNone(det.build_discover_deck_impact("GEN", deck))
         self.assertTrue(det.build_discover_deck_impact("DECK", deck)["is_tutor"])
 
 
@@ -412,6 +411,86 @@ class AnimalCompanionTests(unittest.TestCase):
         c = gs._companion_counter(False)
         self.assertFalse(c["known"])
         self.assertEqual(c["cost_bonus"], 1)
+
+
+class DeckBottomTests(unittest.TestCase):
+    def test_put_on_bottom_cards_are_drawn_last(self):
+        from src.engine.game_state import GameState
+        gs = GameState(None)
+        gs.card_db = type("DB", (), {"get_by_id": lambda self, cid: {"name": cid, "cost": 1}})()
+        gs.initial_deck = {"A": 2, "B": 1, "C": 1}
+        gs.remaining_deck = dict(gs.initial_deck)
+        gs.mark_deck_bottom([(10, "A"), (11, "B")])
+        rows = {c["card_id"]: c for c in gs.to_dict()["player"]["in_deck"]}
+        # 4 cards, 2 known at the bottom: the next draw is one of the other 2 (one A, one C)
+        self.assertEqual(rows["A"]["probability"], 50.0)
+        self.assertEqual(rows["B"]["probability"], 0.0)
+        self.assertEqual(rows["C"]["probability"], 50.0)
+        self.assertEqual((rows["A"]["bottom"], rows["B"]["bottom"]), (1, 1))
+        gs.deck_bottom_entity_left(11)
+        self.assertEqual({c["card_id"]: c["bottom"] for c in gs.to_dict()["player"]["in_deck"]}["B"], 0)
+
+
+class CurrentSetCardTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from src.cards.fetcher import CardDatabase
+        cls.db = CardDatabase(cache_file=os.path.join(ROOT, "data", "cards_all.json"))
+        cls.db.load()
+        if not cls.db.get_by_id("BE_703"):
+            raise unittest.SkipTest("card cache without the current set")
+
+    def test_plain_card_draw_is_not_a_tutor(self):
+        from src.engine.synergy import CardSynergyDetector
+        sd = CardSynergyDetector(self.db)
+        for cid in ("BE_270", "BE_221", "BE_154", "BE_EVENT_103"):  # Icebelt Magi, Foresight, Humble Judgment, Treasure Fiend
+            self.assertFalse(sd.is_explicit_deck_tutor(cid), cid)
+        for cid in ("BE_250", "BE_728", "CORE_EDR_003", "BE_EVENT_101"):  # Discs ([x] line break), Zakajz, Falric, Arrival
+            self.assertTrue(sd.is_explicit_deck_tutor(cid), cid)
+
+    def test_drestagath_and_zerontu_targets(self):
+        from src.engine.synergy import CardSynergyDetector
+        sd = CardSynergyDetector(self.db)
+        deck = ["BE_013", "BE_541", "CORE_EX1_096", "BE_009"]
+        self.assertEqual(sd.find_synergies("BE_703", deck), {"BE_013", "BE_009"})
+        got = sd.find_synergies("BE_790", ["CORE_EX1_096", "BE_013"])  # Loot Hoarder 2-attack: yes; C'Thun: no
+        self.assertEqual(got, {"CORE_EX1_096"})
+
+    def test_hand_random_pool_and_ysondre(self):
+        from src.engine.card_impact import CardImpactDetector
+        det = CardImpactDetector(self.db)
+        st = {"player": {"hand_cards": [{"card_id": c} for c in ("BE_541", "CORE_EX1_096", "BE_223")],
+                         "dead_minions": [], "spells_cast": [], "in_deck": []}}
+        r = det.detect_impact("BE_541", st)  # Agent of N'Zoth: a *different* Deathrattle minion in hand
+        self.assertEqual(r["type"], "HAND_RANDOM")
+        self.assertEqual([c["card_id"] for c in r["cards"]], ["CORE_EX1_096"])
+        self.assertEqual([c["card_id"] for c in det.detect_impact("BE_993", st)["cards"]], ["BE_223"])
+        self.assertIsNone(det.detect_impact("EDR_465", st))  # Ysondre: no resurrect pool
+
+
+class MetaArchetypeMergeTests(unittest.TestCase):
+    @staticmethod
+    def _deck(name, games, wins, ids, cls="MAGE"):
+        cards = [{"card_id": c, "name": c, "count": 2, "cost": i, "rarity": "COMMON"} for i, c in enumerate(ids)]
+        return {"name": name, "hero_class": cls, "format": "STANDARD", "total_games": games,
+                "total_wins": wins, "winrate": round(wins * 100 / games, 1), "cards": cards}
+
+    def test_near_identical_lists_merge(self):
+        from src.meta.live_meta import LiveMetaClient
+        base = [f"C{i}" for i in range(15)]
+        a = self._deck("Spell Mage", 30, 18, base)
+        b = self._deck("Spell Mage", 10, 4, base[:13] + ["X1", "X2"])
+        c = self._deck("Spell Mage", 8, 4, [f"D{i}" for i in range(15)])
+        d = self._deck("Spell Mage", 5, 3, base, cls="PRIEST")
+        out = LiveMetaClient._merge_archetypes([b, c, a, d])
+        mage = [x for x in out if x["hero_class"] == "MAGE"]
+        self.assertEqual(len(mage), 2)
+        top = max(mage, key=lambda x: x["total_games"])
+        self.assertEqual((top["total_games"], top["total_wins"], top["variants"]), (40, 22, 2))
+        self.assertEqual(top["winrate"], 55.0)
+        other = [x for x in mage if x is not top][0]
+        self.assertNotEqual(other["name"], top["name"])  # duplicate name disambiguated
+        self.assertEqual(len([x for x in out if x["hero_class"] == "PRIEST"]), 1)
 
 
 class DuosModeTests(unittest.TestCase):

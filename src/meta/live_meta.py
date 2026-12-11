@@ -189,6 +189,68 @@ class LiveMetaClient:
             for item in collectible_cards[:5]
         ]
 
+    MERGE_SIMILARITY = 0.8  # share of cards two lists must have in common to be one archetype
+
+    @staticmethod
+    def _card_counts(deck: Dict[str, Any]) -> Dict[str, int]:
+        out: Dict[str, int] = {}
+        for c in deck.get("cards") or []:
+            cid = c.get("card_id")
+            if cid:
+                out[cid] = out.get(cid, 0) + int(c.get("count", 1) or 1)
+        return out
+
+    @classmethod
+    def _merge_archetypes(cls, decks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Groups lists of the same class that share >= 80% of their cards. The most-played list
+        represents the group (deck code / decklist); games and wins are pooled."""
+        order = sorted(decks, key=lambda d: (-int(d.get("total_games", 0) or 0), not d.get("curated")))
+        clusters: List[Dict[str, Any]] = []
+        for d in order:
+            cm = cls._card_counts(d)
+            size = sum(cm.values()) or 1
+            home = None
+            for cl in clusters:
+                if cl["hero_class"] != d["hero_class"] or cl.get("format") != d.get("format"):
+                    continue
+                lm = cl["_counts"]
+                shared = sum(min(n, lm.get(cid, 0)) for cid, n in cm.items())
+                if shared >= cls.MERGE_SIMILARITY * min(size, sum(lm.values()) or 1):
+                    home = cl
+                    break
+            if home is None:
+                cl = dict(d)
+                cl["_counts"] = cm
+                cl["variants"] = 1
+                clusters.append(cl)
+                continue
+            home["variants"] += 1
+            home["total_games"] = int(home.get("total_games", 0) or 0) + int(d.get("total_games", 0) or 0)
+            home["total_wins"] = int(home.get("total_wins", 0) or 0) + int(d.get("total_wins", 0) or 0)
+            if d.get("curated") and not home.get("curated"):
+                home["name"] = d["name"]  # curated archetype names win over inferred ones
+                home["curated"] = True
+        for cl in clusters:
+            g = int(cl.get("total_games", 0) or 0)
+            if g > 0:
+                cl["winrate"] = round(int(cl.get("total_wins", 0) or 0) * 100.0 / g, 1)
+        # Same name on different archetypes: tell them apart by a key card of their own
+        by_name: Dict[str, List[Dict[str, Any]]] = {}
+        for cl in clusters:
+            by_name.setdefault(f'{cl["hero_class"]}|{cl["name"]}', []).append(cl)
+        for group in by_name.values():
+            if len(group) < 2:
+                continue
+            first = group[0]["_counts"]
+            for cl in group[1:]:
+                own = [c for c in (cl.get("cards") or []) if c.get("card_id") not in first]
+                own.sort(key=lambda c: (str(c.get("rarity", "")).upper() != "LEGENDARY", -int(c.get("cost", 0) or 0)))
+                if own:
+                    cl["name"] = f'{cl["name"]} · {str(own[0].get("name", "")).split(",")[0]}'
+        for cl in clusters:
+            cl.pop("_counts", None)
+        return clusters
+
     @staticmethod
     def _infer_deck_name(
         hero_class: str,
@@ -405,16 +467,7 @@ class LiveMetaClient:
                 if total_games > 0:
                     wr_val = float(m_cd.get("winrate", wr_val) or wr_val)
 
-            if total_games < min_g or wr_val < min_wr:
-                continue
-
             name = a.get("name", "Archetype")
-            if q_norm:
-                cls_disp = CLASS_DISPLAY.get(p_cls, p_cls).lower()
-                match_name = q_norm in name.lower() or q_norm in p_cls.lower() or q_norm in cls_disp
-                match_card = any(q_norm in str(c.get("name", "")).lower() for c in cards_list)
-                if not match_name and not match_card:
-                    continue
 
             dust_info = (
                 collection_mgr.quick_deck_dust(cmap)
@@ -428,9 +481,6 @@ class LiveMetaClient:
                     "completeness_pct": 100.0,
                 }
             )
-            if max_d >= 0 and dust_info["missing_dust"] > max_d:
-                continue
-
             enriched_cards = []
             for c in cards_list:
                 cid = c.get("card_id", "")
@@ -461,6 +511,7 @@ class LiveMetaClient:
                 "deckstring": a.get("deckcode", ""),
                 "key_cards": sig_cards,
                 "cards": enriched_cards,
+                "curated": True,
                 **dust_info,
             })
 
@@ -478,11 +529,7 @@ class LiveMetaClient:
 
             total_games = int(cd.get("games", 0) or 0)
             total_wins = int(cd.get("wins", 0) or 0)
-            if total_games < min_g:
-                continue
             wr_val = float(cd.get("winrate", 50.0) or 50.0)
-            if wr_val < min_wr:
-                continue
 
             cmap: Dict[str, int] = {}
             dbf_map: Dict[int, int] = {}
@@ -540,13 +587,6 @@ class LiveMetaClient:
                 raw_name=str(cd.get("name") or ""),
             )
 
-            if q_norm:
-                cls_disp = CLASS_DISPLAY.get(p_cls, p_cls).lower()
-                match_name = q_norm in name.lower() or q_norm in p_cls.lower() or q_norm in cls_disp
-                match_card = any(q_norm in str(c.get("name", "")).lower() for c in resolved_cards)
-                if not match_name and not match_card:
-                    continue
-
             dust_info = (
                 collection_mgr.quick_deck_dust(cmap)
                 if collection_mgr and hasattr(collection_mgr, "quick_deck_dust")
@@ -559,9 +599,6 @@ class LiveMetaClient:
                     "completeness_pct": 100.0,
                 }
             )
-            if max_d >= 0 and dust_info["missing_dust"] > max_d:
-                continue
-
             deckstring = ""
             if dbf_map:
                 try:
@@ -587,6 +624,24 @@ class LiveMetaClient:
                 "cards": resolved_cards,
                 **dust_info,
             })
+
+        # Merge near-identical lists into one archetype, then filter on the pooled numbers
+        decks = self._merge_archetypes(decks)
+        filtered: List[Dict[str, Any]] = []
+        for d in decks:
+            if d["total_games"] < min_g or d["winrate"] < min_wr:
+                continue
+            if max_d >= 0 and d.get("missing_dust", 0) > max_d:
+                continue
+            if q_norm:
+                p_cls = d["hero_class"]
+                cls_disp = CLASS_DISPLAY.get(p_cls, p_cls).lower()
+                match_name = q_norm in d["name"].lower() or q_norm in p_cls.lower() or q_norm in cls_disp
+                match_card = any(q_norm in str(c.get("name", "")).lower() for c in d.get("cards") or [])
+                if not match_name and not match_card:
+                    continue
+            filtered.append(d)
+        decks = filtered
 
         sb = str(sort_by or "winrate").lower()
         if sb == "games":

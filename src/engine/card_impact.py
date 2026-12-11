@@ -37,7 +37,9 @@ class CardImpactDetector:
     def _clean_text(self, text: Optional[str]) -> str:
         if not text:
             return ""
-        return re.sub(r'<[^>]+>', '', text).lower().replace('\xa0', ' ')
+        # [x] texts carry hard line breaks ("died\nthis game"); flatten them so phrases match
+        text = re.sub(r'<[^>]+>|\[x\]', '', text).replace('\xa0', ' ')
+        return re.sub(r'\s+', ' ', text).strip().lower()
 
     def detect_impact(self, source_cid: str, game_state_dict: Dict[str, Any], is_friendly: bool = True) -> Optional[Dict[str, Any]]:
         """
@@ -124,8 +126,8 @@ class CardImpactDetector:
             "resurrect", "summon a friendly minion that died", 
             "summon 2 friendly minions that died", "summon 3 friendly minions that died",
             "summon all friendly minions that died", "friendly minions that died this game",
-            "minions that died this game", "died this game", "raise dead"
-        ])
+            "minions that died this game", "that died this game", "raise dead"
+        ]) and "has died" not in stext  # Ysondre: "for each time Ysondre has died" is a counter, not a pool
 
         if is_resurrect:
             if "reborn minion" in stext or "reborn minions" in stext:
@@ -133,6 +135,11 @@ class CardImpactDetector:
                 return self._build_pool_result("REBORN", t("impact.reborn_title"), t("impact.reborn_sub"), eligible, t("impact.no_reborn"))
             elif "deathrattle minion" in stext or "deathrattle minions" in stext:
                 eligible = [m for m in dead_minions if m.get("has_deathrattle")]
+                m_min = re.search(r"costs? \((\d+)\) or more", stext)
+                if m_min:
+                    eligible = [m for m in eligible if int(m.get("cost", 0) or 0) >= int(m_min.group(1))]
+                if "different" in stext:
+                    eligible = [m for m in eligible if m.get("card_id") != source_cid]
                 return self._build_pool_result("DEATHRATTLE", t("impact.deathrattle_title"), t("impact.deathrattle_sub"), eligible, t("impact.no_deathrattle"))
             elif "demon" in stext:
                 eligible = self._apply_cost_pick(stext, [m for m in dead_minions if "DEMON" in m.get("races", [])])
@@ -178,6 +185,8 @@ class CardImpactDetector:
             ])) or 
             source_cid in ("OG_133", "SCH_162", "DMF_084", "BAR_735", "AV_207", "TRL_131")
         )
+        if is_deathrattle_pool and ("adjacent" in stext or "has died" in stext):
+            is_deathrattle_pool = False  # Primal Rockfang: adjacent minions on board, not the dead
         if is_deathrattle_pool:
             eligible = [m for m in dead_minions if m.get("has_deathrattle")]
             return self._build_pool_result("DEATHRATTLE", t("impact.deathrattle_title"), t("impact.deathrattle_sub"), eligible, t("impact.no_deathrattle"))
@@ -239,9 +248,68 @@ class CardImpactDetector:
                 "empty_msg": t("impact.no_starship")
             }
 
+        # 6. RANDOM CARD IN YOUR HAND (Agent of N'Zoth, Shadewing, Floating Lessons...)
+        if is_friendly:
+            hand_pool = self._build_hand_pool(source_cid, stext, target_player.get("hand_cards") or [])
+            if hand_pool:
+                return hand_pool
+
         # Assemble cards get no hover pool: the parts are random and only known when the card is
         # played (the Discover helper covers that); a pool here would be a made-up single entry.
         return None
+
+    _HAND_RANDOM_RX = re.compile(
+        r"(?:a |two |the )?random (different )?([a-z' -]*?)\s*(minion|spell|card|one)s? in your hand")
+    _HAND_QUALIFIERS = {
+        "deathrattle": ("mech", "DEATHRATTLE"), "battlecry": ("mech", "BATTLECRY"), "taunt": ("mech", "TAUNT"),
+        "rush": ("mech", "RUSH"), "divine shield": ("mech", "DIVINE_SHIELD"), "lifesteal": ("mech", "LIFESTEAL"),
+        "arcane": ("school", "ARCANE"), "fire": ("school", "FIRE"), "frost": ("school", "FROST"),
+        "holy": ("school", "HOLY"), "shadow": ("school", "SHADOW"), "nature": ("school", "NATURE"), "fel": ("school", "FEL"),
+        "beast": ("race", "BEAST"), "demon": ("race", "DEMON"), "dragon": ("race", "DRAGON"), "elemental": ("race", "ELEMENTAL"),
+        "mech": ("race", "MECHANICAL"), "murloc": ("race", "MURLOC"), "naga": ("race", "NAGA"), "pirate": ("race", "PIRATE"),
+        "undead": ("race", "UNDEAD"), "draenei": ("race", "DRAENEI"), "totem": ("race", "TOTEM"),
+    }
+
+    def _build_hand_pool(self, source_cid: str, stext: str, hand_cards: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """'... a random (Deathrattle minion / Shadow spell / one) in your hand': which hand cards it can hit."""
+        m = self._HAND_RANDOM_RX.search(stext)
+        if not m or not self.card_db:
+            return None
+        different, quals, kind = m.group(1), (m.group(2) or "").strip(), m.group(3)
+        if kind == "one":  # "Give a minion and a random one in your hand"
+            kind = "minion"
+        want_type = {"minion": "MINION", "spell": "SPELL"}.get(kind)
+        filters = [v for word, v in self._HAND_QUALIFIERS.items() if re.search(rf"\b{word}\b", quals)]
+        norm = lambda c: c[5:] if c.startswith("CORE_") else c
+        items = []
+        skipped_self = False
+        for hc in hand_cards:
+            cid = hc.get("card_id") or ""
+            if cid == source_cid and not skipped_self:
+                skipped_self = True  # the hovered card itself is still in hand
+                continue
+            info = self.card_db.get_by_id(cid) if cid else None
+            if not info:
+                continue
+            if different and norm(cid) == norm(source_cid):
+                continue
+            if want_type and (info.get("type") or "").upper() != want_type:
+                continue
+            mechs = {str(x).upper() for x in (info.get("mechanics") or [])}
+            races = {str(info.get("race") or "").upper()} | {str(r).upper() for r in (info.get("races") or [])}
+            school = str(info.get("spellSchool") or "").upper()
+            ok = True
+            for kind_f, val in filters:
+                if kind_f == "mech" and val not in mechs:
+                    ok = False
+                elif kind_f == "school" and school != val:
+                    ok = False
+                elif kind_f == "race" and val not in races and "ALL" not in races:
+                    ok = False
+            if ok:
+                items.append({"card_id": cid, "name": info.get("name", cid), "cost": hc.get("cost", info.get("cost", 0))})
+        return self._build_pool_result("HAND_RANDOM", t("impact.hand_pool_title"), t("impact.hand_pool_sub"),
+                                       items, t("impact.hand_pool_empty"))
 
     def _get_assemble_card_desc(self, cid: str, name: str) -> Dict[str, Any]:
         """Returns localized strategy summary and option categories for Assemble cards."""
