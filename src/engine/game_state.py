@@ -102,6 +102,11 @@ class GameState:
             self.game_type = "GT_RANKED"
             self.game_format = "STANDARD"
             self.is_brawl = False
+            self.is_duos = False
+            self.brawl_scenario_id = 0
+            self.brawl_extra_players = False
+            self.brawl_desync_strikes = 0
+            self.brawl_downgraded = False
             self.is_dynamic_deck = False
             self.dynamic_drawn_cards: Dict[str, int] = {}
             
@@ -134,6 +139,8 @@ class GameState:
             self.opponent_shattered_cthun_pieces: List[str] = []
             self.friendly_excavate_tier = 0
             self.opponent_excavate_tier = 0
+            self.friendly_companions = self._new_companion_state()
+            self.opponent_companions = self._new_companion_state()
             self.friendly_starship_pieces: List[Dict[str, Any]] = []
             self.opponent_starship_pieces: List[Dict[str, Any]] = []
             self.friendly_overdrawn_cards: List[str] = []
@@ -141,6 +148,8 @@ class GameState:
             self.opponent_overdrawn_queue: List[str] = []
             self.has_godfrey = False
             self.opponent_has_godfrey = False
+            self.friendly_godfrey_returned = 0
+            self.opponent_godfrey_returned = 0
             
             self.prediction: Dict[str, Any] = {
                 "predicted_name": "Analyzing..." if self.enable_archetype_prediction else None,
@@ -229,6 +238,11 @@ class GameState:
             self.opponent_shattered_cthun_pieces.clear()
             self.friendly_excavate_tier = 0
             self.opponent_excavate_tier = 0
+            self.friendly_companions = self._new_companion_state()
+            self.opponent_companions = self._new_companion_state()
+            self.brawl_extra_players = False
+            self.brawl_desync_strikes = 0
+            self.brawl_downgraded = False
             self.friendly_starship_pieces.clear()
             self.opponent_starship_pieces.clear()
             self.friendly_overdrawn_cards.clear()
@@ -236,6 +250,8 @@ class GameState:
             self.opponent_overdrawn_queue.clear()
             self.has_godfrey = False
             self.opponent_has_godfrey = False
+            self.friendly_godfrey_returned = 0
+            self.opponent_godfrey_returned = 0
             
             self.prediction = {
                 "predicted_name": "Tespit Ediliyor..." if self.enable_archetype_prediction else None,
@@ -1300,6 +1316,85 @@ class GameState:
                 self.opponent_excavate_tier = max(0, min(4, tier))
         self.notify()
 
+    # --- Animal Companion (Hunter) ---
+    DEFAULT_COMPANIONS = ("NEW1_034", "NEW1_033", "NEW1_032")  # Huffer, Leokk, Misha
+    COMPANION_REPLACERS = {"MEND_300": 1, "MEND_303": 1, "MEND_307": 2}  # Tame Pet, Migrating Elekk, Roam Free
+    COMPANION_SUMMONERS = {
+        "NEW1_031", "CORE_NEW1_031", "VAN_NEW1_031", "OG_211", "CORE_OG_211", "MEND_301", "TOY_353",
+        "LOOT_217", "EDR_853", "DMF_123", "AV_113p", "AV_113t8", "Story_03_Rexxar", "MEND_307",
+    }
+    COMPANION_RELATED = set(COMPANION_REPLACERS) | COMPANION_SUMMONERS | {"MEND_304"}
+
+    @staticmethod
+    def _new_companion_state() -> Dict[str, Any]:
+        return {"pool": [], "cost_bonus": 0, "replaced": 0, "summoned": [], "used": False}
+
+    def record_companion_replace(self, source_cid: str, created_cids: List[str], is_friendly: bool = True):
+        """Tame Pet / Migrating Elekk / Roam Free: gelecekteki Animal Companion havuzunu değiştirir."""
+        bonus = self.COMPANION_REPLACERS.get(source_cid, 0)
+        if not bonus:
+            return
+        with self.lock:
+            st = self.friendly_companions if is_friendly else self.opponent_companions
+            st["cost_bonus"] += bonus
+            st["replaced"] += 1
+            st["used"] = True
+            uniq: List[str] = []
+            for c in created_cids or []:
+                if c and c not in uniq:
+                    uniq.append(c)
+            # Yeni havuz loglarda 3 minyon olarak görünürse kesin bilgi; yoksa sadece maliyet artışını gösteririz.
+            st["pool"] = uniq[:3] if len(uniq) >= 3 else []
+        self.notify()
+
+    def record_companion_summon(self, source_cid: str, summoned_cids: List[str], is_friendly: bool = True):
+        """Animal Companion çağıran kartlardan çıkan minyonları kaydeder."""
+        if not summoned_cids:
+            return
+        with self.lock:
+            st = self.friendly_companions if is_friendly else self.opponent_companions
+            st["used"] = True
+            for c in summoned_cids:
+                if c and c not in st["summoned"]:
+                    st["summoned"].append(c)
+            st["summoned"] = st["summoned"][-6:]
+        self.notify()
+
+    def _companion_counter(self, is_friendly: bool) -> Optional[Dict[str, Any]]:
+        st = self.friendly_companions if is_friendly else self.opponent_companions
+        relevant = st.get("used")
+        if is_friendly and not relevant:
+            relevant = any(c in self.COMPANION_RELATED for c in (self.initial_deck or {}))
+        if not relevant:
+            return None
+        if st["pool"]:
+            pool, known = list(st["pool"]), True
+        elif st["replaced"] == 0:
+            pool, known = list(self.DEFAULT_COMPANIONS), True
+        else:
+            pool, known = [], False
+
+        def _name(cid: str) -> str:
+            info = self.card_db.get_by_id(cid) if self.card_db else None
+            return (info.get("name") if info else "") or cid
+
+        return {
+            "pool": pool,
+            "pool_names": [_name(c) for c in pool],
+            "known": known,
+            "cost_bonus": st["cost_bonus"],
+            "replaced": st["replaced"],
+            "summoned_names": [_name(c) for c in st["summoned"]],
+        }
+
+    def note_godfrey_return(self, is_friendly: bool):
+        """Godfrey the Betrayer: an overdrawn card came back to hand (it was not burned)."""
+        with self.lock:
+            if is_friendly:
+                self.friendly_godfrey_returned += 1
+            else:
+                self.opponent_godfrey_returned += 1
+
     def record_overdrawn_card(self, card_id: str, is_friendly: bool = False, name: str = ""):
         """El doluyken desteden çekilip yakılan veya desteden direkt mezara giden (Overdrawn/Milled) kartı kaydeder."""
         with self.lock:
@@ -1500,9 +1595,8 @@ class GameState:
                 self.game_status = "WAITING"
                 self.friendly_deck_count = None
                 self.friendly_hand_count = None
-                if mode == "TOURNAMENT":
+                if mode == "TOURNAMENT" and not self._in_special_mode():
                     self.game_mode = "TOURNAMENT"
-                    self.is_brawl = False
                     self.is_dynamic_deck = False
                 self.remaining_deck = dict(self.initial_deck)
                 self.player_hand.clear()
@@ -1520,11 +1614,62 @@ class GameState:
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()
                 self.opponent_hand_count = 0
+
+            # Leaving Tavern Brawl / Battlegrounds for a normal screen (menu, collection, play):
+            # drop the special mode and bring back the constructed deck that was active before.
+            if mode in self.SPECIAL_MODE_EXIT_SCREENS and self.game_status != "IN_GAME":
+                self._exit_special_mode()
         self.notify()
+
+    SPECIAL_MODE_EXIT_SCREENS = ("HUB", "TOURNAMENT", "COLLECTIONMANAGER", "DRAFT", "ADVENTURE", "FRIENDLY")
+    _STASH_FIELDS = ("deck_name", "deck_id", "deck_signature", "deckstring", "deck_cards_dict",
+                     "initial_deck", "is_dynamic_deck", "game_format", "game_mode")
+
+    def _in_special_mode(self) -> bool:
+        return bool(getattr(self, "is_brawl", False)) or getattr(self, "game_mode", "") in ("TAVERN_BRAWL", "BATTLEGROUNDS")
+
+    def _stash_constructed_deck(self):
+        """Tavern Brawl / BG moduna ilk girişte normal desteyi saklar (çıkışta geri yüklemek için)."""
+        if self._in_special_mode():
+            return
+        import copy
+        self._constructed_stash = {f: copy.deepcopy(getattr(self, f, None)) for f in self._STASH_FIELDS}
+
+    def _exit_special_mode(self):
+        if not self._in_special_mode():
+            return
+        stash = getattr(self, "_constructed_stash", None) or {}
+        self.is_brawl = False
+        self.is_duos = False
+        self.brawl_scenario_id = 0
+        self.brawl_extra_players = False
+        self.brawl_desync_strikes = 0
+        self.brawl_downgraded = False
+        self.deck_created_cards.clear()
+        self.dynamic_drawn_cards.clear()
+        if stash:
+            for f, v in stash.items():
+                setattr(self, f, v)
+            if self.game_mode in ("TAVERN_BRAWL", "BATTLEGROUNDS"):
+                self.game_mode = "TOURNAMENT"
+        else:
+            self.deck_name = ""
+            self.deck_id = ""
+            self.deck_signature = ""
+            self.deckstring = ""
+            self.deck_cards_dict = {}
+            self.initial_deck = {}
+            self.is_dynamic_deck = False
+            self.game_mode = "TOURNAMENT"
+            self.game_format = "STANDARD"
+        self.initial_deck = dict(self.initial_deck or {})
+        self.remaining_deck = dict(self.initial_deck)
+        self._constructed_stash = None
 
     def set_brawl_mode(self, brawl_deck_name: Optional[str] = None):
         """Tavern Brawl moduna geçildiğinde desteyi Tavern Brawl olarak ayarlar."""
         with self.lock:
+            self._stash_constructed_deck()
             self.game_mode = "TAVERN_BRAWL"
             self.game_format = "BRAWL"
             self.is_brawl = True
@@ -1543,6 +1688,7 @@ class GameState:
     def set_battlegrounds_mode(self):
         """Battlegrounds moduna geçildiğinde durumu ayarlar."""
         with self.lock:
+            self._stash_constructed_deck()
             self.game_mode = "BATTLEGROUNDS"
             self.game_format = "BATTLEGROUNDS"
             self.deck_name = "Battlegrounds"
@@ -1574,10 +1720,14 @@ class GameState:
         """Power.log'dan GameType tespit edildiğinde çağrılır."""
         with self.lock:
             self.game_type = gt
+            self.is_duos = "DUOS" in gt and "BATTLEGROUNDS" not in gt
             if gt in ("GT_TAVERNBRAWL", "GT_TB_1P_VS_AI", "GT_TB_2P_CO_OP", "GT_FSG_BRAWL_VS_FRIEND", "GT_FSG_BRAWL", "GT_FSG_BRAWL_1P_VS_AI", "GT_FSG_BRAWL_2P_CO_OP"):
                 self.set_brawl_mode()
             elif gt in ("GT_BATTLEGROUNDS", "GT_BATTLEGROUNDS_FRIENDLY", "GT_BATTLEGROUNDS_DUO"):
                 self.set_battlegrounds_mode()
+            elif "BATTLEGROUNDS" not in gt and ("DUOS" in gt or "BRAWL" in gt or gt.startswith("GT_TB_")):
+                # Hearthstone Duos (2v2) ve diğer Brawl varyantları: meta/ranked istatistiğine girmesin
+                self.set_brawl_mode()
             elif gt == "GT_ARENA":
                 self.game_mode = "ARENA"
                 self.game_format = "ARENA"
@@ -1588,6 +1738,45 @@ class GameState:
             elif gt == "GT_CASUAL":
                 self.game_mode = "CASUAL"
                 self.is_brawl = False
+        self.notify()
+
+    # --- Tavern Brawl support levels ---
+    BRAWL_VS_AI_TYPES = {"GT_TB_1P_VS_AI", "GT_FSG_BRAWL_1P_VS_AI", "GT_VS_AI"}
+    BRAWL_COOP_TYPES = {"GT_TB_2P_CO_OP", "GT_FSG_BRAWL_2P_CO_OP"}
+
+    def get_brawl_support(self, mode: str = "auto") -> Optional[Dict[str, Any]]:
+        """FULL / PARTIAL / OFF for the current Tavern Brawl, None outside Brawl.
+        mode: user setting 'auto' | 'always' | 'off'."""
+        if not getattr(self, "is_brawl", False):
+            return None
+        gt = getattr(self, "game_type", "") or ""
+        level, reason = "FULL", "ok"
+        if mode == "off":
+            level, reason = "OFF", "user_off"
+        elif mode == "always":
+            level, reason = "FULL", "user_always"
+        elif gt in self.BRAWL_VS_AI_TYPES:
+            level, reason = "OFF", "vs_ai"
+        elif gt in self.BRAWL_COOP_TYPES:
+            level, reason = "OFF", "coop"
+        elif self.brawl_extra_players and not getattr(self, "is_duos", False):
+            level, reason = "OFF", "multi"
+        elif getattr(self, "is_duos", False):
+            level, reason = "PARTIAL", "duos"
+        elif self.is_dynamic_deck or sum((self.initial_deck or {}).values()) < 10:
+            level, reason = "PARTIAL", "unknown_deck"
+        if level == "FULL" and self.brawl_downgraded and mode != "always":
+            level, reason = "PARTIAL", "desync"
+        return {"level": level, "reason": reason, "scenario_id": int(self.brawl_scenario_id or 0), "game_type": gt}
+
+    def note_brawl_deck_sync(self, in_sync: bool) -> None:
+        """Called by the inspector: repeated deck desync in a Brawl drops it to PARTIAL for this game."""
+        if not getattr(self, "is_brawl", False):
+            return
+        with self.lock:
+            self.brawl_desync_strikes = 0 if in_sync else self.brawl_desync_strikes + 1
+            if self.brawl_desync_strikes >= 3 and not self.brawl_downgraded:
+                self.brawl_downgraded = True
         self.notify()
 
     def _is_trackable_other_card(self, card_id: str) -> bool:
@@ -1779,6 +1968,7 @@ class GameState:
                 opponent_key_cards=opp_key_cards,
                 game_seed=getattr(self, "current_game_seed", ""),
                 play_order="COIN" if getattr(self, "has_coin", False) else "FIRST",
+                brawl_scenario=int(getattr(self, "brawl_scenario_id", 0) or 0) if getattr(self, "is_brawl", False) else 0,
                 timestamp=_bf_ts,
             )
             try:
@@ -2280,6 +2470,7 @@ class GameState:
                     "pieces": list(self.friendly_shattered_cthun_pieces)
                 } if (self.friendly_shattered_cthun_pieces or "DMF_254" in (self.initial_deck or {})) else None,
                 "excavate": {"tier": self.friendly_excavate_tier} if self.friendly_excavate_tier > 0 else None,
+                "companions": self._companion_counter(True),
                 "starship": {
                     "count": len(self.friendly_starship_pieces),
                     "attack": f_star_atk,
@@ -2289,7 +2480,9 @@ class GameState:
                 } if self.friendly_starship_pieces else None,
                 "overdrawn": {
                     "count": len(self.friendly_overdrawn_cards),
-                    "cards": list(self.friendly_overdrawn_cards)
+                    "cards": list(self.friendly_overdrawn_cards),
+                    "godfrey": bool(self.has_godfrey),
+                    "returned": min(len(self.friendly_overdrawn_cards), self.friendly_godfrey_returned),
                 } if self.friendly_overdrawn_cards else None
             }
 
@@ -2314,6 +2507,7 @@ class GameState:
                     "pieces": list(self.opponent_shattered_cthun_pieces)
                 } if self.opponent_shattered_cthun_pieces else None,
                 "excavate": {"tier": self.opponent_excavate_tier} if self.opponent_excavate_tier > 0 else None,
+                "companions": self._companion_counter(False),
                 "starship": {
                     "count": len(self.opponent_starship_pieces),
                     "attack": o_star_atk,
@@ -2323,7 +2517,9 @@ class GameState:
                 } if self.opponent_starship_pieces else None,
                 "overdrawn": {
                     "count": len(self.opponent_overdrawn_cards),
-                    "cards": list(self.opponent_overdrawn_cards)
+                    "cards": list(self.opponent_overdrawn_cards),
+                    "godfrey": bool(self.opponent_has_godfrey),
+                    "returned": min(len(self.opponent_overdrawn_cards), self.opponent_godfrey_returned),
                 } if self.opponent_overdrawn_cards else None
             }
 

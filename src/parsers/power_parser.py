@@ -30,6 +30,7 @@ class PowerParser:
         from src.utils.paths import detect_hearthstone_logs_path
 
         self.state = game_state
+        self.duos_name_pid: Dict[str, int] = {}
         self.card_db = card_db
         self.logs_dir = logs_dir or detect_hearthstone_logs_path()
         self.ai_brain = ai_brain
@@ -55,6 +56,7 @@ class PowerParser:
         self.all_saved_decks = None
         self.match_recorded = False
         self.in_discover_choices = False
+        self.current_choice_id = None
         self.current_discover_cids = []
         self.friendly_weapon_eid: Optional[int] = None
         self.opponent_weapon_eid: Optional[int] = None
@@ -70,6 +72,67 @@ class PowerParser:
         self.shatter_groups: Dict[int, set] = {}
         self.pending_shatter_combined_eid: Dict[str, Optional[int]] = {"GS": None, "PTL": None}
         self.mulligan_deck_finalized: bool = False
+
+    def _is_real_hero_entity(self, eid: Optional[int], plr: Optional[int], estr: str) -> bool:
+        """A HERO card in SETASIDE (copies, Duos teammate hero) is not the player's hero."""
+        if "zone=SETASIDE" in (estr or ""):
+            return False
+        if getattr(self.state, "is_duos", False) and eid:
+            known = [e for e, p in self.hero_entity_to_player.items() if p == plr]
+            if known and eid not in known:
+                return False
+        return True
+
+    # --- Animal Companion tracking ---
+    def _mark_companion_block(self, b_info: Dict[str, Any], b_cid: str, b_eid: Optional[int], b_ctrl: Optional[int]) -> None:
+        try:
+            gs_cls = type(self.state)
+            replacers = getattr(gs_cls, "COMPANION_REPLACERS", {})
+            summoners = getattr(gs_cls, "COMPANION_SUMMONERS", set())
+            if not b_cid or (b_cid not in replacers and b_cid not in summoners):
+                return
+            # Aynı kartın iç içe PLAY/POWER blokları için sadece en dıştakini işaretle
+            for blk in self.block_source_stack.get("GS", []):
+                if blk.get("companion_kind") and blk.get("eid") == (b_eid or 0):
+                    return
+            b_info["companion_kind"] = "replace" if b_cid in replacers else "summon"
+            b_info["companion_ctrl"] = b_ctrl
+            b_info["companion_eids"] = []
+        except Exception as e:
+            log_exception("parser.companion_mark", e)
+
+    def _collect_companion_entity(self, eid: int, cid: str) -> None:
+        for blk in reversed(self.block_source_stack.get("GS", [])):
+            if blk.get("companion_kind"):
+                if cid != blk.get("cid"):
+                    blk["companion_eids"].append(eid)
+                return
+
+    def _finish_companion_block(self, blk: Dict[str, Any]) -> None:
+        try:
+            ctrl = blk.get("companion_ctrl")
+            if ctrl is None or ctrl not in (self.state.friendly_id, self.state.opponent_id):
+                return
+            is_friendly = ctrl == self.state.friendly_id
+            cids: List[str] = []
+            for eid in blk.get("companion_eids", []):
+                ent = self.entities.get(eid) or {}
+                ecid = ent.get("card_id") or ""
+                ctype = (ent.get("card_type") or "").upper()
+                if not ctype and ecid and self.card_db:
+                    info = self.card_db.get_by_id(ecid)
+                    ctype = (info.get("type") or "").upper() if info else ""
+                if not ecid or ctype != "MINION":
+                    continue
+                if blk["companion_kind"] == "summon" and (ent.get("zone") or "").upper() not in ("PLAY", "HAND"):
+                    continue
+                cids.append(ecid)
+            if blk["companion_kind"] == "replace":
+                self.state.record_companion_replace(blk.get("cid", ""), cids, is_friendly=is_friendly)
+            else:
+                self.state.record_companion_summon(blk.get("cid", ""), cids, is_friendly=is_friendly)
+        except Exception as e:
+            log_exception("parser.companion_finish", e)
 
     def _extract_id(self, entity_str: str) -> Optional[int]:
         s = entity_str.strip()
@@ -539,6 +602,17 @@ class PowerParser:
         }
         self.state.sync_friendly_hand(valid, self.entities)
 
+    def _mark_godfrey(self, is_friendly: bool) -> None:
+        if is_friendly:
+            self.state.has_godfrey = True
+        else:
+            self.state.opponent_has_godfrey = True
+
+    def _count_godfrey_return(self, ent: Dict[str, Any]) -> None:
+        if ent.get("card_id") == "GBL_003e" and "godfrey_owner_friendly" in ent and not ent.get("godfrey_return_counted"):
+            ent["godfrey_return_counted"] = True
+            self.state.note_godfrey_return(ent["godfrey_owner_friendly"])
+
     def _apply_creator_tag(self, ent: Dict[str, Any], tag_name: str, val_str: str) -> None:
         """Resolves creator card name and CardID from CREATOR, DISPLAYED_CREATOR, or CREATOR_DBID."""
         if not ent or not val_str:
@@ -561,6 +635,12 @@ class PowerParser:
         else:
             creator_ent = self.entities.get(ival, {})
             cr_cid = creator_ent.get("card_id", "")
+            if tag_name == "CREATOR" and cr_cid == "JAIL_509e":
+                # Created by Godfrey's Atlas: stored copies of overdrawn cards, and a "costs (1) less"
+                # enchantment (GBL_003e) each time one comes back to hand.
+                ent["godfrey_owner_friendly"] = creator_ent.get("controller") == self.state.friendly_id
+                self._mark_godfrey(ent["godfrey_owner_friendly"])
+                self._count_godfrey_return(ent)
             cr_name = creator_ent.get("name", "")
             if not cr_name and cr_cid and self.card_db:
                 cinfo = self.card_db.get_by_id(cr_cid)
@@ -712,6 +792,10 @@ class PowerParser:
             self.state.set_deck(best_deck["name"], best_deck["cards"], best_deck.get("deckstring", ""), deck_id=best_deck.get("id", ""))
 
     def parse_line(self, line: str):
+        if "tag=CONTROLLER value=" in line and not getattr(self.state, "brawl_extra_players", True):
+            m_c = re.search(r'tag=CONTROLLER value=(\d+)', line)
+            if m_c and int(m_c.group(1)) > 2:
+                self.state.brawl_extra_players = True
         # 1. Yeni Maç Başlangıcı (CREATE_GAME) - Çift tetiklemeleri (GameState + PowerTaskList) önlemek için debounce
         if "CREATE_GAME" in line:
             now = time.time()
@@ -737,6 +821,8 @@ class PowerParser:
             self.opponent_weapon_eid = None
             self.recent_friendly_hand_cards.clear()
             self.recent_friendly_summons.clear()
+            self.duos_name_pid = {}
+            self._friendly_pid_guessed = False
             self.state.clear_discover_choices()
             if getattr(self.state, "is_brawl", False) or getattr(self.state, "game_mode", "") == "TAVERN_BRAWL" or getattr(self.state, "screen_mode", "") == "TAVERN_BRAWL":
                 self.state.set_brawl_mode()
@@ -889,6 +975,7 @@ class PowerParser:
                         m_bp = re.search(r'\bplayer=(\d+)\b', b_ent_str)
                         if m_bp:
                             b_ctrl = int(m_bp.group(1))
+                    self._mark_companion_block(b_info, b_cid, b_eid, b_ctrl)
                     if b_ctrl == self.state.friendly_id:
                         if b_type == "PLAY":
                             b_ctype = (self.entities.get(b_eid, {}).get("card_type") or "").upper() if b_eid else ""
@@ -920,12 +1007,18 @@ class PowerParser:
                                     b_info["secret_test"] = "ATTACK_HERO"
                                 elif t_ctype == "MINION":
                                     b_info["secret_test"] = "ATTACK_MINION"
+            if b_info.get("type") == "GAME_RESET":
+                # Duos: oyun tüm durumu baştan gönderir; açık kalmış bloklar (ör. seçim bekleyen bir TRIGGER)
+                # yeniden oluşturulan her kartın "yaratıcısı" sanılmasın.
+                self.block_source_stack[_stream].clear()
             self.block_source_stack[_stream].append(b_info)
         elif "BLOCK_END" in line:
             if self.block_source_stack[_stream]:
                 popped_block = self.block_source_stack[_stream].pop()
                 if popped_block.get("has_shatter_combine"):
                     self.pending_shatter_combined_eid[_stream] = None
+                if _stream == "GS" and popped_block.get("companion_kind"):
+                    self._finish_companion_block(popped_block)
                 if _stream == "GS" and popped_block.get("secret_test") and hasattr(self.state, "secret_tracker"):
                     if self.state.secret_tracker.on_player_action(popped_block["secret_test"]):
                         self.state.notify()
@@ -954,6 +1047,17 @@ class PowerParser:
 
         if "SendChoices" in line or "DebugPrintEntitiesChosen" in line:
             self.in_mulligan_choices = False
+
+        # A resolved choice always closes the Discover helper (safety net if SendChoices was missed)
+        if "DebugPrintEntitiesChosen() - id=" in line and getattr(self, "current_choice_id", None) is not None:
+            m_ch = re.search(r'\bid=(\d+)\b', line)
+            if m_ch and int(m_ch.group(1)) == self.current_choice_id:
+                self.current_choice_id = None
+                self.in_discover_choices = False
+                self.current_discover_cids.clear()
+                if hasattr(self, "current_discover_eids"):
+                    self.current_discover_eids.clear()
+                self.state.clear_discover_choices()
 
         # 1.1 Choice Headers (Mulligan & Discover / Choose One)
         if "DebugPrintEntityChoices" in line and "ChoiceType=" in line:
@@ -1015,18 +1119,25 @@ class PowerParser:
                     self.state.clear_discover_choices()
                     return
 
+                # Whose choice is it? Decide by the Player= name only. (The old "id={friendly_id}" check
+                # matched the choice id: player 1 turned opponent choice id=12/13/... into ours.)
+                m_cp = re.search(r'Player=(.+?)\s+(?:TaskList|ChoiceType)=', line)
+                cp_name = m_cp.group(1).strip() if m_cp else ""
+                f_name = self.state.friendly_name if self.state.friendly_name not in ("Player", "") else ""
                 is_friendly_choice = False
-                if self.friendly_tag and self.friendly_tag in line:
-                    is_friendly_choice = True
-                elif self.state.friendly_name and self.state.friendly_name not in ("Player", "") and self.state.friendly_name in line:
-                    is_friendly_choice = True
-                elif self.state.friendly_id > 0 and (f"player={self.state.friendly_id}" in line or f"id={self.state.friendly_id}" in line):
-                    is_friendly_choice = True
+                if cp_name and self.friendly_tag:
+                    is_friendly_choice = cp_name == self.friendly_tag
+                elif cp_name and f_name:
+                    is_friendly_choice = cp_name.split("#")[0] == f_name
+                elif cp_name and "UNKNOWN HUMAN PLAYER" in cp_name:
+                    is_friendly_choice = False
                 elif getattr(self.state, "active_player_id", 0) > 0 and getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0):
-                    # Açık oyuncu etiketi eşleşmediyse ama dost turundaysak kabul et
+                    # Name unknown: fall back to whose turn it is
                     is_friendly_choice = True
-                    
+
                 if is_friendly_choice:
+                    m_cid_hdr = re.search(r'\bid=(\d+)\b', line)
+                    self.current_choice_id = int(m_cid_hdr.group(1)) if m_cid_hdr else None
                     self.in_discover_choices = True
                     self.current_discover_cids.clear()
                     self.current_discover_eids = []
@@ -1450,6 +1561,12 @@ class PowerParser:
                 self.state.set_game_type(gt)
             return
 
+        if "ScenarioID=" in line and "DebugPrintGame" in line:
+            m_sc = re.search(r'ScenarioID=(\d+)', line)
+            if m_sc:
+                self.state.brawl_scenario_id = int(m_sc.group(1))
+            return
+
         if "FormatType=" in line:
             m_ft = re.search(r'FormatType=(FT_[A-Z0-9_]+)', line)
             if m_ft:
@@ -1475,7 +1592,10 @@ class PowerParser:
                     self.player_names_by_pid[pid] = pname
                 if "UNKNOWN HUMAN PLAYER" in pname:
                     self.state.opponent_id = pid
-                    self.state.friendly_id = 1 if pid == 2 else 2
+                    # Duos'ta oyuncu 3/4 olabilir: isimli (bizim) pid zaten görüldüyse onu kullan
+                    _named = [p for p in self.player_names_by_pid if p != pid]
+                    self.state.friendly_id = _named[0] if _named else (1 if pid == 2 else 2)
+                    self._friendly_pid_guessed = not _named
                     known_f = self.player_names_by_pid.get(self.state.friendly_id, "")
                     if known_f:
                         self.friendly_tag = known_f
@@ -1483,6 +1603,9 @@ class PowerParser:
                         if self.state.opponent_name == self.state.friendly_name:
                             self.state.opponent_name = "Opponent"
                 elif pname:
+                    if getattr(self, "_friendly_pid_guessed", False) and pid != self.state.opponent_id:
+                        self.state.friendly_id = pid
+                        self._friendly_pid_guessed = False
                     if self.state.friendly_id == pid:
                         self.friendly_tag = pname
                         self.state.friendly_name = pname.split('#')[0]
@@ -1503,11 +1626,6 @@ class PowerParser:
             ent = self._get_entity(eid)
             ent["player_id"] = pid
             
-            # Yerel hesap numarası ile Friendly tespiti (lo=52757058)
-            if "lo=52757058" in line:
-                self.state.friendly_id = pid
-                self.state.opponent_id = 1 if pid == 2 else 2
-                self.state.notify()
             return
 
         if "tag=HERO_ENTITY" in line and self.current_player_pid:
@@ -1529,6 +1647,8 @@ class PowerParser:
                 ent = self._get_entity(eid)
                 if cid:
                     ent["card_id"] = cid
+                    if cid == "GBL_003e":
+                        self._count_godfrey_return(ent)
                     cinfo = self.card_db.get_by_id(cid) if self.card_db else None
                     if not cinfo and self.card_db and hasattr(self.card_db, "refresh_in_background_if_stale"):
                         now_ts = time.time()
@@ -1554,6 +1674,8 @@ class PowerParser:
                             ent["creator_name"] = blk.get("name", "")
                             ent["is_created"] = True
                             break
+                if "Creating ID=" in line and "GameState.DebugPrint" in line and cid:
+                    self._collect_companion_entity(eid, cid)
 
                 if getattr(self, "in_discover_choices", False) and hasattr(self, "current_discover_eids") and eid in self.current_discover_eids and cid:
                     if self._is_discoverable_card(cid) and cid not in self.current_discover_cids:
@@ -1628,7 +1750,9 @@ class PowerParser:
                         "card_id": cid,
                         "class": cinfo.get("cardClass", "UNKNOWN")
                     }
-                    if plr and plr == self.state.friendly_id and self.state.friendly_id > 0:
+                    if not self._is_real_hero_entity(eid, plr, estr):
+                        pass
+                    elif plr and plr == self.state.friendly_id and self.state.friendly_id > 0:
                         self.state.friendly_hero = hero_data
                         self.state.notify()
                         self._validate_and_realign_friendly_deck()
@@ -1756,7 +1880,9 @@ class PowerParser:
                     "card_id": cid,
                     "class": cinfo.get("cardClass", "UNKNOWN")
                 }
-                if plr and plr == self.state.friendly_id and self.state.friendly_id > 0:
+                if not self._is_real_hero_entity(eid, plr, estr):
+                    pass
+                elif plr and plr == self.state.friendly_id and self.state.friendly_id > 0:
                     self.state.friendly_hero = hero_data
                     self.state.notify()
                     self._validate_and_realign_friendly_deck()
@@ -2000,8 +2126,22 @@ class PowerParser:
             if tag in ("937", "FORMAT_TYPE"):
                 fmt_map = {"1": "WILD", "2": "STANDARD", "3": "CLASSIC", "4": "TWIST", 
                            "FT_WILD": "WILD", "FT_STANDARD": "STANDARD", "FT_CLASSIC": "CLASSIC", "FT_TWIST": "TWIST"}
-                self.state.game_format = fmt_map.get(str(val), "STANDARD")
-                print(f"[Format] Oyun formatı algılandı: {self.state.game_format}")
+                if not getattr(self.state, "is_brawl", False):
+                    self.state.game_format = fmt_map.get(str(val), "STANDARD")
+                    print(f"[Format] Oyun formatı algılandı: {self.state.game_format}")
+
+            # Duos (2v2): oyuncu adını oyuncu numarasına bağla (tag 2166 = çekilen kartın entity id'si)
+            duos_pid = 0
+            if getattr(self.state, "is_duos", False) and "#" in estr:
+                _btag = estr.strip()
+                if tag == "2166":
+                    try:
+                        _ctrl = self.entities.get(int(val), {}).get("controller")
+                        if _ctrl:
+                            self.duos_name_pid[_btag] = int(_ctrl)
+                    except ValueError:
+                        pass
+                duos_pid = self.duos_name_pid.get(_btag, 0)
 
             # Dost oyuncu tespiti
             is_friendly_player = False
@@ -2011,6 +2151,13 @@ class PowerParser:
                 is_friendly_player = True
             elif eid and (eid == self.state.friendly_id or eid == self.hero_entity_to_player.get(self.state.friendly_id)):
                 is_friendly_player = True
+
+            # Duos: takım arkadaşının ve ikinci rakibin oyuncu-seviyesi olayları bizim/rakip sayaçlarına yazılmasın
+            if getattr(self.state, "is_duos", False) and "#" in estr and not is_friendly_player:
+                if tag in ("PLAYSTATE",) and val in ("WON", "LOST", "TIED", "CONCEDED"):
+                    pass  # sonuç aşağıda takım bazında işlenir
+                elif duos_pid != self.state.opponent_id:
+                    return
 
             # Gerçek Mana Kristalleri Takibi (Available Mana)
             if is_friendly_player:
@@ -2085,7 +2232,10 @@ class PowerParser:
                     self.state.opponent_has_godfrey = True
 
             # Rakip BattleTag tespiti
-            if "#" in estr:
+            if "#" in estr and getattr(self.state, "is_duos", False):
+                if duos_pid and duos_pid == self.state.opponent_id:
+                    self.state.opponent_name = estr.strip().split('#')[0]
+            elif "#" in estr:
                 btag = estr.strip()
                 if self.friendly_tag and btag != self.friendly_tag:
                     self.state.opponent_name = btag.split('#')[0]
@@ -2688,7 +2838,19 @@ class PowerParser:
                 self.state.game_status = "MATCH_OVER"
                 self.state.mulligan_active = False
                 self.state.clear_discover_choices()
-                if not self.match_recorded and tag == "PLAYSTATE" and val in ("WON", "LOST", "CONCEDED"):
+                if not self.match_recorded and tag == "PLAYSTATE" and val in ("WON", "LOST", "CONCEDED") \
+                        and getattr(self.state, "is_duos", False) and "#" in estr and self.state.friendly_id:
+                    # Duos: oyuncu 1-2 ve 3-4 aynı takımda; sonucu takıma göre ver
+                    _pid = self.duos_name_pid.get(estr.strip(), 0)
+                    if _pid:
+                        same_team = (_pid + 1) // 2 == (self.state.friendly_id + 1) // 2
+                        won = val == "WON"
+                        res = "WON" if (won == same_team) else "LOST"
+                        self.match_recorded = True
+                        self.state.record_match_result(res, replay_board=self._build_replay_snapshot())
+                        self.state.reset_deck_on_match_end()
+                if not self.match_recorded and tag == "PLAYSTATE" and val in ("WON", "LOST", "CONCEDED") \
+                        and not getattr(self.state, "is_duos", False):
                     is_friendly = False
                     if self.friendly_tag and self.friendly_tag in estr:
                         is_friendly = True

@@ -258,7 +258,12 @@ class ReplayRecorder:
                 for fn in os.listdir(self.replays_dir)
                 if fn.endswith(".json")
             ]
-            files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+            # Newest match first by the time in the name (rpl_[imp_]YYYYMMDD_HHMMSS_x); mtime changes
+            # whenever a file is edited and must not reorder the list.
+            def _match_time(p):
+                m = re.search(r"(\d{8}_\d{6})", os.path.basename(p))
+                return m.group(1) if m else time.strftime("%Y%m%d_%H%M%S", time.localtime(os.path.getmtime(p)))
+            files.sort(key=_match_time, reverse=True)
             for path in files[:limit]:
                 try:
                     with open(path, "r", encoding="utf-8") as f:
@@ -298,6 +303,19 @@ class ReplayRecorder:
             return data if isinstance(data, dict) else None
         except Exception:
             return None
+
+    def build_share_payload(self, replay_id: str) -> Optional[Dict[str, Any]]:
+        """Copy of a replay that is safe to upload: no BattleTags/player names and no game seed."""
+        data = self.load_replay(replay_id)
+        if not data or not isinstance(data.get("frames"), list):
+            return None
+        clean = self._sanitize_value(data)
+        clean.pop("game_seed", None)
+        p = clean.get("player") if isinstance(clean.get("player"), dict) else {}
+        o = clean.get("opponent") if isinstance(clean.get("opponent"), dict) else {}
+        clean["player"] = {k: p.get(k, "") for k in ("hero_class", "hero_card_id", "deck_name", "deckstring")}
+        clean["opponent"] = {k: o.get(k, "") for k in ("hero_class", "hero_card_id", "archetype")}
+        return clean
 
     def import_replay(self, replay_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Validates and stores a shared Topstone Replay JSON file."""

@@ -408,6 +408,13 @@
         .replace(/'/g, "&#39;");
     }
 
+    const CLASS_KEYS = { DEATHKNIGHT: "death_knight", DEMONHUNTER: "demon_hunter", DRUID: "druid", HUNTER: "hunter", MAGE: "mage", PALADIN: "paladin", PRIEST: "priest", ROGUE: "rogue", SHAMAN: "shaman", WARLOCK: "warlock", WARRIOR: "warrior" };
+    function clsName(c) {
+      const k = String(c || "").toUpperCase();
+      if (!CLASS_KEYS[k]) return c || "";
+      return tr("stats." + CLASS_KEYS[k], CLASS_KEYS[k].split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" "));
+    }
+
     function tr(key, fallback, vars) {
       let s = i18n[key] || fallback || key;
       if (vars) {
@@ -529,7 +536,7 @@
       document.getElementById("playerTitle").textContent = p.deck_name || "Topstone";
       document.getElementById("playerCounts").textContent = String(p.deck_size ?? p.total_remaining ?? 0);
       const heroCls = p.hero && p.hero.class ? p.hero.class : (state.game_format || "STANDARD");
-      document.getElementById("playerHero").textContent = heroCls;
+      document.getElementById("playerHero").textContent = clsName(heroCls);
 
       const wr = p.winrate_stats;
       const wrEl = document.getElementById("playerWinrate");
@@ -570,7 +577,7 @@
       const oHero = o.hero || {};
       document.getElementById("oppTitle").textContent = o.name || tr("web.tab_opponent", "Opponent");
       document.getElementById("oppCounts").textContent = `H:${o.hand_size ?? 0} D:${o.deck_size ?? 0}`;
-      document.getElementById("oppSub").textContent = oHero.class || tr("web.hero_default", "Hero");
+      document.getElementById("oppSub").textContent = clsName(oHero.class) || tr("web.hero_default", "Hero");
       document.getElementById("oppArch").textContent = (o.prediction && o.prediction.archetype) ? o.prediction.archetype : "";
       renderCounters(document.getElementById("oppCounters"), showCounters ? o.counters : null);
 

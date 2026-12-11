@@ -502,7 +502,7 @@
         <span>🐛</span>
         <span data-i18n="stats.report_feedback">Report / Feedback</span>
       </button>
-      <button id="btnExportStats" class="btn btn-gold">
+      <button id="btnExportStats" class="btn" title="Export your local stats as a JSON file" data-i18n-title="stats.export_json_tip">
         <span>📤</span>
         <span data-i18n="stats.export_json">Export Stats JSON</span>
       </button>
@@ -538,6 +538,7 @@
           <option value="ALL" data-i18n="stats.all_formats_2">🏆 All Formats</option>
           <option value="STANDARD" data-i18n="stats.standard">Standard</option>
           <option value="WILD" data-i18n="stats.wild">Wild</option>
+          <option value="BRAWL" data-i18n="stats.f_brawl">Tavern Brawl</option>
           <option value="ARENA" data-i18n="stats.arena_other">Arena / Other</option>
         </select>
         <select id="ovOrderFilter" class="ctrl-select">
@@ -609,7 +610,7 @@
                 <th data-i18n="stats.1st_coin">1st / Coin</th>
                 <th data-i18n="stats.avg_turns_2">Avg Turns</th>
                 <th data-i18n="stats.last_played">Last Played</th>
-                <th data-i18n="stats.replays">Replays</th>
+                <th data-i18n="stats.replay_col">Replay</th>
               </tr>
             </thead>
             <tbody id="decksTableBody"></tbody>
@@ -670,7 +671,7 @@
           <span data-i18n="stats.tab_history">Match History</span>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <input id="histSearchInput" class="ctrl-input" type="text" placeholder="Search deck, opponent, archetype..." data-i18n-placeholder="stats.search_deck_opponent_archetype" style="min-width:200px;" />
-            <select id="histDeckFilter" class="ctrl-select"></select>
+            <select id="histDeckFilter" class="ctrl-select" style="display:none;"></select>
             <select id="histClassFilter" class="ctrl-select"></select>
             <select id="histResultFilter" class="ctrl-select">
               <option value="ALL" data-i18n="stats.all_results">All Results</option>
@@ -688,6 +689,8 @@
               <option value="WILD" data-i18n="stats.wild">Wild</option>
               <option value="RANKED" data-i18n="stats.ranked">Ranked</option>
               <option value="CASUAL" data-i18n="stats.casual">Casual</option>
+              <option value="BRAWL" data-i18n="stats.f_brawl">Tavern Brawl</option>
+              <option value="ARENA" data-i18n="stats.arena_other">Arena / Other</option>
             </select>
             <select id="histPeriodFilter" class="ctrl-select">
               <option value="ALL" data-i18n="stats.all_time_2">All Time</option>
@@ -919,9 +922,36 @@
       <div class="section-card">
         <div class="section-title">
           <span data-i18n="stats.best_meta_decks_you_can_craft_right_now">✨ Best Meta Decks You Can Craft Right Now</span>
-          <span style="font-size:11px;color:var(--text-muted);font-weight:600;" data-i18n="stats.50_wr_200_games_sorted_by_lowest_missing">50%+ WR • 200+ Games • Sorted by Lowest Missing Dust</span>
+          <span style="font-size:11px;color:var(--text-muted);font-weight:600;" data-i18n="stats.craft_rec_criteria">Current patch • Sorted by lowest missing dust</span>
         </div>
         <div id="craftRecommendationsGrid" class="craft-quick-grid"></div>
+      </div>
+
+      <!-- PACK ADVISOR -->
+      <div class="section-card">
+        <div class="section-title">
+          <span data-i18n="stats.pa_title">📦 Which Pack Should I Open?</span>
+          <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;color:var(--text-muted);">
+            <input id="chkPackStandardOnly" type="checkbox" checked />
+            <span data-i18n="stats.pa_standard_only">Standard only</span>
+          </label>
+        </div>
+        <div id="packAdvisorNote" style="font-size:11.5px;color:var(--text-muted);line-height:1.45;"></div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th data-i18n="stats.pa_set">Set</th>
+                <th data-i18n="stats.pa_value">Value / Pack</th>
+                <th data-i18n="stats.pa_new_cards">New Cards / Pack</th>
+                <th data-i18n="stats.pa_owned">Owned</th>
+                <th data-i18n="stats.pa_missing">Missing (C / R / E / L)</th>
+              </tr>
+            </thead>
+            <tbody id="packAdvisorBody"></tbody>
+          </table>
+        </div>
       </div>
 
       <!-- MY COLLECTION QUICK CARD EDITOR -->
@@ -1163,6 +1193,11 @@
       }
     }
 
+    function gamesTxt(n) {
+      n = Number(n) || 0;
+      return n === 1 ? t("stats.meta_game_one", "1 game") : t("stats.meta_games", "{n} games", { n: n.toLocaleString() });
+    }
+
     function applyTranslations() {
       document.querySelectorAll("[data-i18n]").forEach(el => {
         const k = el.getAttribute("data-i18n");
@@ -1171,6 +1206,10 @@
       document.querySelectorAll("[data-i18n-placeholder]").forEach(el => {
         const k = el.getAttribute("data-i18n-placeholder");
         if (i18nStrings[k]) el.setAttribute("placeholder", i18nStrings[k]);
+      });
+      document.querySelectorAll("[data-i18n-title]").forEach(el => {
+        const k = el.getAttribute("data-i18n-title");
+        if (i18nStrings[k]) el.setAttribute("title", i18nStrings[k]);
       });
     }
 
@@ -1278,7 +1317,15 @@
       return true;
     }
 
+    function isBrawlMatch(h) {
+      const m = String(h.game_mode || "").toUpperCase();
+      const f = String(h.game_format || "").toUpperCase();
+      return m === "TAVERN_BRAWL" || f === "BRAWL" || h.deck_signature === "TAVERN_BRAWL";
+    }
+
     function matchModeLabel(h) {
+      if (isBrawlMatch(h)) return t("stats.f_brawl", "Tavern Brawl");
+      if (String(h.game_mode || "").toUpperCase() === "ARENA") return t("stats.f_arena", "Arena");
       const fmt = String(h.game_format || h.game_mode || "STANDARD").toUpperCase();
       const fmtLbl = fmt === "STANDARD" ? t("stats.standard", "Standard") : (fmt === "WILD" ? t("stats.wild", "Wild") : fmt);
       const mode = String(h.game_mode || "").toUpperCase();
@@ -1290,6 +1337,8 @@
     function matchFormatOk(h, fmt) {
       if (!fmt || fmt === "ALL") return true;
       if (fmt === "RANKED" || fmt === "CASUAL") return String(h.game_mode || "").toUpperCase() === fmt;
+      if (fmt === "BRAWL") return isBrawlMatch(h);
+      if (isBrawlMatch(h)) return false;
       const hf = String(h.game_format || h.game_mode || "STANDARD").toUpperCase();
       if (fmt === "ARENA") return hf !== "STANDARD" && hf !== "WILD";
       return hf === fmt;
@@ -1432,7 +1481,7 @@
         const wr = c.games > 0 ? c.winrate : 0;
         const lbl = CLASS_DISPLAY[cls] || cls;
         return `
-          <div class="matrix-cell" onclick="openHistoryForClass('${esc(cls)}')" title="${esc(t("stats.matrix_cell_tooltip", "Click to view matches vs {cls}", { cls: lbl }))}">
+          <div class="matrix-cell" style="${c.games > 0 ? "" : "opacity:0.45;"}" onclick="openHistoryForClass('${esc(cls)}')" title="${esc(t("stats.matrix_cell_tooltip", "Click to view matches vs {cls}", { cls: lbl }))}">
             <div class="matrix-head">
               <span>${esc(lbl)}</span>
               <span class="${wrClass(wr, c.games)}">${c.games > 0 ? wr + "%" : "—"}</span>
@@ -1849,7 +1898,7 @@
             </div>
             <div class="meta-stats-col">
               <div class="meta-wr ${wrCls}"${lowSample ? ` style="opacity:0.6" title="${esc(t("stats.meta_low_sample_tip", "Too few games for a reliable winrate"))}"` : ""}>${Number(d.winrate)}%</div>
-              <div class="meta-games">${esc(t("stats.meta_games", "{n} games", { n: games.toLocaleString() }))}${lowSample ? ` • ${esc(t("stats.meta_low_sample", "low sample"))}` : ""}</div>
+              <div class="meta-games">${esc(gamesTxt(games))}${lowSample ? ` • ${esc(t("stats.meta_low_sample", "low sample"))}` : ""}</div>
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -1931,7 +1980,7 @@
       const decks = (liveMetaData && liveMetaData.decks) || [];
       picker.innerHTML = `<option value="">${esc(t("stats.pick_meta_deck", "Pick Live Meta Deck to Analyze..."))}</option>` +
         decks.slice(0, 50).map((d, idx) =>
-          `<option value="${idx}">${esc(d.name)} (${esc(d.hero_class)}) • ${Number(d.winrate)}% • ${esc(t("stats.dust_n", "{n} Dust", { n: Number(d.missing_dust || 0).toLocaleString() }))}</option>`
+          `<option value="${idx}">${esc(d.name)} (${esc(CLASS_DISPLAY[d.hero_class] || d.hero_class)}) • ${Number(d.winrate)}% • ${esc(t("stats.dust_n", "{n} Dust", { n: Number(d.missing_dust || 0).toLocaleString() }))}</option>`
         ).join("");
     }
 
@@ -1943,6 +1992,42 @@
         document.getElementById("collectionOwnedSummary").textContent =
           t("stats.owned_summary", "Owned: {cards} cards ({copies} copies)", { cards: c.unique_cards ?? 0, copies: c.total_copies ?? 0 });
       } catch (_) {}
+    }
+
+    async function loadPackAdvisor() {
+      const body = document.getElementById("packAdvisorBody");
+      const note = document.getElementById("packAdvisorNote");
+      const std = document.getElementById("chkPackStandardOnly").checked ? 1 : 0;
+      try {
+        const res = await fetch(`/api/collection/pack_advisor?standard=${std}`);
+        const d = await res.json();
+        const rows = Array.isArray(d.rows) ? d.rows : [];
+        const known = Number(d.known_cards) || 0;
+        note.textContent = t("stats.pa_note",
+          "Expected crafting value of the cards a normal pack gives you, with duplicate protection. Based on the {n} cards Topstone knows you own — import your full collection for accurate results.",
+          { n: known });
+        if (!rows.length) {
+          body.innerHTML = `<tr><td colspan="6" style="color:var(--text-muted);">${esc(t("stats.pa_empty", "No pack data yet."))}</td></tr>`;
+          return;
+        }
+        const top = Number(rows[0].expected_value) || 0;
+        body.innerHTML = rows.map((r, i) => {
+          const ev = Number(r.expected_value) || 0;
+          const best = ev === top;
+          const m = r.missing || {};
+          const miss = [m.COMMON, m.RARE, m.EPIC, m.LEGENDARY].map(v => Number(v) || 0).join(" / ");
+          return `<tr${best ? ' style="background:rgba(34,197,94,0.08);"' : ""}>
+            <td>${i + 1}</td>
+            <td><b>${esc(r.name)}</b>${r.standard ? "" : ` <span class="pill" style="font-size:10px;">Wild</span>`}</td>
+            <td><b style="color:${best ? "#22c55e" : "inherit"};">${ev.toLocaleString()}</b> <span style="color:var(--text-muted);font-size:11px;">dust</span></td>
+            <td>${(Number(r.expected_new_cards) || 0).toFixed(2)}</td>
+            <td>${(Number(r.owned_pct) || 0).toFixed(1)}%</td>
+            <td style="font-variant-numeric:tabular-nums;">${esc(miss)}</td>
+          </tr>`;
+        }).join("");
+      } catch (_) {
+        body.innerHTML = `<tr><td colspan="6" style="color:var(--text-muted);">${esc(t("stats.pa_error", "Could not calculate pack values."))}</td></tr>`;
+      }
     }
 
     async function loadCraftRecommendations() {
@@ -1965,7 +2050,7 @@
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
               <div>
                 <div style="font-size:13px;font-weight:800;">${esc(d.name)}</div>
-                <div style="font-size:11px;color:var(--text-muted);">${esc(CLASS_DISPLAY[d.hero_class] || d.hero_class)} • ${esc(t("stats.meta_games", "{n} games", { n: Number(d.total_games || 0).toLocaleString() }))}</div>
+                <div style="font-size:11px;color:var(--text-muted);">${esc(CLASS_DISPLAY[d.hero_class] || d.hero_class)} • ${esc(gamesTxt(Number(d.total_games || 0)))}</div>
               </div>
               <div class="${wrClass(Number(d.winrate), d.total_games || 1)}" style="font-size:14px;font-weight:800;">${Number(d.winrate)}%</div>
             </div>
@@ -2148,9 +2233,9 @@
                 <span class="rar-${esc(c.rarity)}" style="font-weight:700;">${esc(c.name)}</span>
               </div>
             </td>
-            <td style="color:${CLASS_COLORS[c.card_class] || '#cbd5e1'};font-weight:700;">${esc(c.card_class)}</td>
-            <td class="rar-${esc(c.rarity)}" style="font-weight:700;">${esc(c.rarity)}</td>
-            <td style="color:var(--text-muted);">${c.uncraftable ? 'Core/Free' : c.unit_dust + ' Dust'}</td>
+            <td style="color:${CLASS_COLORS[c.card_class] || '#cbd5e1'};font-weight:700;">${esc(CLASS_DISPLAY[c.card_class] || (c.card_class === "NEUTRAL" ? t("stats.neutral", "Neutral") : c.card_class))}</td>
+            <td class="rar-${esc(c.rarity)}" style="font-weight:700;">${esc(t("stats.rarity_" + String(c.rarity || "").toLowerCase(), String(c.rarity || "").charAt(0) + String(c.rarity || "").slice(1).toLowerCase()))}</td>
+            <td style="color:var(--text-muted);">${esc(c.uncraftable ? t("stats.core_free", "Core / Free") : t("stats.dust_n", "{n} Dust", { n: Number(c.unit_dust || 0).toLocaleString() }))}</td>
             <td>
               <div class="copy-toggle-group">
                 ${Array.from({ length: c.max_copies + 1 }, (_, n) =>
@@ -2181,6 +2266,7 @@
       if (tab === "craft") {
         loadCraftRecommendations();
         loadCollectionSearch();
+        loadPackAdvisor();
       }
     }
 
@@ -2346,6 +2432,7 @@
       }
     });
 
+    document.getElementById("chkPackStandardOnly").addEventListener("change", loadPackAdvisor);
     document.getElementById("collectionSearchInput").addEventListener("input", () => {
       clearTimeout(collSearchTimer);
       collSearchTimer = setTimeout(loadCollectionSearch, 200);

@@ -473,27 +473,33 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <img src="/api/logo.png" alt="Topstone" style="width:28px;height:28px;border-radius:7px;object-fit:cover;box-shadow:0 2px 10px rgba(56,189,248,0.35);" />
+      <img src="/api/logo.png" alt="Topstone" onerror="this.style.display='none'" style="width:28px;height:28px;border-radius:7px;object-fit:cover;box-shadow:0 2px 10px rgba(56,189,248,0.35);" />
       <span>Topstone</span>
-      <span class="brand-badge" data-i18n="replay.title">Topstone Replay Viewer</span>
+      <span class="brand-badge" data-i18n="replay.badge">Replay Viewer</span>
     </div>
     <div class="top-actions">
-      <label class="btn" style="cursor:pointer;">
+      <button id="btnShareLink" class="btn btn-primary local-only" disabled>
+        <span>🔗</span>
+        <span data-i18n="replay.share_link">Share Link</span>
+      </button>
+      <span id="shareResult" style="font-size:12px;color:var(--text-muted);max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+      <label class="btn local-only" style="cursor:pointer;">
         <span>📥</span>
         <span data-i18n="replay.import_json">Import Replay JSON</span>
         <input type="file" id="importInput" accept=".json,application/json" hidden />
       </label>
       <button id="btnExport" class="btn btn-gold" disabled>
         <span>📤</span>
-        <span data-i18n="replay.export_json">Share / Export JSON</span>
+        <span data-i18n="replay.export_json_short">Export JSON</span>
       </button>
-      <a href="/stats" class="btn btn-primary" data-i18n="web.stats_btn">📊 Stats & Meta</a>
-      <a href="/obs-studio" class="btn" data-i18n="web.obs_studio_btn">🎥 OBS Studio</a>
+      <a href="/stats" class="btn btn-primary local-only" data-i18n="web.stats_btn">📊 Stats & Meta</a>
+      <a href="/obs-studio" class="btn local-only" data-i18n="web.obs_studio_btn">🎥 OBS Studio</a>
+      <a href="https://github.com/berkaymhc/Topstone-Releases/releases/latest" class="btn btn-gold shared-only" style="display:none;" target="_blank" rel="noopener">⬇ Topstone</a>
     </div>
   </header>
 
   <div class="layout">
-    <aside class="sidebar">
+    <aside class="sidebar local-only">
       <div class="sidebar-head">
         <span data-i18n="replay.matches">Recorded Matches</span>
         <span id="matchCount">0</span>
@@ -602,6 +608,14 @@
     let currentIndex = 0;
     let playTimer = null;
 
+    const CLASS_KEYS = { DEATHKNIGHT: "death_knight", DEMONHUNTER: "demon_hunter", DRUID: "druid", HUNTER: "hunter", MAGE: "mage", PALADIN: "paladin", PRIEST: "priest", ROGUE: "rogue", SHAMAN: "shaman", WARLOCK: "warlock", WARRIOR: "warrior" };
+    function clsName(c) {
+      const k = String(c || "").toUpperCase();
+      if (!CLASS_KEYS[k]) return c || "";
+      const en = CLASS_KEYS[k].split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+      return t("stats." + CLASS_KEYS[k], en);
+    }
+
     function esc(str) {
       return String(str ?? "")
         .replace(/&/g, "&amp;")
@@ -703,6 +717,32 @@
       prev.style.top = y + "px";
     }
 
+    // Shared mode: this same page is served by the Topstone Worker at /r/<id> for public replay links.
+    const SHARED_ID = (window.location.pathname.match(/^\/r\/([A-Za-z0-9]{6,32})\/?$/) || [])[1] || "";
+    if (SHARED_ID) {
+      document.querySelectorAll(".local-only").forEach(el => { el.style.display = "none"; });
+      document.querySelectorAll(".shared-only").forEach(el => { el.style.display = ""; });
+      const lay = document.querySelector(".layout");
+      if (lay) lay.style.gridTemplateColumns = "1fr";
+    }
+
+    async function loadSharedReplay() {
+      try {
+        const res = await fetch(`/r/${encodeURIComponent(SHARED_ID)}/data`);
+        if (!res.ok) throw new Error("not found");
+        currentReplay = await res.json();
+        currentIndex = 0;
+        document.getElementById("emptyStage").style.display = "none";
+        document.getElementById("viewerContainer").style.display = "flex";
+        document.getElementById("btnExport").disabled = false;
+        buildTurnControls();
+        buildTimeline();
+        renderFrame();
+      } catch (_) {
+        document.getElementById("emptyPrompt").textContent = t("replay.shared_missing", "This replay link has expired or does not exist.");
+      }
+    }
+
     async function fetchReplays(selectId = null) {
       try {
         const res = await fetch("/api/replays");
@@ -732,7 +772,7 @@
         return `
           <div class="match-item ${active}" data-id="${esc(r.id)}">
             <div class="match-row-top">
-              <div class="match-vs">${esc(p.hero_class || "?")} vs ${esc(o.hero_class || "?")} (${esc(o.name || "Opponent")})</div>
+              <div class="match-vs" title="${esc(clsName(p.hero_class) + " vs " + clsName(o.hero_class))}">vs ${esc(clsName(o.hero_class) || "?")}${o.name ? ` <span style="font-weight:500;opacity:.75;">· ${esc(o.name)}</span>` : ""}</div>
               <span class="res-pill ${isWin ? "res-won" : "res-lost"}">${esc(isWin ? t("replay.won", "VICTORY") : t("replay.lost", "DEFEAT"))}</span>
             </div>
             <div class="match-meta">
@@ -756,6 +796,8 @@
       document.getElementById("emptyStage").style.display = "none";
       document.getElementById("viewerContainer").style.display = "flex";
       document.getElementById("btnExport").disabled = false;
+      document.getElementById("btnShareLink").disabled = false;
+      document.getElementById("shareResult").textContent = "";
       history.replaceState(null, "", `?id=${encodeURIComponent(id)}`);
       renderSidebar();
       buildTurnControls();
@@ -878,13 +920,13 @@
 
       // Heroes & meta
       document.getElementById("oppName").textContent = o.name || "Opponent";
-      document.getElementById("oppClass").textContent = [o.hero_class, o.archetype].filter(Boolean).join(" • ");
+      document.getElementById("oppClass").textContent = [clsName(o.hero_class), o.archetype].filter(Boolean).join(" • ");
       const oppHeroImg = document.getElementById("oppHeroImg");
       if (o.hero_card_id) { oppHeroImg.src = `/api/tile/${encodeURIComponent(o.hero_card_id)}.jpg`; oppHeroImg.style.display = "block"; }
       else { oppHeroImg.style.display = "none"; }
 
       document.getElementById("friendlyName").textContent = p.name || "Player";
-      document.getElementById("friendlyDeckName").textContent = [p.hero_class, p.deck_name].filter(Boolean).join(" • ");
+      document.getElementById("friendlyDeckName").textContent = [clsName(p.hero_class), p.deck_name].filter(Boolean).join(" • ");
       const frHeroImg = document.getElementById("friendlyHeroImg");
       if (p.hero_card_id) { frHeroImg.src = `/api/tile/${encodeURIComponent(p.hero_card_id)}.jpg`; frHeroImg.style.display = "block"; }
       else { frHeroImg.style.display = "none"; }
@@ -982,6 +1024,37 @@
       URL.revokeObjectURL(url);
     });
 
+    document.getElementById("btnShareLink").addEventListener("click", async () => {
+      if (!currentReplay || !currentReplay.id) return;
+      const btn = document.getElementById("btnShareLink");
+      const out = document.getElementById("shareResult");
+      btn.disabled = true;
+      out.textContent = t("replay.share_uploading", "Uploading…");
+      try {
+        const res = await fetch("/api/replay/share", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: currentReplay.id }),
+        });
+        const data = await res.json();
+        if (data.ok && /^https:\/\//.test(String(data.url || ""))) {
+          const link = String(data.url);
+          let copied = false;
+          try { await navigator.clipboard.writeText(link); copied = true; } catch (_) {}
+          out.innerHTML = `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>` +
+            (copied ? ` <span>${esc(t("replay.share_copied", "(copied)"))}</span>` : "");
+        } else {
+          out.textContent = data.error === "rate_limited"
+            ? t("replay.share_rate_limited", "Daily share limit reached, try again tomorrow.")
+            : t("replay.share_failed", "Could not create a link.");
+        }
+      } catch (_) {
+        out.textContent = t("replay.share_failed", "Could not create a link.");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
     document.getElementById("importInput").addEventListener("change", async e => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
@@ -1013,7 +1086,8 @@
       }
     });
 
-    loadTranslations().finally(() => fetchReplays());
+    if (SHARED_ID) loadSharedReplay();
+    else loadTranslations().finally(() => fetchReplays());
   </script>
 </body>
 </html>

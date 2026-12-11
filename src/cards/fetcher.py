@@ -13,6 +13,14 @@ from src.utils.atomic_io import atomic_write_text
 DEFAULT_URL = "https://api.hearthstonejson.com/v1/latest/{locale}/cards.json"
 
 
+# Standard rotation 2026 (Year of the Raptor + 2026 sets). Update on every April rotation.
+STANDARD_EXPANSION_SETS = {
+    'EMERALD_DREAM', 'THE_LOST_CITY', 'TIME_TRAVEL',
+    'CATACLYSM', 'BE', 'ESCAPEFROM_VIOLET_HOLD',
+}
+STANDARD_SETS = {'CORE', 'CORE_HIDDEN', 'EVENT'} | STANDARD_EXPANSION_SETS
+
+
 class CardDatabase:
     """
     Hearthstone card database manager.
@@ -294,12 +302,6 @@ class CardDatabase:
         """Kartın güncel Standard formatında geçerli olup olmadığını doğrular."""
         if not card_id:
             return False
-        STANDARD_SETS = {
-            'CORE', 'CORE_HIDDEN', 'EVENT', 'BATTLE_OF_THE_BANDS', 'TITANS', 
-            'WILD_WEST', 'WHIZBANGS_WORKSHOP', 'ISLAND_VACATION', 'SPACE', 
-            'BE', 'CATACLYSM', 'EMERALD_DREAM', 'ESCAPEFROM_VIOLET_HOLD', 
-            'TIME_TRAVEL', 'THE_LOST_CITY'
-        }
         c = self.get_by_id(card_id)
         if c and c.get("set") in STANDARD_SETS:
             return True

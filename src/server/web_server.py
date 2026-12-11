@@ -210,6 +210,25 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                 self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
                 return
 
+            elif path_only == "/api/collection/pack_advisor":
+                qs = self.path.split("?", 1)[1] if "?" in self.path else ""
+                std_only = "standard=1" in qs
+                payload = {"rows": [], "known_cards": 0}
+                cm = getattr(game_state, "collection_mgr", None)
+                if cm and getattr(game_state, "card_db", None):
+                    try:
+                        from src.engine.pack_advisor import build_pack_advice
+                        payload = build_pack_advice(game_state.card_db, cm.get_owned_count, standard_only=std_only)
+                        payload["known_cards"] = int(cm.get_summary().get("unique_cards", 0) or 0)
+                    except Exception as _e:
+                        log_exception("web_server.pack_advisor", _e)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+                return
+
             elif path_only == "/api/collection/search":
                 query_str = self.path.split("?", 1)[1] if "?" in self.path else ""
                 q_txt = ""
@@ -526,6 +545,30 @@ def create_handler(game_state, sse_manager: SSEManager, web_dir: str, get_recent
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
                     self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+
+            elif path_only == "/api/replay/share":
+                data, err = self._read_json_body()
+                result = {"ok": False, "error": err or "invalid"}
+                status = 400
+                if not err:
+                    rec = getattr(game_state, "replay_recorder", None)
+                    tm = getattr(game_state, "telemetry_mgr", None)
+                    payload = rec.build_share_payload(str(data.get("id", ""))) if rec else None
+                    if payload is None:
+                        result = {"ok": False, "error": "not_found"}
+                        status = 404
+                    elif not tm:
+                        result = {"ok": False, "error": "no_service"}
+                        status = 503
+                    else:
+                        result = tm.share_replay(payload)
+                        status = 200 if result.get("ok") else 502
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(json.dumps(result, ensure_ascii=False).encode("utf-8"))
                 return
 
             elif path_only == "/api/telemetry/toggle":

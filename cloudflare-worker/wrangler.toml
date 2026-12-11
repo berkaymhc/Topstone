@@ -2,6 +2,12 @@ name = "topstone-telemetry"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
+# The shared replay viewer (/r/<id>) is the app's own web/replays.html, bundled as text.
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
+
 # D1 database (free plan: 5M rows read/day, 100k rows written/day, 5 GB).
 # 1. npx wrangler d1 create topstone        -> paste the printed database_id below
 # 2. npx wrangler d1 execute topstone --remote --file=schema.sql

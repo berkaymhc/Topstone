@@ -799,7 +799,7 @@ class CardImpactPopup(QWidget):
         c_layout.addWidget(self.empty_lbl)
 
         # CTRL kilitleme & kart görseli inceleme ipucu
-        self.ctrl_hint_lbl = QLabel("Hold CTRL to lock & preview cards")
+        self.ctrl_hint_lbl = QLabel(t("ui.ctrl_hint"))
         self.ctrl_hint_lbl.setAlignment(Qt.AlignCenter)
         self.ctrl_hint_lbl.setStyleSheet(
             "color: #64748b; font-size: 8.5px; font-weight: 700; "
@@ -828,7 +828,7 @@ class CardImpactPopup(QWidget):
                     border-radius: 8px;
                 }
             """)
-            self.ctrl_hint_lbl.setText("🔒 CTRL LOCKED — Hover card for art")
+            self.ctrl_hint_lbl.setText(t("ui.ctrl_locked"))
             self.ctrl_hint_lbl.setStyleSheet(
                 "color: #38bdf8; font-size: 8.5px; font-weight: 800; "
                 "padding: 2px 4px; border-top: 1px solid rgba(56,189,248,0.35); background: transparent;"
@@ -841,7 +841,7 @@ class CardImpactPopup(QWidget):
                     border-radius: 8px;
                 }
             """)
-            self.ctrl_hint_lbl.setText("Hold CTRL to lock & preview cards")
+            self.ctrl_hint_lbl.setText(t("ui.ctrl_hint"))
             self.ctrl_hint_lbl.setStyleSheet(
                 "color: #64748b; font-size: 8.5px; font-weight: 700; "
                 "padding: 2px 4px; border-top: 1px solid rgba(255,255,255,0.08); background: transparent;"
@@ -1975,7 +1975,7 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         h_layout.setSpacing(1)
         
         top_title_row = QHBoxLayout()
-        title_lbl = QLabel("Deck mulligan overview")
+        title_lbl = QLabel(t("mull_ov.title"))
         title_lbl.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 800; border: none; background: transparent;")
         top_title_row.addWidget(title_lbl)
         top_title_row.addStretch()
@@ -1992,7 +1992,7 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         h_layout.addWidget(self.deck_sub_lbl)
         
         # Meta Alt Bilgi Çipleri (Canlı Topluluk Verisi)
-        self.chips_lbl = QLabel("Live Diamond+ • Last patch\nSyncing live community Mulligan stats...")
+        self.chips_lbl = QLabel(t("mull_ov.syncing"))
         self.chips_lbl.setStyleSheet("color: #94a3b8; font-size: 7.5px; font-weight: 500; border: none; background: transparent; line-height: 1.2;")
         h_layout.addWidget(self.chips_lbl)
         c_layout.addWidget(self.header_frame)
@@ -2014,16 +2014,16 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
         th_layout.setContentsMargins(4, 2, 4, 2)
         th_layout.setSpacing(4)
         
-        th_kept = QLabel("Kept%")
+        th_kept = QLabel(t("mull_ov.kept"))
         th_kept.setFixedWidth(46)
         th_kept.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 700; background: transparent; border: none;")
         th_layout.addWidget(th_kept)
         
-        th_card = QLabel("Card")
+        th_card = QLabel(t("mull_ov.card"))
         th_card.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 700; background: transparent; border: none;")
         th_layout.addWidget(th_card, 1)
         
-        th_imp = QLabel("Impact")
+        th_imp = QLabel(t("mull_ov.impact"))
         th_imp.setFixedWidth(44)
         th_imp.setAlignment(Qt.AlignRight)
         th_imp.setStyleSheet("color: #94a3b8; font-size: 8px; font-weight: 700; background: transparent; border: none;")
@@ -2090,26 +2090,21 @@ class DeckMulliganOverviewOverlay(ResizableOverlay):
             return
             
         self.last_overview_hash = cur_hash
-        self.deck_sub_lbl.setText(deck_name or "Custom Deck")
-        cls_name = opp_class.capitalize() if opp_class and opp_class != "UNKNOWN" else "All classes"
+        self.deck_sub_lbl.setText(deck_name or t("mull_ov.custom_deck"))
+        _ck = {"DEATHKNIGHT": "death_knight", "DEMONHUNTER": "demon_hunter"}.get((opp_class or "").upper(), (opp_class or "").lower())
+        cls_name = t("stats." + _ck) if opp_class and opp_class != "UNKNOWN" else t("mull_ov.all_classes")
+        if cls_name.startswith("stats."):
+            cls_name = (opp_class or "").capitalize()
         if meta.get("is_live"):
             arch_lbl = meta.get("archetype_name") or deck_name or "Meta Deck"
             wr_lbl = f"{meta.get('winrate', 50.0):.1f}% WR"
             g_cnt = int(meta.get("games", 0) or 0)
             fmt_lbl = meta.get("format", "Standard")
-            rk_lbl = meta.get("rank", "Diamond+")
-            scope = f"vs {cls_name}" if meta.get("using_matchup") else "All matchups"
-            self.chips_lbl.setText(
-                f"● Live {rk_lbl} • {scope} • Last patch\n"
-                f"Matched: {arch_lbl} ({wr_lbl})\n"
-                f"{fmt_lbl} — {g_cnt:,} games (Live Hourly Data)"
-            )
+            scope = t("mull_ov.vs_class", cls=cls_name) if meta.get("using_matchup") else t("mull_ov.all_matchups")
+            self.chips_lbl.setText(t("mull_ov.live_chips", scope=scope, arch=arch_lbl, wr=wr_lbl, fmt=fmt_lbl, n=f"{g_cnt:,}"))
             self.chips_lbl.setStyleSheet("color: #7dd3fc; font-size: 7.5px; font-weight: 600; border: none; background: transparent; line-height: 1.2;")
         else:
-            self.chips_lbl.setText(
-                f"Local Model • vs {cls_name}\n"
-                f"Custom / Unmatched Deck • Live stats unavailable"
-            )
+            self.chips_lbl.setText(t("mull_ov.local_chips", cls=cls_name))
             self.chips_lbl.setStyleSheet("color: #94a3b8; font-size: 7.5px; font-weight: 500; border: none; background: transparent; line-height: 1.2;")
         
         while self.table_layout.count() > 0:
@@ -3036,7 +3031,7 @@ class SecretCandidatesPopup(QWidget):
         hdr.addWidget(self.count_lbl)
         outer.addLayout(hdr)
 
-        self.sub_lbl = QLabel("Hover secret for card art • Click to cross out")
+        self.sub_lbl = QLabel(t("secrets.sub_hint"))
         self.sub_lbl.setStyleSheet("color: #94a3b8; font-size: 9px;")
         outer.addWidget(self.sub_lbl)
 
@@ -3556,7 +3551,7 @@ class QuestsOverlay(ResizableOverlay):
         h_layout.setContentsMargins(0, 0, 0, 0)
         h_layout.setSpacing(4)
         
-        title_lbl = QLabel("ACTIVE QUESTS")
+        title_lbl = QLabel(t("quests.active_title"))
         title_lbl.setStyleSheet("color: #f8fafc; font-size: 10.5px; font-weight: 700; border: none; background: transparent;")
         title_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         h_layout.addWidget(title_lbl)
@@ -4267,6 +4262,12 @@ class SettingsDialog(QDialog):
         self.orig_opacity = ov_cfg.get("opacity", 0.85)
         self.orig_locale = self.cfg.get("locale", "enUS")
 
+        def _section(key):
+            lbl = QLabel(t(key))
+            lbl.setStyleSheet("color: #64748b; font-size: 8.5px; font-weight: 800; letter-spacing: 0.8px; margin-top: 6px; border: none; background: transparent;")
+            layout.addWidget(lbl)
+
+        _section("settings.section_general")
         # Battle.net Text & Spoken Language Selector
         lang_row = QHBoxLayout()
         lang_row.setSpacing(8)
@@ -4322,6 +4323,22 @@ class SettingsDialog(QDialog):
             self.combo_theme.setCurrentIndex(th_idx)
         theme_row.addWidget(self.combo_theme, 1)
         layout.addLayout(theme_row)
+
+        brawl_row = QHBoxLayout()
+        brawl_row.setSpacing(8)
+        lbl_brawl = QLabel(t("settings.brawl_overlay_label"))
+        lbl_brawl.setStyleSheet("color: #cbd5e1; font-size: 9.5px; font-weight: 700; border: none; background: transparent;")
+        lbl_brawl.setToolTip(t("settings.brawl_overlay_tooltip"))
+        brawl_row.addWidget(lbl_brawl)
+        self.combo_brawl = QComboBox()
+        self.combo_brawl.setStyleSheet(self.combo_lang.styleSheet())
+        for b_key in ("auto", "always", "off"):
+            self.combo_brawl.addItem(t(f"settings.brawl_overlay_{b_key}"), b_key)
+        b_idx = self.combo_brawl.findData(ov_cfg.get("brawl_overlay_mode", "auto"))
+        if b_idx >= 0:
+            self.combo_brawl.setCurrentIndex(b_idx)
+        brawl_row.addWidget(self.combo_brawl, 1)
+        layout.addLayout(brawl_row)
         
         cb_style = """
             QCheckBox {
@@ -4356,6 +4373,7 @@ class SettingsDialog(QDialog):
         self.cb_focus.setStyleSheet(cb_style)
         layout.addWidget(self.cb_focus)
         
+        _section("settings.section_ingame")
         self.cb_mull = QCheckBox(_qt_esc(t("settings.show_mulligan")))
         self.cb_mull.setChecked(ov_cfg.get("show_mulligan_on_screen", True))
         self.cb_mull.setStyleSheet(cb_style)
@@ -4391,6 +4409,7 @@ class SettingsDialog(QDialog):
         self.cb_rematch.setStyleSheet(cb_style)
         layout.addWidget(self.cb_rematch)
 
+        _section("settings.section_other")
         self.cb_pack_odds = QCheckBox(_qt_esc(t("settings.show_pack_odds")))
         self.cb_pack_odds.setChecked(ov_cfg.get("show_pack_probabilities", True))
         self.cb_pack_odds.setStyleSheet(cb_style)
@@ -4542,7 +4561,8 @@ class SettingsDialog(QDialog):
                 self.lbl_update_status.setText(f"✓ {t('settings.up_to_date', version=upd.current_version)}")
                 self.lbl_update_status.setStyleSheet("color: #6ee7b7; font-size: 8px; font-weight: 700; border: none; background: transparent;")
             else:
-                self.lbl_update_status.setText("")
+                self.lbl_update_status.setText(t("settings.version_label", version=upd.current_version))
+                self.lbl_update_status.setStyleSheet("color: #64748b; font-size: 8px; font-weight: 700; border: none; background: transparent;")
             self.btn_check_update.setText(t("settings.check_updates"))
             self.btn_check_update.setStyleSheet("""
                 QPushButton {
@@ -4618,6 +4638,7 @@ class SettingsDialog(QDialog):
         ov["show_synergies"] = self.cb_synergy.isChecked()
         ov["show_secret_helper"] = self.cb_secret_helper.isChecked()
         ov["show_rematch_banner"] = self.cb_rematch.isChecked()
+        ov["brawl_overlay_mode"] = self.combo_brawl.currentData() or "auto"
         ov["show_pack_probabilities"] = self.cb_pack_odds.isChecked()
         ov["theme"] = self.combo_theme.currentData() or "midnight"
         ov["opacity"] = self.slider_op.value() / 100.0
@@ -4834,7 +4855,7 @@ class TurnAdviceWidget(QFrame):
         self.mana_tag_lbl.setText(prim.get("tag", ""))
         sec = advice_data.get("secondary")
         if sec and sec.get("line"):
-            self.alt_lbl.setText(f"Alternatif: {sec['line']}")
+            self.alt_lbl.setText(t("turn.alternative", line=sec['line']))
             self.alt_lbl.show()
         else:
             self.alt_lbl.hide()
@@ -4946,6 +4967,28 @@ class CounterBadgeWidget(QWidget):
         elif "excavate" in self.labels:
             self.labels["excavate"].hide()
 
+        # 5b. Animal Companion (Hunter)
+        comp_data = counters.get("companions")
+        if comp_data:
+            has_any = True
+            lbl = self._get_label("companions")
+            lbl.setStyleSheet("background: rgba(34, 197, 94, 0.18); border: 1px solid #22c55e; border-radius: 3px; color: #bbf7d0; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
+            bonus = int(comp_data.get("cost_bonus", 0) or 0)
+            names = [str(n) for n in (comp_data.get("pool_names") or [])]
+            if comp_data.get("known") and names:
+                pool_txt = " / ".join(n.split(" ")[0] for n in names)
+                lbl.setText(t("counters.companions_badge", pfx=pfx, pool=pool_txt))
+                pool_lines = "\n• " + "\n• ".join(names)
+            else:
+                lbl.setText(t("counters.companions_badge_unknown", pfx=pfx, bonus=bonus))
+                pool_lines = "\n• " + t("counters.companions_unknown_pool", bonus=bonus)
+            seen = [str(n) for n in (comp_data.get("summoned_names") or [])]
+            seen_txt = "\n• " + "\n• ".join(seen) if seen else "\n• -"
+            lbl.setToolTip(t("counters.companions_tooltip", pfx=pfx, pool=pool_lines, bonus=bonus, replaced=int(comp_data.get("replaced", 0) or 0), seen=seen_txt))
+            lbl.show()
+        elif "companions" in self.labels:
+            self.labels["companions"].hide()
+
         # 6. Starship
         st_data = counters.get("starship")
         if st_data and st_data.get("count", 0) > 0:
@@ -4964,9 +5007,16 @@ class CounterBadgeWidget(QWidget):
         if od_data and od_data.get("count", 0) > 0:
             has_any = True
             lbl = self._get_label("overdrawn")
-            lbl.setStyleSheet("background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; border-radius: 3px; color: #fecaca; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(t("counters.overdrawn_badge", count=od_data["count"]))
-            lbl.setToolTip(t("counters.overdrawn_tooltip", count=od_data["count"]))
+            if od_data.get("godfrey"):
+                # Godfrey the Betrayer: overdrawn cards come back, they are not burned
+                lbl.setStyleSheet("background: rgba(168, 85, 247, 0.2); border: 1px solid #a855f7; border-radius: 3px; color: #e9d5ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
+                waiting = max(0, od_data["count"] - od_data.get("returned", 0))
+                lbl.setText(t("counters.godfrey_badge", count=od_data["count"], waiting=waiting))
+                lbl.setToolTip(t("counters.godfrey_tooltip", count=od_data["count"], returned=od_data.get("returned", 0), waiting=waiting))
+            else:
+                lbl.setStyleSheet("background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; border-radius: 3px; color: #fecaca; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
+                lbl.setText(t("counters.overdrawn_badge", count=od_data["count"]))
+                lbl.setToolTip(t("counters.overdrawn_tooltip", count=od_data["count"]))
             lbl.show()
         elif "overdrawn" in self.labels:
             self.labels["overdrawn"].hide()
@@ -5866,8 +5916,13 @@ class PlayerDeckOverlay(ResizableOverlay):
         is_brawl = p.get("is_brawl", False) or p.get("game_mode") == "TAVERN_BRAWL" or "Tavern Brawl" in raw_deck_name
         is_bg = p.get("game_mode") == "BATTLEGROUNDS" or "Battlegrounds" in raw_deck_name
 
+        brawl_sup = self.game_state.get_brawl_support(cfg.get("brawl_overlay_mode", "auto")) if (is_brawl and hasattr(self.game_state, "get_brawl_support")) else None
+        brawl_level = (brawl_sup or {}).get("level")
         if is_brawl:
             deck_name = t("app.tavern_brawl")
+            if brawl_level in ("PARTIAL", "OFF"):
+                _short = t("brawl.short_duos") if getattr(self.game_state, "is_duos", False) else t("brawl.short_name")
+                deck_name = t("brawl.name_with_level", name=_short, level=t(f"brawl.level_{brawl_level.lower()}"))
         elif is_bg:
             deck_name = t("app.battlegrounds")
         else:
@@ -5923,7 +5978,11 @@ class PlayerDeckOverlay(ResizableOverlay):
         in_hand_cards = p.get("in_hand", [])
         other_cards = p.get("other", [])
         
+        if brawl_level == "OFF":
+            # Desteklenmeyen Brawl: yanlış bilgi göstermek yerine listeleri boşalt
+            in_deck_cards, in_hand_cards, other_cards = [], [], []
         cards_hash = (
+            brawl_level,
             cfg.get("show_in_hand", True),
             cfg.get("show_probabilities", True),
             tuple((c.get("card_id"), c.get("count"), c.get("is_drawn"), c.get("is_created")) for c in in_deck_cards),
@@ -5937,7 +5996,9 @@ class PlayerDeckOverlay(ResizableOverlay):
         self.card_items.clear()
             
         # In Deck Section
-        if is_brawl and p.get("is_dynamic_deck", False):
+        if brawl_level == "OFF":
+            self.sec_in_deck.set_title(t("brawl.unsupported_title", reason=t(f"brawl.reason_{(brawl_sup or {}).get('reason', 'ok')}")))
+        elif is_brawl and p.get("is_dynamic_deck", False):
             self.sec_in_deck.set_title(t("player.in_deck_section", count=len(in_deck_cards)))
         elif is_bg:
             self.sec_in_deck.set_title(t("app.battlegrounds"))
@@ -6996,6 +7057,34 @@ def start_overlay_app(game_state, inspector=None, parser=None):
                 _shared_impact_popup.hide_impact()
             return
             
+        brawl_sup = game_state.get_brawl_support(cfg.get("brawl_overlay_mode", "auto")) if hasattr(game_state, "get_brawl_support") else None
+        brawl_level = (brawl_sup or {}).get("level")
+
+        if active and brawl_level == "OFF":
+            # Desteklenmeyen Brawl: sadece sağ panel (uyarı başlığıyla) kalır, diğer her şey gizlenir
+            for w in (opponent_overlay, preview_popup, mulligan_overlay, deck_mull_overview, end_turn_timer,
+                      discover_overlay, opponent_hand_overlay):
+                if w.isVisible():
+                    w.hide()
+            if quests_overlay and quests_overlay.isVisible():
+                quests_overlay.hide()
+            if player_hand_order_overlay and player_hand_order_overlay.isVisible():
+                player_hand_order_overlay.hide()
+            if ai_overlay and ai_overlay.isVisible():
+                ai_overlay.hide()
+            if opponent_secret_overlay.isVisible() or opponent_secret_overlay.popup.isVisible():
+                opponent_secret_overlay.hide_all()
+            if _shared_impact_popup and _shared_impact_popup.isVisible():
+                _shared_impact_popup.hide_impact()
+            if player_overlay.is_minimized:
+                if player_overlay.isVisible():
+                    player_overlay.hide()
+            else:
+                if not player_overlay.isVisible():
+                    player_overlay.show()
+                player_overlay.update_ui()
+            return
+
         if active:
             is_in_game = (game_state.game_status == "IN_GAME")
             

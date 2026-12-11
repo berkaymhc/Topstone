@@ -355,6 +355,328 @@ class SynergyTutorTests(unittest.TestCase):
         self.assertTrue(det.build_discover_deck_impact("DECK", deck)["is_tutor"])
 
 
+class AnimalCompanionTests(unittest.TestCase):
+    CARDS = {
+        "MEND_300": {"id": "MEND_300", "type": "SPELL", "name": "Tame Pet"},
+        "MEND_303": {"id": "MEND_303", "type": "MINION", "name": "Migrating Elekk"},
+        "NEW1_031": {"id": "NEW1_031", "type": "SPELL", "name": "Animal Companion"},
+        "B1": {"id": "B1", "type": "MINION", "name": "Beast One"},
+        "B2": {"id": "B2", "type": "MINION", "name": "Beast Two"},
+        "B3": {"id": "B3", "type": "MINION", "name": "Beast Three"},
+    }
+    P = "D 10:00:00.0000000 GameState.DebugPrintPower() - "
+
+    def _make(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+        cards = self.CARDS
+
+        class _DB:
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        gs.friendly_id, gs.opponent_id = 1, 2
+        return gs, PowerParser(gs, _DB())
+
+    def _block(self, name, eid, cid, player, body):
+        P = self.P
+        return ([P + f"BLOCK_START BlockType=PLAY Entity=[entityName={name} id={eid} zone=HAND zonePos=1 cardId={cid} player={player}] EffectCardId=x EffectIndex=0 Target=0 SubOption=-1 "]
+                + [P + x for x in body] + [P + "BLOCK_END"])
+
+    def test_default_then_replaced_pool_and_summon(self):
+        gs, parser = self._make()
+        self.assertIsNone(gs._companion_counter(True))  # no Hunter companion cards -> hidden
+        gs.initial_deck = {"NEW1_031": 2}
+        self.assertEqual(gs._companion_counter(True)["pool"], ["NEW1_034", "NEW1_033", "NEW1_032"])
+        lines = self._block("Tame Pet", 50, "MEND_300", 1, [
+            "    FULL_ENTITY - Creating ID=60 CardID=B1", "    FULL_ENTITY - Creating ID=61 CardID=B2",
+            "    FULL_ENTITY - Creating ID=62 CardID=B3"])
+        lines += self._block("Animal Companion", 51, "NEW1_031", 1, [
+            "    FULL_ENTITY - Creating ID=63 CardID=B2", "        tag=ZONE value=PLAY"])
+        for ln in lines:
+            parser.parse_line(ln)
+        c = gs._companion_counter(True)
+        self.assertEqual(c["pool"], ["B1", "B2", "B3"])
+        self.assertEqual((c["cost_bonus"], c["replaced"]), (1, 1))
+        self.assertEqual(c["summoned_names"], ["Beast Two"])
+
+    def test_opponent_replace_without_visible_pool(self):
+        gs, parser = self._make()
+        self.assertIsNone(gs._companion_counter(False))
+        for ln in self._block("Migrating Elekk", 70, "MEND_303", 2, []):
+            parser.parse_line(ln)
+        c = gs._companion_counter(False)
+        self.assertFalse(c["known"])
+        self.assertEqual(c["cost_bonus"], 1)
+
+
+class DuosModeTests(unittest.TestCase):
+    def test_duos_keeps_real_opponent_and_counts_as_brawl(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+
+        class _DB:
+            def get_by_id(self, cid):
+                return None
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        parser = PowerParser(gs, _DB())
+        G = "D 16:08:43.7408399 GameState.DebugPrintGame() - "
+        P = "D 16:08:43.7408399 PowerTaskList.DebugPrintPower() -         "
+        for ln in [G + "GameType=GT_HEARTHSTONE_DUOS_RANDOMS", G + "FormatType=FT_WILD",
+                   G + "PlayerID=2, PlayerName=Me#1234", G + "PlayerID=4, PlayerName=UNKNOWN HUMAN PLAYER",
+                   P + "Player EntityID=5 PlayerID=2 GameAccountId=[hi=1 lo=12345]"]:
+            parser.parse_line(ln)
+        self.assertEqual((gs.friendly_id, gs.opponent_id), (2, 4))  # teammate (1) must not become the opponent
+        self.assertEqual(gs.game_mode, "TAVERN_BRAWL")
+        self.assertNotEqual(gs.game_format, "WILD")
+
+    def test_duos_local_player_can_be_pid3(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+
+        class _DB:
+            def get_by_id(self, cid):
+                return None
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        parser = PowerParser(gs, _DB())
+        G = "D 17:06:27.1917780 GameState.DebugPrintGame() - "
+        for ln in [G + "GameType=GT_HEARTHSTONE_DUOS_RANDOMS",
+                   G + "PlayerID=1, PlayerName=UNKNOWN HUMAN PLAYER", G + "PlayerID=3, PlayerName=Me#1234"]:
+            parser.parse_line(ln)
+        self.assertEqual((gs.friendly_id, gs.opponent_id), (3, 1))
+
+    def test_opponent_choice_is_not_ours_when_we_are_player_1(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+
+        class _DB:
+            def get_by_id(self, cid):
+                return None
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        parser = PowerParser(gs, _DB())
+        G = "D 17:39:22.5948041 GameState.DebugPrintGame() - "
+        C = "D 17:39:22.5948041 GameState.DebugPrintEntityChoices() - "
+        for ln in [G + "PlayerID=1, PlayerName=Me#1234", G + "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+                   C + "id=12 Player=Rival#2405 TaskList=378 ChoiceType=GENERAL CountMin=1 CountMax=1"]:
+            parser.parse_line(ln)
+        self.assertEqual(gs.friendly_id, 1)
+        self.assertFalse(parser.in_discover_choices)  # "id=12" must not match friendly id 1
+        parser.parse_line(C + "id=13 Player=Me#1234 TaskList=400 ChoiceType=GENERAL CountMin=1 CountMax=1")
+        self.assertTrue(parser.in_discover_choices)
+        parser.parse_line("D 17:39:30.0 GameState.DebugPrintEntitiesChosen() - id=13 Player=Me#1234 EntitiesCount=1")
+        self.assertFalse(parser.in_discover_choices)
+
+    def test_duos_result_uses_teams(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+
+        class _DB:
+            def get_by_id(self, cid):
+                return None
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        parser = PowerParser(gs, _DB())
+        results = []
+        gs.record_match_result = lambda r, replay_board=None: results.append(r)
+        gs.reset_deck_on_match_end = lambda *a, **k: None
+        G = "D 16:08:43.7408399 GameState.DebugPrintGame() - "
+        P = "D 16:09:00.0000000 GameState.DebugPrintPower() - "
+        lines = [G + "GameType=GT_HEARTHSTONE_DUOS_RANDOMS",
+                 G + "PlayerID=2, PlayerName=Me#1", G + "PlayerID=4, PlayerName=UNKNOWN HUMAN PLAYER"]
+        for eid, ctrl in ((15, 1), (50, 3), (81, 2), (112, 4)):
+            lines += [P + f"FULL_ENTITY - Creating ID={eid} CardID=", P + f"    tag=CONTROLLER value={ctrl}"]
+        lines += [P + "TAG_CHANGE Entity=Mate#2 tag=2166 value=15", P + "TAG_CHANGE Entity=Foe#3 tag=2166 value=50",
+                  P + "TAG_CHANGE Entity=Foe2#4 tag=2166 value=112",
+                  P + "TAG_CHANGE Entity=Mate#2 tag=PLAYSTATE value=LOST",
+                  P + "TAG_CHANGE Entity=Foe#3 tag=PLAYSTATE value=WON"]
+        for ln in lines:
+            parser.parse_line(ln)
+        self.assertEqual(results, ["LOST"])  # teammate lost -> our team lost
+        self.assertEqual(gs.opponent_name, "Foe2")
+
+
+class ShareAndPackTests(unittest.TestCase):
+    def test_share_payload_strips_names_and_seed(self):
+        from src.engine.replay_recorder import ReplayRecorder
+        d = tempfile.mkdtemp()
+        rec = ReplayRecorder(d)
+        data = {"id": "rpl_x", "game_seed": "123", "frames": [{"step": 0, "summary": "x"}],
+                "player": {"name": "Me", "hero_class": "MAGE", "deckstring": "AAE"},
+                "opponent": {"name": "Them#1", "hero_class": "ROGUE"}}
+        with open(os.path.join(d, "rpl_x.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        out = rec.build_share_payload("rpl_x")
+        blob = json.dumps(out)
+        self.assertNotIn("Them", blob)
+        self.assertNotIn('"Me"', blob)
+        self.assertNotIn("game_seed", out)
+        self.assertEqual(out["player"]["hero_class"], "MAGE")
+
+    def test_pack_advice_prefers_sets_with_missing_cards(self):
+        from src.engine.pack_advisor import build_pack_advice
+        cards = {}
+        for setname in ("BE", "CATACLYSM"):
+            for i in range(120):
+                rar = ["COMMON", "RARE", "EPIC", "LEGENDARY"][i % 4]
+                cid = f"{setname}_{i}"
+                cards[cid] = {"id": cid, "set": setname, "rarity": rar, "collectible": True}
+
+        class _DB:
+            cards_by_id = cards
+
+        owned = {cid: (1 if c["rarity"] == "LEGENDARY" else 2) for cid, c in cards.items() if c["set"] == "BE"}
+        res = build_pack_advice(_DB(), lambda cid: owned.get(cid, 0), standard_only=True)
+        self.assertEqual(res["rows"][0]["set"], "CATACLYSM")
+        be = [r for r in res["rows"] if r["set"] == "BE"][0]
+        self.assertEqual(be["expected_new_cards"], 0)
+        self.assertLess(be["expected_value"], res["rows"][0]["expected_value"])
+
+
+class GraveyardPoolTests(unittest.TestCase):
+    def test_memoriam_manifest_only_highest_cost_undead(self):
+        from src.engine.card_impact import CardImpactDetector
+        cards = {"TIME_616": {"id": "TIME_616", "type": "SPELL",
+                              "text": "Summon the highest Cost friendly Undead that died this game."}}
+
+        class _DB:
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+        dead = [
+            {"card_id": "A", "name": "Arrow Retriever", "cost": 2, "races": ["BEAST"]},
+            {"card_id": "T", "name": "Thal'ena", "cost": 4, "races": ["UNDEAD"]},
+            {"card_id": "P", "name": "Pterrordax", "cost": 5, "races": ["UNDEAD", "BEAST"]},
+            {"card_id": "P", "name": "Pterrordax", "cost": 5, "races": ["UNDEAD", "BEAST"]},
+            {"card_id": "O", "name": "Onyxia's Wing", "cost": 1, "races": []},
+        ]
+        res = CardImpactDetector(_DB()).detect_impact("TIME_616", {"player": {"dead_minions": dead}})
+        ids = [c["card_id"] for c in res["cards"]]
+        self.assertEqual(ids, ["P"])
+
+
+class BrawlSupportTests(unittest.TestCase):
+    def _gs(self):
+        from src.engine.game_state import GameState
+
+        class _DB:
+            def get_by_id(self, cid):
+                return None
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        return GameState(_DB())
+
+    def test_leaving_brawl_restores_constructed_deck(self):
+        gs = self._gs()
+        gs.deck_name = "My Rogue"
+        gs.deck_id = "42"
+        gs.initial_deck = {"A": 2, "B": 1}
+        gs.remaining_deck = {"A": 1}
+        gs.game_mode = "RANKED"
+        gs.set_screen_mode("TAVERN_BRAWL")
+        gs.set_game_type("GT_HEARTHSTONE_DUOS_RANDOMS")
+        self.assertTrue(gs.is_brawl)
+        gs.initial_deck["INFESTATION"] = 1  # leftovers from the brawl game
+        gs.game_status = "MATCH_OVER"
+        gs.set_screen_mode("HUB")
+        gs.set_screen_mode("COLLECTIONMANAGER")
+        self.assertFalse(gs.is_brawl)
+        self.assertFalse(gs.is_duos)
+        self.assertIsNone(gs.get_brawl_support())
+        self.assertEqual(gs.deck_name, "My Rogue")
+        self.assertEqual(gs.deck_id, "42")
+        self.assertEqual(gs.remaining_deck, {"A": 2, "B": 1})
+
+    def test_brawl_kept_inside_brawl_screens(self):
+        gs = self._gs()
+        gs.set_game_type("GT_TAVERNBRAWL")
+        gs.game_status = "MATCH_OVER"
+        gs.set_screen_mode("TAVERN_BRAWL")
+        self.assertTrue(gs.is_brawl)
+        gs.game_status = "IN_GAME"
+        gs.set_screen_mode("GAMEPLAY")
+        self.assertTrue(gs.is_brawl)
+
+    def test_godfrey_overdraw_is_not_burned(self):
+        gs = self._gs()
+        gs.record_overdrawn_card("X1", is_friendly=True)
+        gs.record_overdrawn_card("X2", is_friendly=True)
+        gs.has_godfrey = True
+        gs.note_godfrey_return(True)
+        od = gs.to_dict()["player"]["counters"]["overdrawn"]
+        self.assertTrue(od["godfrey"])
+        self.assertEqual((od["count"], od["returned"]), (2, 1))
+
+    def test_levels(self):
+        gs = self._gs()
+        self.assertIsNone(gs.get_brawl_support())  # not a Brawl
+        gs.set_game_type("GT_TAVERNBRAWL")
+        self.assertEqual(gs.get_brawl_support()["level"], "PARTIAL")  # random / unknown deck
+        gs.is_dynamic_deck = False
+        gs.initial_deck = {"A": 2, "B": 28}
+        self.assertEqual(gs.get_brawl_support()["level"], "FULL")
+        gs.brawl_extra_players = True
+        self.assertEqual(gs.get_brawl_support()["reason"], "multi")
+        gs.brawl_extra_players = False
+        for _ in range(3):
+            gs.note_brawl_deck_sync(False)
+        self.assertEqual(gs.get_brawl_support()["reason"], "desync")
+        self.assertEqual(gs.get_brawl_support("always")["level"], "FULL")
+        self.assertEqual(gs.get_brawl_support("off")["level"], "OFF")
+        gs.set_game_type("GT_TB_1P_VS_AI")
+        self.assertEqual(gs.get_brawl_support()["reason"], "vs_ai")
+        gs.set_game_type("GT_HEARTHSTONE_DUOS_RANDOMS")
+        self.assertEqual(gs.get_brawl_support()["reason"], "duos")
+
+
+class GameResetTests(unittest.TestCase):
+    def test_game_reset_does_not_inherit_open_block_creator(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+
+        class _DB:
+            def get_by_id(self, cid):
+                return {"id": cid, "name": "Tentacle Lash", "type": "MINION"} if cid == "BE_771" else None
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        parser = PowerParser(gs, _DB())
+        P = "D 17:01:49.1555578 GameState.DebugPrintPower() - "
+        for ln in [
+            P + "BLOCK_START BlockType=TRIGGER Entity=[entityName=Tentacle Lash id=18 zone=PLAY zonePos=0 cardId=BE_771 player=1] EffectCardId=x EffectIndex=0 Target=0 SubOption=-1 ",
+            P + "BLOCK_START BlockType=GAME_RESET Entity=0 EffectCardId=x EffectIndex=0 Target=0 SubOption=-1 ",
+            P + "    RESET_GAME",
+            P + "    FULL_ENTITY - Creating ID=134 CardID=",
+            P + "        tag=ZONE value=HAND",
+            P + "        tag=CONTROLLER value=4",
+            P + "BLOCK_END",
+        ]:
+            parser.parse_line(ln)
+        self.assertFalse(parser.entities.get(134, {}).get("creator_cid"))
+
+
 class RedditMonitorTests(unittest.TestCase):
     def test_classify_flatten_and_report(self):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))

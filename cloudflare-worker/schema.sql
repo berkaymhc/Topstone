@@ -73,6 +73,17 @@ CREATE TABLE IF NOT EXISTS counters (
   PRIMARY KEY (day, name)
 );
 
+-- Shareable replay links (/r/<id>). data = gzip of the sanitized replay JSON. Expires after 30 days.
+CREATE TABLE IF NOT EXISTS shared_replays (
+  id             TEXT PRIMARY KEY,
+  created_at     INTEGER NOT NULL,
+  expires_at     INTEGER NOT NULL,
+  size           INTEGER NOT NULL DEFAULT 0,
+  views          INTEGER NOT NULL DEFAULT 0,
+  data           BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shared_replays_expires ON shared_replays(expires_at);
+
 -- Only genuinely new matches fire this (INSERT OR IGNORE skips duplicates).
 CREATE TRIGGER IF NOT EXISTS trg_matches_after_insert
 AFTER INSERT ON matches

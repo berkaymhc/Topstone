@@ -212,6 +212,33 @@ class TelemetryManager:
         except Exception:
             return False
 
+    # ---------- shareable replay links ----------
+
+    def share_replay(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Uploads an already sanitized replay (see ReplayRecorder.build_share_payload) and returns
+        {"ok": True, "url": ...}. This is an explicit user action, so it works with telemetry off."""
+        import gzip
+        url = self._service_url("/replay")
+        if not url:
+            return {"ok": False, "error": "no_service"}
+        body = gzip.compress(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        req = urllib.request.Request(
+            url, data=body, method="POST",
+            headers={"Content-Type": "application/gzip", "User-Agent": f"Topstone/{APP_VERSION}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read(65536).decode("utf-8") or "{}")
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "error": "rate_limited" if e.code == 429 else f"http_{e.code}"}
+        except Exception as e:
+            log_exception("telemetry.share_replay", e)
+            return {"ok": False, "error": "network"}
+        share_url = str(data.get("url") or "")
+        if not data.get("ok") or not share_url.startswith("https://"):
+            return {"ok": False, "error": str(data.get("error") or "invalid_response")[:80]}
+        return {"ok": True, "url": share_url, "id": str(data.get("id") or "")[:32]}
+
     # ---------- public community stats (users / online / downloads) ----------
 
     def get_public_stats(self, force: bool = False) -> Dict[str, Any]:

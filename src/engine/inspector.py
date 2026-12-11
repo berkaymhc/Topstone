@@ -171,11 +171,15 @@ class TopstoneInspector(threading.Thread):
         # Maç içindeyken (IN_GAME): fiziksel yetkili deste sayısı ile karşılaştır
         if phys_deck is not None and phys_deck > 0 and abs(rem_total - phys_deck) > 2:
             self.doctor_log("ANOMALY_DECK", f"Deste takip farkı: Hesaplanan={rem_total}, Fiziksel={phys_deck}")
+            if hasattr(gs, "note_brawl_deck_sync"):
+                gs.note_brawl_deck_sync(False)
             return {
                 "status": "DESYNC", 
                 "message": f"Deste kart farkı: Tracker={rem_total}, Oyun Motoru={phys_deck}"
             }
             
+        if hasattr(gs, "note_brawl_deck_sync") and phys_deck is not None:
+            gs.note_brawl_deck_sync(True)
         sync_pct = 100.0 if init_total == 0 else round((min(rem_total + len(in_hand) + len(other), init_total) / init_total) * 100, 1)
         self.stats["deck_sync_pct"] = sync_pct
         return {"status": "OK", "message": f"Deste senkronize (%{sync_pct} tamlık)."}

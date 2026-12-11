@@ -598,7 +598,8 @@ class LiveMetaClient:
         elif sb == "total_dust":
             decks.sort(key=lambda x: (x["total_dust"], -x["winrate"], -x["total_games"]))
         else:
-            decks.sort(key=lambda x: (-x["winrate"], -x["total_games"], x["name"]))
+            # Reliable decks (10+ games) first; a 3-game 100% deck must not top the tier list
+            decks.sort(key=lambda x: (x["total_games"] < 10, -x["winrate"], -x["total_games"], x["name"]))
 
         total_games_points = sum(int(d.get("total_games", 0) or 0) for d in decks)
         raw_upd = (community_data or {}).get("updated_at") or fb.get("last_updated", "")

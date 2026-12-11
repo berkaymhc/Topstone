@@ -484,6 +484,7 @@ class StatsManager:
         opponent_key_cards: Optional[List[str]] = None,
         game_seed: str = "",
         play_order: str = "",
+        brawl_scenario: int = 0,
         timestamp: Optional[float] = None,
     ):
         """Maç sonucunu içerik imzasına bağlayarak kaydeder (result: 'WON' veya 'LOST')."""
@@ -535,6 +536,7 @@ class StatsManager:
                 "game_mode": game_mode,
                 "game_seed": clean_seed,
                 "play_order": str(play_order or "").upper(),
+                **({"brawl_scenario": int(brawl_scenario)} if brawl_scenario else {}),
             })
             if timestamp:
                 history.sort(key=lambda x: float(x.get("timestamp", 0) or 0))
@@ -759,6 +761,10 @@ class StatsManager:
                 rid = r.get("id")
                 if not rid or rid in used_replays:
                     continue
+                # Same moment (both are written at match end) -> same match, even if one was corrected later
+                if abs(float(r.get("created_at", 0) or 0) - ts) < 15.0:
+                    matched_r = r
+                    break
                 if str(r.get("result", "")).upper() != res_u:
                     continue
                 r_opp = str((r.get("opponent") or {}).get("hero_class") or "").upper()

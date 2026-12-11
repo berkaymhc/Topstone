@@ -6,6 +6,8 @@
  *   GET  /meta             ?format=standard|wild&days=1..60&mode=ranked|all
  *   POST /ping             {"client_hash","app_version"} -> presence heartbeat (online counter)
  *   GET  /stats/public     -> {users_total, online_now, active_24h, matches_total, downloads_total}
+ *   POST /replay           gzip(JSON replay) -> {"ok","id","url"}  (shareable replay link, 30 days)
+ *   GET  /r/<id>           -> replay viewer page;  GET /r/<id>/data -> replay JSON
  *   GET  /health
  *   GET  /admin            -> stats dashboard (HTML; data needs ADMIN_TOKEN)
  *   GET  /admin/api/stats  -> JSON stats      (Authorization: Bearer <ADMIN_TOKEN>)
@@ -14,6 +16,8 @@
  * Bindings: DB (D1). Secrets: ADMIN_TOKEN, IP_SALT (optional), GITHUB_TOKEN (optional, for download counts).
  * Cron: daily retention cleanup (see wrangler.toml).
  */
+
+import REPLAY_VIEWER_HTML from "../web/replays.html";
 
 const VALID_CLASSES = new Set([
   "DEATHKNIGHT", "DEMONHUNTER", "DRUID", "HUNTER", "MAGE",
@@ -38,6 +42,12 @@ const CFG = {
   PUBLIC_STATS_CACHE_SEC: 60,
   DOWNLOADS_REFRESH_SEC: 30 * 60,
   RELEASES_REPO: "berkaymhc/Topstone-Releases",
+  // Shared replays
+  REPLAY_MAX_GZ_BYTES: 512 * 1024,
+  REPLAY_MAX_RAW_BYTES: 4 * 1024 * 1024,
+  REPLAY_MAX_FRAMES: 3000,
+  REPLAY_PER_IP_DAY: 30,
+  REPLAY_RETENTION_DAYS: 30,
 };
 
 // D1 allows max 100 bound params per statement.
@@ -552,9 +562,150 @@ async function runCleanup(env) {
     env.DB.prepare("DELETE FROM decks WHERE last_seen < ?").bind(cutoffTs),
     env.DB.prepare("DELETE FROM rate WHERE day < ?").bind(daysAgo(nowSec, 2)),
     env.DB.prepare("DELETE FROM counters WHERE day < ?").bind(daysAgo(nowSec, 180)),
+    env.DB.prepare("DELETE FROM shared_replays WHERE expires_at < ?").bind(nowSec),
   ]);
-  const names = ["matches", "deck_daily", "decks", "rate", "counters"];
+  const names = ["matches", "deck_daily", "decks", "rate", "counters", "shared_replays"];
   return Object.fromEntries(names.map((n, i) => [n, res[i]?.meta?.changes ?? 0]));
+}
+
+// ---------- shareable replays ----------
+
+const RE_REPLAY_ID = /^[A-Za-z0-9]{10}$/;
+const RE_SAFE_KEY = /^[A-Za-z0-9_]{1,40}$/;
+
+async function readStreamCapped(stream, maxBytes) {
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch {}
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
+}
+
+async function gzipBytes(bytes) {
+  const cs = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+  return new Uint8Array(await new Response(cs).arrayBuffer());
+}
+
+// Recursive whitelist sanitizer: plain data only, no markup characters, bounded size.
+function sanitizeReplayValue(v, depth = 0) {
+  if (depth > 8) return null;
+  if (v === null || typeof v === "boolean") return v;
+  if (typeof v === "number") return Number.isFinite(v) && Math.abs(v) < 1e12 ? v : 0;
+  if (typeof v === "string") return v.replace(/[<>&"`\\]/g, "").slice(0, 300);
+  if (Array.isArray(v)) return v.slice(0, 80).map((x) => sanitizeReplayValue(x, depth + 1));
+  if (typeof v === "object") {
+    const out = {};
+    let n = 0;
+    for (const [k, x] of Object.entries(v)) {
+      if (++n > 60) break;
+      if (!RE_SAFE_KEY.test(k)) continue;
+      out[k] = sanitizeReplayValue(x, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
+
+function sanitizeReplay(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.frames) || raw.frames.length === 0) return null;
+  if (raw.frames.length > CFG.REPLAY_MAX_FRAMES) return null;
+  const top = {};
+  for (const k of ["version", "id", "play_order", "created_at", "duration_sec", "game_format", "game_mode", "result", "turns"]) {
+    if (k in raw) top[k] = sanitizeReplayValue(raw[k], 1);
+  }
+  const p = raw.player || {};
+  const o = raw.opponent || {};
+  // Never store player names / BattleTags.
+  top.player = sanitizeReplayValue({ hero_class: p.hero_class, hero_card_id: p.hero_card_id, deck_name: p.deck_name, deckstring: p.deckstring }, 1);
+  top.opponent = sanitizeReplayValue({ hero_class: o.hero_class, hero_card_id: o.hero_card_id, archetype: o.archetype }, 1);
+  top.frames = raw.frames.map((f) => sanitizeReplayValue(f, 1));
+  return top;
+}
+
+function randomId(len = 10) {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const buf = new Uint8Array(len);
+  crypto.getRandomValues(buf);
+  return [...buf].map((b) => abc[b % abc.length]).join("");
+}
+
+async function handleReplayUpload(request, env, url) {
+  const db = env.DB;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const today = dayOf(nowSec);
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const rateKey = "r:" + (await sha256Hex(`${env.IP_SALT || "topstone"}|${today}|${ip}`)).slice(0, 24);
+  const used = await db.prepare("SELECT n FROM rate WHERE key = ? AND day = ?").bind(rateKey, today).first();
+  if ((used?.n || 0) >= CFG.REPLAY_PER_IP_DAY) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429, { "Retry-After": "3600" });
+  }
+  if (!request.body) return jsonResponse({ ok: false, error: "empty" }, 400);
+  const gz = await readStreamCapped(request.body, CFG.REPLAY_MAX_GZ_BYTES);
+  if (!gz) return jsonResponse({ ok: false, error: "too_large" }, 413);
+  let raw;
+  try {
+    const plain = await readStreamCapped(
+      new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip")), CFG.REPLAY_MAX_RAW_BYTES);
+    if (!plain) return jsonResponse({ ok: false, error: "too_large" }, 413);
+    raw = JSON.parse(new TextDecoder().decode(plain));
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_payload" }, 400);
+  }
+  const clean = sanitizeReplay(raw);
+  if (!clean) return jsonResponse({ ok: false, error: "invalid_replay" }, 400);
+  const stored = await gzipBytes(new TextEncoder().encode(JSON.stringify(clean)));
+  const id = randomId();
+  await db.batch([
+    db.prepare("INSERT INTO shared_replays (id, created_at, expires_at, size, views, data) VALUES (?, ?, ?, ?, 0, ?)")
+      .bind(id, nowSec, nowSec + CFG.REPLAY_RETENTION_DAYS * 86400, stored.byteLength, stored),
+    db.prepare("INSERT INTO rate (key, day, n) VALUES (?, ?, 1) ON CONFLICT (key, day) DO UPDATE SET n = n + 1")
+      .bind(rateKey, today),
+  ]);
+  return jsonResponse({ ok: true, id, url: `${url.origin}/r/${id}` });
+}
+
+async function handleReplayData(id, env) {
+  if (!RE_REPLAY_ID.test(id)) return jsonResponse({ ok: false, error: "Not found" }, 404);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare("SELECT data, expires_at FROM shared_replays WHERE id = ?").bind(id).first();
+  if (!row || row.expires_at < nowSec) return jsonResponse({ ok: false, error: "Not found" }, 404);
+  const bytes = row.data instanceof ArrayBuffer ? new Uint8Array(row.data) : new Uint8Array(row.data);
+  const plain = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Response(plain, {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=3600",
+      "X-Content-Type-Options": "nosniff",
+      ...CORS,
+    },
+  });
+}
+
+function replayViewerResponse() {
+  return new Response(REPLAY_VIEWER_HTML, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "public, max-age=600",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+        "font-src https://fonts.gstatic.com; img-src 'self' data: https://art.hearthstonejson.com; " +
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    },
+  });
 }
 
 // ---------- one-time import of the old KV aggregates ----------
@@ -755,6 +906,17 @@ export default {
 
       if (request.method === "GET" && path === "/stats/public") {
         return await handlePublicStats(env);
+      }
+
+      if (request.method === "POST" && path === "/replay") {
+        return await handleReplayUpload(request, env, url);
+      }
+
+      const mReplay = path.match(/^\/r\/([A-Za-z0-9]{1,32})(\/data)?$/);
+      if (request.method === "GET" && mReplay) {
+        if (mReplay[2]) return await handleReplayData(mReplay[1], env);
+        if (!RE_REPLAY_ID.test(mReplay[1])) return jsonResponse({ ok: false, error: "Not found" }, 404);
+        return replayViewerResponse();
       }
 
       if (request.method === "GET" && path === "/meta") {

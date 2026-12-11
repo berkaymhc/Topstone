@@ -135,19 +135,27 @@ class CardImpactDetector:
                 eligible = [m for m in dead_minions if m.get("has_deathrattle")]
                 return self._build_pool_result("DEATHRATTLE", t("impact.deathrattle_title"), t("impact.deathrattle_sub"), eligible, t("impact.no_deathrattle"))
             elif "demon" in stext:
-                eligible = [m for m in dead_minions if "DEMON" in m.get("races", [])]
+                eligible = self._apply_cost_pick(stext, [m for m in dead_minions if "DEMON" in m.get("races", [])])
                 return self._build_pool_result("DEMON", t("impact.demon_title"), t("impact.demon_sub"), eligible, t("impact.no_demon"))
             elif "beast" in stext:
-                eligible = [m for m in dead_minions if "BEAST" in m.get("races", [])]
+                eligible = self._apply_cost_pick(stext, [m for m in dead_minions if "BEAST" in m.get("races", [])])
                 return self._build_pool_result("BEAST", t("impact.beast_title"), t("impact.beast_sub"), eligible, t("impact.no_beast"))
             elif "mech" in stext:
-                eligible = [m for m in dead_minions if "MECH" in m.get("races", [])]
+                eligible = self._apply_cost_pick(stext, [m for m in dead_minions if "MECH" in m.get("races", [])])
                 return self._build_pool_result("MECH", t("impact.mech_title"), t("impact.mech_sub"), eligible, t("impact.no_mech"))
             elif "taunt" in stext:
                 eligible = [m for m in dead_minions if m.get("has_taunt")]
                 return self._build_pool_result("TAUNT", t("impact.taunt_title"), t("impact.taunt_sub"), eligible, t("impact.no_taunt"))
             else:
-                return self._build_pool_result("RESURRECT", t("impact.all_dead_title"), t("impact.all_dead_sub"), dead_minions, t("impact.no_all_dead"))
+                race_words = {"undead": "UNDEAD", "dragon": "DRAGON", "murloc": "MURLOC", "elemental": "ELEMENTAL",
+                              "pirate": "PIRATE", "naga": "NAGA", "totem": "TOTEM", "draenei": "DRAENEI", "quilboar": "QUILBOAR"}
+                race = next((code for word, code in race_words.items() if re.search(rf"\b{word}s?\b", stext)), "")
+                eligible = [m for m in dead_minions if race in (m.get("races") or [])] if race else list(dead_minions)
+                title, sub = t("impact.all_dead_title"), t("impact.all_dead_sub")
+                if race:
+                    title = t("impact.race_dead_title", race=race.title())
+                    sub = t("impact.race_dead_sub", race=race.title())
+                return self._build_pool_result("RESURRECT", title, sub, self._apply_cost_pick(stext, eligible), t("impact.no_all_dead"))
 
         # 2. REBORN POOL
         is_reborn_pool = any(p in stext for p in [
@@ -231,27 +239,8 @@ class CardImpactDetector:
                 "empty_msg": t("impact.no_starship")
             }
 
-        # 6. ASSEMBLE POOL
-        is_assemble = (
-            "assemble a" in stext or 
-            "assemble" in stext or
-            source_cid.startswith(("BE_004", "BE_044", "BE_045", "BE_087",
-                                   "BE_114", "BE_229", "BE_257", "BE_262", "BE_553", "BE_571",
-                                   "BE_702", "BE_740", "BE_851"))
-        )
-        if is_assemble:
-            assemble_desc = self._get_assemble_card_desc(source_cid, cinfo.get("name", ""))
-            return {
-                "type": "ASSEMBLE",
-                "title": t("impact.assemble_title"),
-                "subtitle": assemble_desc.get("subtitle", t("impact.assemble_sub_default")),
-                "total_count": len(assemble_desc.get("cards", [])),
-                "unique_count": len(assemble_desc.get("cards", [])),
-                "cards": assemble_desc.get("cards", []),
-                "advice": assemble_desc.get("advice", t("impact.assemble_advice_default")),
-                "empty_msg": t("impact.assemble_empty")
-            }
-
+        # Assemble cards get no hover pool: the parts are random and only known when the card is
+        # played (the Discover helper covers that); a pool here would be a made-up single entry.
         return None
 
     def _get_assemble_card_desc(self, cid: str, name: str) -> Dict[str, Any]:
@@ -269,6 +258,20 @@ class CardImpactDetector:
             "advice": t("impact.assemble_advice_default"),
             "cards": [{"name": t("impact.assemble_options"), "cost": 0, "count": 1, "prob": 100.0}]
         }
+
+    @staticmethod
+    def _apply_cost_pick(stext: str, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """'Summon the highest/lowest Cost ...' only ever picks the extreme-cost minions."""
+        if not items:
+            return items
+        costs = [int(m.get("cost", 0) or 0) for m in items]
+        if "highest cost" in stext or "highest-cost" in stext:
+            top = max(costs)
+            return [m for m, c in zip(items, costs) if c == top]
+        if "lowest cost" in stext or "lowest-cost" in stext:
+            low = min(costs)
+            return [m for m, c in zip(items, costs) if c == low]
+        return items
 
     def _build_pool_result(self, pool_type: str, title: str, subtitle: str, items: List[Dict[str, Any]], empty_msg: str) -> Dict[str, Any]:
         """Ölen minyonları kart kimliğine göre gruplar ve dirilme olasılıklarını hesaplar."""
