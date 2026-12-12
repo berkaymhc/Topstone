@@ -673,6 +673,28 @@ class PowerParser:
         if ent.get("controller") == self.state.opponent_id and ent.get("zone") == "HAND":
             self._sync_opponent_hand_now()
 
+    _HIDE_IN_ENEMY_DECK_RX = re.compile(r"\b(?:hide|shuffle this)\b[^.]*\b(?:enemy'?s|your opponent'?s|opponent'?s) deck")
+
+    def _identify_hidden_card_from_opponent(self, eid: int, ent: Dict[str, Any]) -> None:
+        """An opponent card hid *itself* in our deck (King Llane: "Hide from Garona in the enemy's deck").
+        The new deck entity has no CardID, but the enclosing block's source tells us what it is."""
+        for blk in reversed(self.block_source_stack.get("GS") or []):
+            src_eid, src_cid = blk.get("eid"), blk.get("cid") or ""
+            if not src_eid or not src_cid:
+                continue
+            src = self.entities.get(src_eid, {})
+            if src.get("controller") != self.state.opponent_id:
+                return
+            info = self.card_db.get_by_id(src_cid) if self.card_db else None
+            text = re.sub(r"<[^>]+>|\[x\]", "", str((info or {}).get("text") or "")).replace("\n", " ").lower()
+            if not self._HIDE_IN_ENEMY_DECK_RX.search(text):
+                return
+            ent["card_id"] = src_cid
+            ent["is_created"] = True
+            ent["name"] = (info or {}).get("name", "")
+            self.state.friendly_card_shuffled_to_deck(eid, src_cid, is_created=True)
+            return
+
     def _arm_bottom_tracking(self) -> None:
         """Our choice is being resolved: if its source puts the other options on the bottom of the deck,
         remember the options so the picked one can be told apart from the put-back ones."""
@@ -1338,6 +1360,8 @@ class PowerParser:
                                     self.state.opponent_card_added_to_hand(self.current_entity_id, self.state.turn, is_created=created, card_id=cid_val)
                                     self._sync_opponent_hand_now()
                         elif ent.get("zone") == "DECK":
+                            if c_val == self.state.friendly_id and not ent.get("card_id") and "PowerTaskList." not in line:
+                                self._identify_hidden_card_from_opponent(self.current_entity_id, ent)
                             self._sync_deck_counts_now()
                     except ValueError:
                         pass

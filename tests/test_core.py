@@ -496,6 +496,41 @@ class RenderSyncTests(unittest.TestCase):
             self.assertTrue(os.path.exists(yogg_en))   # after a week it's no longer checked
 
 
+class HiddenInOurDeckTests(unittest.TestCase):
+    def test_king_llane_hidden_in_our_deck(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+        cards = {"TIME_875t": {"id": "TIME_875t", "type": "MINION", "name": "King Llane", "cost": 3,
+                               "text": "<b>Start of Game:</b> Hide from Garona in the enemy's deck."}}
+
+        class _DB:
+            cards_by_id = cards
+
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        gs.friendly_id, gs.opponent_id = 1, 2
+        parser = PowerParser(gs, _DB())
+        P = "D 10:00:00.0000000 GameState.DebugPrintPower() - "
+        src = "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=62 zone=DECK zonePos=0 cardId= player=2]"
+        for ln in [
+            "FULL_ENTITY - Creating ID=62 CardID=", "    tag=ZONE value=DECK", "    tag=CONTROLLER value=2",
+            "BLOCK_START BlockType=TRIGGER Entity=" + src + " EffectCardId=x EffectIndex=2 Target=0 SubOption=-1",
+            "    SHOW_ENTITY - Updating Entity=" + src + " CardID=TIME_875t", "        tag=CONTROLLER value=2",
+            "BLOCK_END",
+            "BLOCK_START BlockType=TRIGGER Entity=" + src + " EffectCardId=x EffectIndex=0 Target=0 SubOption=-1",
+            "    FULL_ENTITY - Creating ID=79 CardID=", "        tag=ZONE value=DECK", "        tag=CONTROLLER value=1",
+            "BLOCK_END",
+        ]:
+            parser.parse_line(P + ln)
+        self.assertEqual(gs.deck_created_cards, {"TIME_875t": 1})
+        self.assertEqual(parser.entities[79]["card_id"], "TIME_875t")
+
+
 class DiscardTrackingTests(unittest.TestCase):
     def test_discard_vs_played(self):
         from src.engine.game_state import GameState
