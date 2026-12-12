@@ -8,7 +8,8 @@
   <a href="https://github.com/berkaymhc/Topstone-Releases/releases/latest"><b>⬇️ Download for Windows (v1.4.10)</b></a> ·
   <a href="#-why-topstone">Why Topstone</a> ·
   <a href="#-features">Features</a> ·
-  <a href="#-privacy--telemetry">Privacy</a>
+  <a href="#-privacy--telemetry">Privacy</a> ·
+  <a href="https://github.com/berkaymhc/Topstone-Releases/discussions">💬 Community</a>
 </p>
 
 Topstone is a free, open-source Hearthstone companion for Windows. It is a **single lightweight app — no Overwolf, no ads, no account** — that reads only the official Hearthstone log files. Beyond counting your deck, it answers the questions you actually ask mid-game: *Which card should I Discover? What can Rewind give me right now? Is King Llane in my deck? Did Waveshaping put that card at the bottom?*
@@ -67,6 +68,11 @@ Topstone remembers what happened this game, so cards that depend on it show thei
 - **Live Meta** — community tier lists with archetype merging, deck codes in one click, missing-dust filter.
 - **Collection & craft advisor** — exact missing cards and dust for any deck code or meta deck; **pack advisor** for which set to open.
 - **OBS Studio** — transparent stream overlays with 5 themes and one-click Browser Source URL.
+
+---
+
+## 💬 Community
+Questions, ideas and screenshots: **[GitHub Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)** (English or Turkish). Bugs: **[Issues](https://github.com/berkaymhc/Topstone-Releases/issues)**.
 
 ---
 
