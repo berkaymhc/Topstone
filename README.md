@@ -22,6 +22,7 @@
 
 ## ✨ Why Topstone
 
+- 🆓 **No paywall** — mulligan guide, matchup stats, community meta, replays and craft advisor are all free and unlimited. No premium tier, no weekly limits.
 - 🪶 **Standalone & ad-free** — one small Windows app. No Overwolf, no in-game ads, no login.
 - 🛡️ **Passive and safe** — reads only Hearthstone's own log files. Never reads game memory, never injects code, never changes game files, and has no plugin system that could run third-party code.
 - 🎯 **Pools with real odds** — hover a card to see exactly what it can give you *in this game*: Discover choices, resurrect pools, spells you've cast, minions that died, cards you discarded, cards your opponent played.
@@ -32,6 +33,9 @@
 ---
 
 ## 🎮 Features
+
+### Mulligan guide — free and unlimited
+Every opening hand shows **Kept %** and **Impact** badges for each card, adjusted to your opponent's class and whether you're on the coin. No weekly limits, no subscription.
 
 ### Discover & Choose One advisor
 Every Discover / Choose One / Assemble choice gets a score and a label (**Best pick**, Alternative, Low priority) based on your deck, your mana and the matchup. Hover a choice to see what it can draw from your deck — hold **CTRL** to lock the list and preview each card.
@@ -79,7 +83,7 @@ Topstone shares **anonymous** match summaries (classes, deck list, win/loss, tur
 ---
 
 ### 🇹🇷 Türkçe
-Topstone ücretsiz, reklamsız ve Overwolf gerektirmeyen bir Hearthstone deste takipçisidir. Tamamen Türkçe arayüzü vardır ve oyunun dili otomatik algılanır. Kartın üzerine gelince o oyunda neler verebileceğini ihtimalleriyle gösterir (Rewind, diriltme havuzları, Discover önerileri). Rakibin destene sakladığı kartları ve destenin altına giden kartları da takip eder. Kurulum için yukarıdaki **Setup** dosyasını indirip çalıştırman yeterli. Soru, öneri ve sohbet için: **[Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)**.
+Topstone ücretsiz, reklamsız ve Overwolf gerektirmeyen bir Hearthstone deste takipçisidir. Tamamen Türkçe arayüzü vardır ve oyunun dili otomatik algılanır. Mulligan rehberi sınırsız ve ücretsiz. Kartın üzerine gelince o oyunda neler verebileceğini ihtimalleriyle gösterir (Rewind, diriltme havuzları, Discover önerileri). Rakibin destene sakladığı kartları ve destenin altına giden kartları da takip eder. Kurulum için yukarıdaki **Setup** dosyasını indirip çalıştırman yeterli. Soru, öneri ve sohbet için: **[Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)**.
 
 ---
 
