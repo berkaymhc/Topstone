@@ -1,53 +1,84 @@
-# Topstone — Next-Generation Hearthstone Deck Tracker & Live Meta Companion
+# Topstone — Hearthstone Deck Tracker that tells you *what can happen next*
 
 <p align="center">
-  <img src="assets/topstone_logo.png" alt="Topstone Logo" width="160" />
+  <img src="assets/topstone_logo.png" alt="Topstone" width="140" />
 </p>
 
-**Topstone** is a lightweight, **Zero-Overwolf / Memory-Injection-Free** Hearthstone deck tracker and companion app for Windows. It runs purely off Blizzard's official local game logs (`Power.log`, `Decks.log`, `LoadingScreen.log`) and includes a **Direct-to-Game Transparent HUD**, **Interactive Opponent Secret Helper**, **Shatter Half Auto-Reveal**, **100% Local Rematch & Nemesis Alerts**, **Live Hourly Mulligan & Meta Stats**, **Collection & Arcane Dust Craft Advisor**, **Interactive Turn-by-Turn Replay Viewer**, and **OBS Streamer Studio**.
+<p align="center">
+  <b>Free · No Overwolf · No ads · No account · 15 languages</b>
+</p>
 
-> ### ⬇️ Download Latest Version (`v1.4.5`)
-> - **[Topstone-Setup-v1.4.5.exe](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — 1-Click Windows Installer (Recommended)
-> - **[Topstone-v1.4.5-win64-portable.zip](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — Portable Windows x64 Archive
+> ### ⬇️ Download v1.4.10 for Windows
+> - **[Topstone-Setup-v1.4.10.exe](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — 1-click installer (recommended)
+> - **[Topstone-v1.4.10-win64-portable.zip](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — portable, no install
 >
-> *No Python, Overwolf, or extra launchers required. New Hearthstone cards, balance patches, live meta decks, and app updates sync automatically inside Topstone.*
->
-> **Windows SmartScreen Note:** Because Topstone is an independent unsigned Windows app, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to install. Topstone never reads game memory or modifies game files.
+> Topstone updates itself; every update is checked against `SHA256SUMS.txt` before it is installed.
+> **SmartScreen:** the app isn't code-signed yet, so Windows may say *"Windows protected your PC"* → click **More info → Run anyway**.
+
+![Topstone in game: opponent panel on the left, deck tracker on the right](assets/screenshots/in-game-hud.jpg)
 
 ---
 
-## 🌟 Live Features
+## ✨ Why Topstone
 
-- **Direct-to-Game Transparent HUD:** Live Deck Tracker (including *Typhoon*, *Tradeable*, *Plague/Bomb* deck shuffles with live draw `%`), **Live Hourly Matchup-Aware Mulligan Guide** (`Kept%` & `Impact +/-`), **Discover & 4-Slot Assemble ("Choose One Replacement") Assistant**, in-hand deck tutor glow, and 5 built-in Desktop Themes.
-- **Interactive Opponent Secret Helper (`?` Badge):** Displays a compact class-colored `?` badge above the opponent's Secret zone. Hover to see remaining possible Secrets with trigger hints, hover any row for full Hearthstone card art, click to manually cross out, and watch candidates auto-eliminate in real time as you test spells, minions, attacks, and Hero Powers.
-- **Smart Opponent Hand & Shatter Auto-Reveal:** Tracks *The Coin* (`🪙`), deterministically generated cards, overdrawn cards (`OD`), and **Shatter** pairs (`✦` crystal badge with probability pool). The moment your opponent plays the first half of a Shatter card, the remaining sibling half in their hand is **automatically revealed** with its real artwork and full card preview.
-- **100% Local Rematch, Nemesis & Personal Scout Notes:** Remembers opponents you've faced strictly on your own PC (never uploaded). On a Rematch, displays your W-L record, last seen deck/class, key cards, and any personal note right inside the Opponent HUD; browse **Biggest Nemesis**, **Favorite Rival**, and paginated **Rivals / Match History** in `/stats`.
-- **`CTRL`-Lock Pool Inspection:** Hover any Draw / Discover / Deathrattle / Resurrect pool (e.g., *Arrival of the Titans*, *Undeath Sentence*), hold **`CTRL`** to lock the list open, and hover any card row to inspect its full Hearthstone card art and text.
-- **Live Meta Decks & Collection Craft Portal (`/stats`):** Browse live Standard, Wild, and Twist decks filtered by **Mode**, **Rank Bracket**, **Patch/Period**, **Class**, **Min Games**, **Min Winrate**, and **Missing Dust**; expand full 30-card lists, copy Hearthstone-named deck codes with 1 click, and import/export Collection JSON (HSReplay/Firestone compatible).
-- **Interactive Replay Viewer (`/replays`):** Auto-records your last 100 matches with `1x/2x/4x` playback, turn scrubber, Going 1st vs Coin tracking, and JSON sharing.
-- **Built-in OBS Streamer Studio (`/obs-studio`):** 5 transparent stream themes with live preview and 1-click Browser Source URL.
-- **15 Battle.net Languages:** Automatic language detection across all 15 Hearthstone client locales.
+- 🪶 **Standalone & ad-free** — one small Windows app. No Overwolf, no in-game ads, no login.
+- 🛡️ **Passive and safe** — reads only Hearthstone's own log files. Never reads game memory, never injects code, never changes game files, and has no plugin system that could run third-party code.
+- 🎯 **Pools with real odds** — hover a card to see exactly what it can give you *in this game*: Discover choices, resurrect pools, spells you've cast, minions that died, cards you discarded, cards your opponent played.
+- 🧠 **Knows the tricky cards** — cards put on the bottom of your deck, cards your opponent hides in your deck (King Llane), created cards and their draw odds, Shatter, Assemble, C'Thun, Starship, Herald, Corpses…
+- 🌍 **Free community meta** — live Standard & Wild tier lists from anonymous community games, deck codes in one click, missing-dust filter.
+- 🔄 **Always up to date** — new cards, balance patches and refreshed card pictures sync automatically.
 
 ---
 
-## 🚀 Quick Start
+## 🎮 Features
 
-1. Download **`Topstone-Setup-v1.4.5.exe`** from [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest) and run it.
-2. Launch **Topstone** from your Desktop or Start Menu — your Hearthstone folder, `log.config`, and language are configured automatically.
-3. Access Settings, Stats/Meta/Craft, Replays, OBS Studio, and 1-click Updates from the Windows **System Tray** icon or the HUD header.
+### Discover & Choose One advisor
+Every Discover / Choose One / Assemble choice gets a score and a label (**Best pick**, Alternative, Low priority) based on your deck, your mana and the matchup. Hover a choice to see what it can draw from your deck — hold **CTRL** to lock the list and preview each card.
+
+![Discover advisor with Best Pick score and draw pool](assets/screenshots/discover-advisor.jpg)
+
+### Hover any card for its pool
+- **Spells you've cast** — Rewind, Zul'jin, Jace, Rommath, Dawngrasp, Galactic Projection Orb…
+- **Minions that died** — resurrect, Deathrattle and Reborn pools, Tomb Lurker, Raza, Charity…
+- **Cards you played or discarded** — Shudderwock, Archimonde, Ra-den, Tess, Cho'gall, Soulwarden…
+- **Your opponent's cards** — Mixtape · **Random card in your hand** — what an effect can hit.
+
+### Deck tracker
+- Live draw odds for every card, including **created cards** shuffled into your deck.
+- **Bottom-of-deck** cards (e.g. Waveshaping) marked ⤓ and left out of your next-draw odds.
+- **Opponent cards hidden in your deck** (King Llane, Weasel Tunneler, Excavated Evil) listed with odds.
+- **Counters that appear only when your deck cares**: Corpses, spells cast, minions died, Herald, armor, healing, C'Thun, Rafaam, Starship.
+- Deck winrates that survive renames · Duos & Tavern Brawl support.
+
+### Opponent tracking
+- Played cards, **created cards in hand** (turn + creator), The Coin, burned cards.
+- **Secret helper** that rules out Secrets as you play · **Shatter** auto-reveal · next-turn threat alerts.
+- **Rematch notes** — your record vs a player and your own private notes, stored only on your PC.
+
+### Web portal (opens from the tray)
+- **Replays** of your last 100 games, shareable with all names removed.
+- **Stats** — winrate, streaks, Going First vs Coin, class matchups, rivals, games played while Topstone was closed.
+- **Live Meta**, **Collection & craft advisor**, **pack advisor**.
+- **OBS Studio** — transparent stream overlays, 5 themes, one-click Browser Source URL.
 
 ---
 
-## 🛡️ Blizzard Terms of Service & Privacy
-- **Zero memory reading / zero DLL injection** — never touches Hearthstone's process memory or game files.
-- Reads only official local Hearthstone logs (`Power.log`, `Decks.log`, `LoadingScreen.log`).
-- Anonymous community telemetry never collects BattleTags or local file paths and can be toggled ON/OFF anytime in `/stats`.
+## 🚀 Quick start
+1. Download and run **`Topstone-Setup-v1.4.10.exe`** from [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest).
+2. Your Hearthstone folder, `log.config` and language are set up automatically.
+3. Start Hearthstone — Settings, Stats, Replays, OBS and updates are in the tray icon and the HUD header.
+
+## 🔒 Privacy
+Topstone shares **anonymous** match summaries (classes, deck list, win/loss, turn count) to build the community meta. It never sends BattleTags, player names, account IDs or file paths. You can turn it off at any time in Settings or `/stats`. Your history, replays, collection and notes stay on your PC.
+
+## 💬 Feedback & bugs
+Use **Report / Feedback** inside `/stats`, or open an issue in **[Issues](https://github.com/berkaymhc/Topstone-Releases/issues)**.
 
 ---
 
-## 💬 Feedback & Bug Reports
-Found a bug or have a feature request? Use the **Report / Feedback** button inside `/stats` or open an issue in the **[Issues](https://github.com/berkaymhc/Topstone-Releases/issues)** tab!
+### 🇹🇷 Türkçe
+Topstone ücretsiz, reklamsız ve Overwolf gerektirmeyen bir Hearthstone deste takipçisidir. Tamamen Türkçe arayüzü vardır ve oyunun dili otomatik algılanır. Kartın üzerine gelince o oyunda neler verebileceğini ihtimalleriyle gösterir (Rewind, diriltme havuzları, Discover önerileri). Rakibin destene sakladığı kartları ve destenin altına giden kartları da takip eder. Kurulum için yukarıdaki **Setup** dosyasını indirip çalıştırman yeterli.
 
 ---
 
-*Hearthstone is a registered trademark of Blizzard Entertainment, Inc. Topstone is an independent companion project.*
+*Hearthstone® is a registered trademark of Blizzard Entertainment, Inc. Topstone is an independent fan project and is not affiliated with or endorsed by Blizzard.*
