@@ -59,22 +59,43 @@ def _delete_renders(card_ids: Iterable[str], render_dir: str, older_than: Option
     return removed
 
 
-RENDER_HEAD_URL = "https://art.hearthstonejson.com/v1/render/latest/{locale}/512x/{cid}.png"
+RENDER_HOST = "art.hearthstonejson.com"
+RENDER_HEAD_URL = "https://" + RENDER_HOST + "/v1/render/latest/{locale}/512x/{cid}.png"
+_tls = threading.local()
 
 
 def _server_last_modified(url: str) -> Optional[float]:
-    import urllib.request
+    """HEAD request over a per-thread keep-alive connection (thousands of checks on first run)."""
+    import http.client
     from email.utils import parsedate_to_datetime
-    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "TopstoneTracker"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        lm = resp.headers.get("Last-Modified")
-    return parsedate_to_datetime(lm).timestamp() if lm else None
+    path = url.split(RENDER_HOST, 1)[1]
+    for attempt in range(2):
+        conn = getattr(_tls, "conn", None)
+        if conn is None:
+            conn = _tls.conn = http.client.HTTPSConnection(RENDER_HOST, timeout=10)
+        try:
+            conn.request("HEAD", path, headers={"User-Agent": "TopstoneTracker"})
+            resp = conn.getresponse()
+            resp.read()
+            lm = resp.getheader("Last-Modified")
+            if resp.status != 200:
+                return None
+            return parsedate_to_datetime(lm).timestamp() if lm else None
+        except Exception:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            _tls.conn = None
+            if attempt:
+                raise
+    return None
 
 
 _HEAD = [_server_last_modified]  # swapped out in tests
 
 
-def verify_with_server(render_dir: str, only: Optional[Iterable[str]] = None, head=None, workers: int = 6):
+def verify_with_server(render_dir: str, only: Optional[Iterable[str]] = None, head=None, workers: int = 8):
     """Deletes cached renders the server republished after we downloaded them (optionally only
     for the given card ids). Returns (removed, completed); completed is False when most requests failed."""
     import concurrent.futures
@@ -91,32 +112,31 @@ def verify_with_server(render_dir: str, only: Optional[Iterable[str]] = None, he
             pass
     if not jobs:
         return 0, True
-    stale, failed = [], 0
+    # Newest downloads first: renders fetched around a patch are the likely stale ones.
+    jobs.sort(key=lambda j: -j[1])
+    counts = {"removed": 0, "failed": 0}
+    lock = threading.Lock()
 
     def _check(job):
         path, mtime, url = job
         try:
             lm = head(url)
         except Exception:
-            return None
-        return path if (lm and lm > mtime) else ""
+            with lock:
+                counts["failed"] += 1
+            return
+        if lm and lm > mtime:  # republished after our download: drop it now, it re-downloads on demand
+            try:
+                os.remove(path)
+            except OSError:
+                return
+            _forget_pixmaps([os.path.basename(path)[:-4]])
+            with lock:
+                counts["removed"] += 1
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        for res in ex.map(_check, jobs):
-            if res is None:
-                failed += 1
-            elif res:
-                stale.append(res)
-    removed = 0
-    for path in stale:
-        try:
-            os.remove(path)
-            removed += 1
-        except OSError:
-            pass
-    if stale:
-        _forget_pixmaps(os.path.basename(p)[:-4] for p in stale)
-    return removed, failed <= len(jobs) // 2
+        list(ex.map(_check, jobs))
+    return counts["removed"], counts["failed"] <= len(jobs) // 2
 
 
 def _forget_pixmaps(card_ids: Iterable[str]) -> None:
