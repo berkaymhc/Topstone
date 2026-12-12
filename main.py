@@ -457,6 +457,8 @@ def main():
     cache_path = rel_cache if os.path.isabs(rel_cache) else get_writable_data_path(os.path.basename(rel_cache))
     card_db = CardDatabase(cache_file=cache_path, locale=get_card_db_locale(active_locale))
     card_db.load()
+    # Card data may have changed since last run (new build or patch): drop renders of changed cards.
+    threading.Thread(target=card_db.sync_renders, daemon=True, name="render-sync").start()
     card_db.refresh_in_background_if_stale(max_age_hours=24.0)
 
     # 2. Oyun Durumu

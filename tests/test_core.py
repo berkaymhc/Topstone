@@ -446,6 +446,56 @@ class CardsPlayedHistoryTests(unittest.TestCase):
         self.assertEqual(got, [(1, True), (2, False), (3, False), (4, False)])
 
 
+class RenderSyncTests(unittest.TestCase):
+    def test_changed_cards_lose_their_render(self):
+        import tempfile
+        from src.cards import render_sync
+        server = {}  # url suffix -> Last-Modified timestamp
+        render_sync._HEAD[0] = lambda url: next((v for k, v in server.items() if url.endswith(k)), None)
+        self.addCleanup(lambda: render_sync._HEAD.__setitem__(0, render_sync._server_last_modified))
+        sync = render_sync.sync_render_cache
+        with tempfile.TemporaryDirectory() as tmp:
+            rdir = os.path.join(tmp, "renders")
+            os.makedirs(os.path.join(rdir, "enUS"))
+            os.makedirs(os.path.join(rdir, "trTR"))
+
+            def put(name, loc="enUS", mtime=1000.0):
+                path = os.path.join(rdir, loc, name + ".png")
+                with open(path, "wb") as f:
+                    f.write(b"x" * 2000)
+                os.utime(path, (mtime, mtime))
+                return path
+
+            # First run: no snapshot -> the server says which renders were republished after download
+            old, fresh = put("OLD", mtime=500.0), put("NEW", mtime=500.0)
+            server.update({"enUS/512x/OLD.png": 900.0, "enUS/512x/NEW.png": 100.0})
+            cards = {"YOGG": {"cost": 9, "attack": 7, "health": 5, "text": "t"}, "OTHER": {"cost": 1}}
+            r = sync(cards, "enUS", render_dir=rdir, state_dir=tmp, now=2000.0)
+            self.assertTrue(r["first_run"])
+            self.assertFalse(os.path.exists(old))
+            self.assertTrue(os.path.exists(fresh))
+
+            # Patch: Yogg 9 -> 10 mana -> its renders go in every locale folder, others stay
+            yogg_en, yogg_tr, other = put("YOGG", mtime=3000.0), put("YOGG", "trTR", mtime=3000.0), put("OTHER", mtime=3000.0)
+            cards["YOGG"] = dict(cards["YOGG"], cost=10)
+            r = sync(cards, "enUS", render_dir=rdir, state_dir=tmp, now=4000.0)
+            self.assertEqual(r["changed"], ["YOGG"])
+            self.assertFalse(os.path.exists(yogg_en) or os.path.exists(yogg_tr))
+            self.assertTrue(os.path.exists(other))
+
+            # Re-downloaded before the server had the new picture -> dropped once the server republishes it
+            yogg_en = put("YOGG", mtime=4100.0)
+            server["enUS/512x/YOGG.png"] = 4050.0
+            sync(cards, "enUS", render_dir=rdir, state_dir=tmp, now=4200.0)
+            self.assertTrue(os.path.exists(yogg_en))   # server copy older than ours: keep
+            server["enUS/512x/YOGG.png"] = 5000.0
+            sync(cards, "enUS", render_dir=rdir, state_dir=tmp, now=6000.0)
+            self.assertFalse(os.path.exists(yogg_en))  # server republished: refresh
+            yogg_en = put("YOGG", mtime=1000.0)
+            sync(cards, "enUS", render_dir=rdir, state_dir=tmp, now=4000.0 + 8 * 86400)
+            self.assertTrue(os.path.exists(yogg_en))   # after a week it's no longer checked
+
+
 class DiscardTrackingTests(unittest.TestCase):
     def test_discard_vs_played(self):
         from src.engine.game_state import GameState
