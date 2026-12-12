@@ -125,7 +125,7 @@ class CardImageManager:
             alt_p = os.path.join(TILE_DIR, f"{alt_id}.png")
             if os.path.exists(alt_p) and os.path.getsize(alt_p) > 1000:
                 try:
-                    shutil.copyfile(alt_p, p)
+                    shutil.copy2(alt_p, p)
                     return p
                 except Exception:
                     return alt_p
@@ -150,7 +150,7 @@ class CardImageManager:
                 alt_p = os.path.join(RENDER_DIR, f"{alt_id}.png")
             if os.path.exists(alt_p) and os.path.getsize(alt_p) > 1000:
                 try:
-                    shutil.copyfile(alt_p, p)
+                    shutil.copy2(alt_p, p)
                     return p
                 except Exception:
                     return alt_p
@@ -365,7 +365,7 @@ class CardImageManager:
                                         alt_p = os.path.join(alt_dir, f"{alt}.png")
                                         if not os.path.exists(alt_p):
                                             try:
-                                                shutil.copyfile(dest_path, alt_p)
+                                                shutil.copy2(dest_path, alt_p)
                                             except Exception:
                                                 pass
                                 break

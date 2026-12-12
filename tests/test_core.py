@@ -477,10 +477,12 @@ class RenderSyncTests(unittest.TestCase):
 
             # Patch: Yogg 9 -> 10 mana -> its renders go in every locale folder, others stay
             yogg_en, yogg_tr, other = put("YOGG", mtime=3000.0), put("YOGG", "trTR", mtime=3000.0), put("OTHER", mtime=3000.0)
+            core_copy = put("CORE_YOGG", mtime=3000.0)  # image cache variant copy of the same picture
             cards["YOGG"] = dict(cards["YOGG"], cost=10)
             r = sync(cards, "enUS", render_dir=rdir, state_dir=tmp, now=4000.0)
             self.assertEqual(r["changed"], ["YOGG"])
             self.assertFalse(os.path.exists(yogg_en) or os.path.exists(yogg_tr))
+            self.assertFalse(os.path.exists(core_copy))  # or the stale picture gets copied back
             self.assertTrue(os.path.exists(other))
 
             # Re-downloaded before the server had the new picture -> dropped once the server republishes it

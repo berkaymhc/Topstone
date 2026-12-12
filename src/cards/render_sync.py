@@ -21,6 +21,8 @@ from src.utils.paths import get_data_dir
 
 RECHECK_DAYS = 7
 _SYNC_LOCK = threading.Lock()
+# Bumped when the server check gets fixed, so it runs once more (v2: variant copies like CORE_X).
+_VERIFIED_KEY = "verified_v2"
 
 
 def default_render_dir() -> str:
@@ -43,10 +45,21 @@ def _render_dirs(render_dir: str) -> List[str]:
     return dirs
 
 
+def _variants(cid: str) -> List[str]:
+    """The image cache copies renders between CORE_/VAN_/WON_ ids and the base id
+    (CardImageManager._get_candidate_ids): a stale picture survives in those copies."""
+    base = cid
+    for pfx in ("CORE_", "VAN_", "WON_"):
+        if base.startswith(pfx):
+            base = base[len(pfx):]
+            break
+    return list(dict.fromkeys([cid, base, "CORE_" + base, "VAN_" + base, "WON_" + base]))
+
+
 def _delete_renders(card_ids: Iterable[str], render_dir: str, older_than: Optional[float] = None) -> int:
     removed = 0
     dirs = _render_dirs(render_dir)
-    for cid in card_ids:
+    for cid in {v for c in card_ids for v in _variants(c)}:
         for d in dirs:
             path = os.path.join(d, f"{cid}.png")
             try:
@@ -64,8 +77,8 @@ RENDER_HEAD_URL = "https://" + RENDER_HOST + "/v1/render/latest/{locale}/512x/{c
 _tls = threading.local()
 
 
-def _server_last_modified(url: str) -> Optional[float]:
-    """HEAD request over a per-thread keep-alive connection (thousands of checks on first run)."""
+def _server_last_modified(url: str):
+    """(Last-Modified, Content-Length) via a HEAD request over a per-thread keep-alive connection (thousands of checks on first run)."""
     import http.client
     from email.utils import parsedate_to_datetime
     path = url.split(RENDER_HOST, 1)[1]
@@ -78,9 +91,11 @@ def _server_last_modified(url: str) -> Optional[float]:
             resp = conn.getresponse()
             resp.read()
             lm = resp.getheader("Last-Modified")
+            size = resp.getheader("Content-Length")
             if resp.status != 200:
                 return None
-            return parsedate_to_datetime(lm).timestamp() if lm else None
+            return (parsedate_to_datetime(lm).timestamp() if lm else None,
+                    int(size) if size and size.isdigit() else None)
         except Exception:
             try:
                 conn.close()
@@ -107,7 +122,8 @@ def verify_with_server(render_dir: str, only: Optional[Iterable[str]] = None, he
         try:
             for entry in os.scandir(d):
                 if entry.is_file() and entry.name.endswith(".png") and (only_set is None or entry.name[:-4] in only_set):
-                    jobs.append((entry.path, entry.stat().st_mtime, RENDER_HEAD_URL.format(locale=loc, cid=entry.name[:-4])))
+                    st = entry.stat()
+                    jobs.append((entry.path, st.st_mtime, st.st_size, RENDER_HEAD_URL.format(locale=loc, cid=entry.name[:-4])))
         except OSError:
             pass
     if not jobs:
@@ -118,21 +134,22 @@ def verify_with_server(render_dir: str, only: Optional[Iterable[str]] = None, he
     lock = threading.Lock()
 
     def _check(job):
-        path, mtime, url = job
+        path, mtime, size, url = job
         try:
-            lm = head(url)
+            res = head(url)
         except Exception:
             with lock:
                 counts["failed"] += 1
             return
-        if lm and lm > mtime:  # republished after our download: drop it now, it re-downloads on demand
-            try:
-                os.remove(path)
-            except OSError:
-                return
-            _forget_pixmaps([os.path.basename(path)[:-4]])
+        lm, srv_size = res if isinstance(res, tuple) else (res, None)
+        # Stale: republished after our download, or a different picture than the server's
+        # (a copy made later carries a new mtime but the old bytes).
+        if (lm and lm > mtime) or (srv_size and srv_size != size):
+            cid = os.path.basename(path)[:-4]
+            n = _delete_renders([cid], os.path.dirname(path))
+            _forget_pixmaps(_variants(cid))
             with lock:
-                counts["removed"] += 1
+                counts["removed"] += n
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         list(ex.map(_check, jobs))
@@ -174,12 +191,12 @@ def _sync(cards_by_id, locale, cards_file_mtime, render_dir, state_dir, now) -> 
     removed = 0
     changed: List[str] = []
     first_run = old_sigs is None
-    if first_run or not state.get("verified"):
+    if first_run or not state.get(_VERIFIED_KEY):
         # No snapshot yet: we can't tell what changed, so ask the server (one HEAD per cached render)
         # which renders were republished after we downloaded them. Retried next run if offline.
         removed_now, ok = verify_with_server(render_dir)
         removed += removed_now
-        state["verified"] = ok
+        state[_VERIFIED_KEY] = ok
     if not first_run:
         changed = [cid for cid, sig in new_sigs.items() if cid in old_sigs and old_sigs[cid] != sig]
         if changed:
@@ -195,7 +212,7 @@ def _sync(cards_by_id, locale, cards_file_mtime, render_dir, state_dir, now) -> 
     if pending:
         removed += verify_with_server(render_dir, only=pending)[0]
 
-    _forget_pixmaps(set(changed) | set(pending))
-    atomic_write_json(state_path, {"sigs": new_sigs, "recheck": recheck, "verified": bool(state.get("verified"))},
+    _forget_pixmaps({v for c in set(changed) | set(pending) for v in _variants(c)})
+    atomic_write_json(state_path, {"sigs": new_sigs, "recheck": recheck, _VERIFIED_KEY: bool(state.get(_VERIFIED_KEY))},
                       separators=(",", ":"))
     return {"changed": changed, "removed": removed, "first_run": first_run}
