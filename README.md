@@ -24,6 +24,7 @@ Topstone is a free, open-source Hearthstone companion for Windows. It is a **sin
 |---|---|
 | 🪶 **Standalone & ad-free** | One small Windows app. No Overwolf, no in-game ads, no login. Hides itself in the Collection, Shop and other menus. |
 | 🛡️ **Passive by design** | Reads only Blizzard's local log files (`Power.log`, `Decks.log`, `LoadingScreen.log`). Never reads game memory, never injects code, never changes game files — and it has no plugin system that could run third-party code. |
+| 🆓 **No paywall** | Mulligan guide, matchup stats, community meta, replays and the craft advisor are all free and unlimited — no premium tier, no weekly limits. |
 | 🎯 **Pools with real odds** | Hover a card and see exactly what it can produce *in this game*, with probabilities — Discover choices, resurrect pools, spells you've cast, minions that died, cards you discarded, cards your opponent played. |
 | 🧠 **Knows the tricky cards** | Cards put on the bottom of your deck, cards your opponent hides in your deck, created cards and their draw odds, Shatter halves, Assemble, C'Thun pieces, Starship, Herald, Corpses and more. |
 | 🌍 **Community meta, not a paywall** | Live Standard & Wild tier lists from anonymous community games, similar lists merged into one archetype, filters for period, class, games, winrate and missing dust — all free. |
@@ -33,6 +34,9 @@ Topstone is a free, open-source Hearthstone companion for Windows. It is a **sin
 ---
 
 ## 🎮 Features
+
+### Mulligan guide — free and unlimited
+Every opening hand shows **Kept %** and **Impact** badges for each card, adjusted to your opponent's class and whether you're on the coin, plus a full mulligan overview for your deck. No weekly limits, no subscription.
 
 ### Discover & Choose One advisor
 Every Discover / Choose One / Assemble choice gets a score and a label (**Best pick**, Alternative, Low priority) based on your deck, your mana this turn and the matchup. Hover a choice to see which cards in your deck it can draw, with odds — hold **CTRL** to lock the list and preview each card.
