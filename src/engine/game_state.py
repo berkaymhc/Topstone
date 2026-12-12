@@ -84,6 +84,8 @@ class GameState:
             self.player_graveyard: Dict[str, int] = {}
             self.friendly_dead_minions: List[Dict[str, Any]] = []
             self.friendly_spells_cast: List[Dict[str, Any]] = []
+            self.friendly_cards_played: List[Dict[str, Any]] = []
+            self.friendly_cards_discarded: List[Dict[str, Any]] = []
             self.opponent_dead_minions: List[Dict[str, Any]] = []
             self.opponent_spells_cast: List[Dict[str, Any]] = []
             
@@ -208,6 +210,8 @@ class GameState:
             self.player_graveyard.clear()
             self.friendly_dead_minions.clear()
             self.friendly_spells_cast.clear()
+            self.friendly_cards_played.clear()
+            self.friendly_cards_discarded.clear()
             self.opponent_dead_minions.clear()
             self.opponent_spells_cast.clear()
             if hasattr(self, "quests_mgr"):
@@ -285,6 +289,8 @@ class GameState:
             self.player_graveyard.clear()
             self.friendly_dead_minions.clear()
             self.friendly_spells_cast.clear()
+            self.friendly_cards_played.clear()
+            self.friendly_cards_discarded.clear()
             self.opponent_dead_minions.clear()
             self.opponent_spells_cast.clear()
             if hasattr(self, "quests_mgr"):
@@ -325,6 +331,8 @@ class GameState:
             self.player_graveyard.clear()
             self.friendly_dead_minions.clear()
             self.friendly_spells_cast.clear()
+            self.friendly_cards_played.clear()
+            self.friendly_cards_discarded.clear()
             self.opponent_dead_minions.clear()
             self.opponent_spells_cast.clear()
             if hasattr(self, "quests_mgr"):
@@ -1507,6 +1515,61 @@ class GameState:
                     })
         self.notify()
 
+    def record_friendly_card_discarded(self, entity_id: int, card_id: str, turn: int = 0):
+        """Friendly card discarded from hand (Cho'gall / Soulwarden / Cruel Dinomancer pools)."""
+        with self.lock:
+            if not card_id or any(d.get("entity_id") == entity_id for d in self.friendly_cards_discarded):
+                return
+            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+            if not cinfo:
+                return
+            self.friendly_cards_discarded.append({
+                "entity_id": entity_id,
+                "card_id": card_id,
+                "name": cinfo.get("name", card_id),
+                "cost": cinfo.get("cost", 0),
+                "type": cinfo.get("type", ""),
+                "turn": turn,
+            })
+        self.notify()
+
+    def record_friendly_card_played(self, entity_id: int, card_id: str, turn: int = 0, created: Optional[bool] = None):
+        """Every card the friendly player played this game (Shudderwock / Archimonde / Ra-den / Tess pools)."""
+        with self.lock:
+            if not card_id or any(p.get("entity_id") == entity_id for p in self.friendly_cards_played):
+                return
+            cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+            if not cinfo or cinfo.get("type") not in ("MINION", "SPELL", "WEAPON", "LOCATION", "HERO"):
+                return
+            # A card "started in your deck" while its copies don't exceed the deck list
+            same = sum(1 for p in self.friendly_cards_played if p.get("card_id") == card_id and p.get("started_in_deck"))
+            started = same < int(self.initial_deck.get(card_id, 0) or 0)
+            if created is True:
+                started = False
+            races = [r.upper() for r in (cinfo.get("races") or [])]
+            if cinfo.get("race") and str(cinfo.get("race")).upper() not in races:
+                races.append(str(cinfo.get("race")).upper())
+            text = (cinfo.get("text") or "").lower()
+            self.friendly_cards_played.append({
+                "entity_id": entity_id,
+                "card_id": card_id,
+                "name": cinfo.get("name", card_id),
+                "cost": cinfo.get("cost", 0),
+                "type": cinfo.get("type", ""),
+                "card_class": str(cinfo.get("cardClass") or "").upper(),
+                "races": races,
+                "mechanics": [m.lower() for m in (cinfo.get("mechanics") or [])],
+                "has_deathrattle": "deathrattle" in text,
+                "attack": cinfo.get("attack", 0),
+                "health": cinfo.get("health", 0),
+                "started_in_deck": started,
+                "turn": turn,
+            })
+            for sp in reversed(self.friendly_spells_cast):
+                if sp.get("entity_id") == entity_id:
+                    sp["started_in_deck"] = started
+                    break
+
     def record_friendly_spell_cast(self, entity_id: int, card_id: str, turn: int = 0):
         """Dost oyuncu tarafından oynanan büyüleri kaydeder (Rommath/Yogg/Spell havuzu)."""
         with self.lock:
@@ -1981,6 +2044,8 @@ class GameState:
                 self.player_graveyard.clear()
                 self.friendly_dead_minions.clear()
                 self.friendly_spells_cast.clear()
+                self.friendly_cards_played.clear()
+                self.friendly_cards_discarded.clear()
                 self.opponent_dead_minions.clear()
                 self.opponent_spells_cast.clear()
 
@@ -2676,6 +2741,8 @@ class GameState:
                     "deck_size": effective_deck_size,
                     "dead_minions": list(self.friendly_dead_minions),
                     "spells_cast": list(self.friendly_spells_cast),
+                    "cards_played": list(self.friendly_cards_played),
+                    "cards_discarded": list(self.friendly_cards_discarded),
                     "counters": player_counters,
                     "starship": player_counters.get("starship") or {},
                     "winrate_stats": self.stats_mgr.get_stats(

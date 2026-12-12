@@ -2677,7 +2677,16 @@ class PowerParser:
                                 self.recent_friendly_hand_cards = self.recent_friendly_hand_cards[-10:]
                     elif old_zone == "HAND" and val != "HAND":
                         self.state.friendly_card_removed_from_hand(eid, val, cid or "")
-                        if val in ("PLAY", "GRAVEYARD", "SECRET"):
+                        # Discard: HAND -> GRAVEYARD outside the card's own PLAY block (played cards
+                        # always change zone inside BLOCK_START BlockType=PLAY Entity=<that card>).
+                        _gs_blocks = self.block_source_stack.get("GS") or []
+                        is_discard = (
+                            val == "GRAVEYARD" and bool(_gs_blocks)
+                            and not any(b.get("type") == "PLAY" and b.get("eid") == eid for b in _gs_blocks)
+                        )
+                        if is_discard and cid:
+                            self.state.record_friendly_card_discarded(eid, cid, turn=self.state.turn)
+                        if val in ("PLAY", "GRAVEYARD", "SECRET") and not is_discard:
                             card_info = self.card_db.get_by_id(cid) if cid else None
                             play_name = (card_info.get("name") if card_info else None) or ent.get("name", "") or cid
                             if cid and play_name:
@@ -2697,6 +2706,7 @@ class PowerParser:
 
                                 if card_info.get("type") == "SPELL":
                                     self.state.record_friendly_spell_cast(eid, cid, turn=self.state.turn)
+                                self.state.record_friendly_card_played(eid, cid, turn=self.state.turn, created=ent.get("is_created"))
                                 if hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
                                     self.state.quests_mgr.on_card_played(
                                         card_info.get("name", ""),

@@ -191,6 +191,37 @@ class CardImpactDetector:
             eligible = [m for m in dead_minions if m.get("has_deathrattle")]
             return self._build_pool_result("DEATHRATTLE", t("impact.deathrattle_title"), t("impact.deathrattle_sub"), eligible, t("impact.no_deathrattle"))
 
+        # 3b. GAME-HISTORY POOLS (cards played / spells cast / minions died this game)
+        hist = self._build_history_pool(source_cid, stext, game_state_dict, target_player, is_friendly)
+        if hist is not None:
+            return hist
+
+        # 4a. DISCOVER/GET A COPY OF A SPELL YOU'VE CAST (Rewind: "Discover a copy of another spell you've cast this game")
+        m_copy = re.search(r"\b(discover|get|add|cast)\b[^.]*?\b(?:a|another|random)\b(?:\s+copy of (?:a|another))?\s*(?:(\w+)\s+)?spell you'?ve cast this game", stext)
+        if m_copy and "for each" not in stext:
+            verb, school_word = m_copy.group(1), (m_copy.group(2) or "")
+            pool = list(spells_cast)
+            if "another" in stext:
+                pool = [s for s in pool if s.get("card_id") != source_cid]
+            schools = {"arcane", "fire", "frost", "nature", "holy", "shadow", "fel"}
+            if school_word in schools:
+                pool = [s for s in pool if (s.get("school") or "").lower() == school_word]
+            res = self._build_spell_pool_result(
+                title=t("impact.spells_title"),
+                subtitle=t("impact.spells_sub"),
+                items=pool,
+                empty_msg=t("impact.no_spells"),
+            )
+            uniq = res["unique_count"]
+            if uniq:
+                # Discover offers 3 different cards; otherwise one random pick (weighted by copies cast)
+                for c in res["cards"]:
+                    if verb == "discover":
+                        c["prob"] = round(min(1.0, 3.0 / uniq) * 100, 1)
+                    else:
+                        c["prob"] = round(c["count"] / max(1, res["total_count"]) * 100, 1)
+            return res
+
         # 4. CAST SPELLS THIS GAME
         if any(p in stext for p in [
             "spells you've cast this game", "cast all spells you've cast",
@@ -340,6 +371,154 @@ class CardImpactDetector:
             low = min(costs)
             return [m for m, c in zip(items, costs) if c == low]
         return items
+
+    _SCHOOLS = ("arcane", "fire", "frost", "nature", "holy", "shadow", "fel")
+
+    def _history_result(self, title: str, subtitle: str, items: List[Dict[str, Any]], mode: str,
+                        empty_msg: str, picks: int = 1) -> Dict[str, Any]:
+        """Groups history items by card. mode: discover (3 options) | random (one weighted pick,
+        `picks` times) | all (everything happens, no odds) | last (only the most recent one)."""
+        if mode == "last":
+            items = items[-1:]
+        res = self._build_spell_pool_result(title, subtitle, items, empty_msg)
+        res["type"] = "HISTORY_POOL"
+        uniq, total = res["unique_count"], res["total_count"]
+        for c in res["cards"]:
+            if mode == "discover" and uniq:
+                c["prob"] = round(min(1.0, 3.0 / uniq) * 100, 1)
+            elif mode == "random" and total:
+                miss = 1.0
+                for k in range(min(picks, total)):  # chance at least one of `picks` draws (no repeat) hits it
+                    miss *= max(0.0, (total - c["count"] - k) / (total - k))
+                c["prob"] = round((1.0 - miss) * 100, 1)
+            elif mode == "last":
+                c["prob"] = 100.0
+        return res
+
+    def _build_history_pool(self, source_cid: str, stext: str, gs: Dict[str, Any],
+                            tp: Dict[str, Any], is_friendly: bool) -> Optional[Dict[str, Any]]:
+        if not is_friendly:
+            return None
+        spells = list(tp.get("spells_cast") or [])
+        played = list(tp.get("cards_played") or [])
+        dead = list(tp.get("dead_minions") or [])
+        turn = int(gs.get("turn", 0) or 0)
+        hero_cls = str((tp.get("hero") or {}).get("class") or "").upper()
+        no_spell, no_card, no_dead = t("impact.no_spells"), t("impact.no_cards_played"), t("impact.no_all_dead")
+        sp_title, pl_title = t("impact.spells_title"), t("impact.played_title")
+        ret_mode = lambda: "discover" if stext.lstrip().startswith("discover") or " discover " in stext else "random"
+
+        def not_self(items):
+            return [i for i in items if i.get("card_id") != source_cid]
+
+        def school_of(sp):
+            return (sp.get("school") or "").lower()
+
+        # --- Spells cast this game -------------------------------------------------
+        if "spell school you've cast this game" in stext and "from each" in stext:  # Magister Dawngrasp
+            res = self._history_result(sp_title, t("impact.per_school_sub"), [s for s in spells if s.get("school")], "all", no_spell)
+            by_school: Dict[str, int] = {}
+            for s in spells:
+                if s.get("school"):
+                    by_school[s["school"]] = by_school.get(s["school"], 0) + 1
+            for c in res["cards"]:
+                n = by_school.get(c.get("school", ""), 0)
+                c["prob"] = round(c["count"] / n * 100, 1) if n else 0.0
+            return res
+        if "random spell of each cost you've cast" in stext:  # Galactic Projection Orb
+            res = self._history_result(sp_title, t("impact.per_cost_sub"), spells, "all", no_spell)
+            by_cost: Dict[int, int] = {}
+            for s in spells:
+                by_cost[s.get("cost", 0)] = by_cost.get(s.get("cost", 0), 0) + 1
+            for c in res["cards"]:
+                c["prob"] = round(c["count"] / max(1, by_cost.get(c["cost"], 0)) * 100, 1)
+            return res
+        m = re.search(r"cast all (?:(\w+) )?spells you've (?:played|cast) this game", stext)
+        if m:  # Zul'jin, Jace Darkweaver
+            school = m.group(1) if m.group(1) in self._SCHOOLS else ""
+            pool = [s for s in spells if not school or school_of(s) == school]
+            return self._history_result(sp_title, t("impact.spells_sub"), pool, "all", no_spell)
+        if "spell you've cast this game that didn't start in your deck" in stext:  # Rommath
+            pool = [s for s in spells if s.get("started_in_deck") is False]
+            return self._history_result(sp_title, t("impact.not_in_deck_sub"), pool, "all", no_spell)
+        m = re.search(r"repeat the last spell you've cast that costs \((\d+)\) or more", stext)
+        if m:  # Grey Sage Parrot
+            pool = [s for s in spells if int(s.get("cost", 0) or 0) >= int(m.group(1))]
+            return self._history_result(sp_title, t("impact.last_sub"), pool, "last", no_spell)
+        if "last choose one spell you've cast" in stext:  # Pathmaker
+            pool = [s for s in spells if "choose_one" in [x.lower() for x in ((self.card_db.get_by_id(s.get("card_id", "")) or {}).get("mechanics") or [])]]
+            return self._history_result(sp_title, t("impact.last_sub"), pool, "last", no_spell)
+        if "cast a spell you've cast this turn" in stext:  # Archmage Vargoth
+            pool = [s for s in spells if int(s.get("turn", -1) or -1) == turn]
+            return self._history_result(sp_title, t("impact.this_turn_sub"), pool, "random", no_spell)
+        if "spell schools you haven't cast this game" in stext or "spell school you haven't cast this game" in stext:
+            cast = {school_of(s) for s in spells}
+            rows = [{"card_id": "", "name": t("impact.school_" + sc), "cost": 0, "count": 1, "prob": 0.0}
+                    for sc in self._SCHOOLS if sc not in cast]
+            return {"type": "HISTORY_POOL", "title": t("impact.missing_schools_title"), "subtitle": t("impact.missing_schools_sub"),
+                    "total_count": len(rows), "unique_count": len(rows), "cards": rows, "empty_msg": t("impact.no_missing_schools")}
+
+        # --- Friendly minions that died -------------------------------------------
+        m = re.search(r"\b(discover|add|get|shuffle)\b[^.]*?\b(?:(\d+|a|an|five|three|two) )?(?:random )?(?:copies of )?(?:\d+ random )?(friendly )?(deathrattle )?minions? that died this (game|turn)", stext)
+        if m and "summon" not in stext.split(m.group(1))[0]:
+            pool = [d for d in dead if (not m.group(4) or d.get("has_deathrattle"))]
+            if m.group(5) == "turn":
+                pool = [d for d in pool if int(d.get("turn", -1) or -1) == turn]
+            mode = "discover" if m.group(1) == "discover" else ("all" if "copies of all" in stext else "random")
+            picks = 5 if "5 random" in stext else 1
+            title = t("impact.deathrattle_title") if m.group(4) else t("impact.all_dead_title")
+            return self._history_result(title, t("impact.all_dead_sub"), pool, mode, no_dead, picks)
+        if "last friendly deathrattle minion that died" in stext:  # Monstrous Parrot
+            return self._history_result(t("impact.deathrattle_title"), t("impact.last_sub"),
+                                        [d for d in dead if d.get("has_deathrattle")], "last", no_dead)
+        m = re.search(r"summon your (\w+?)s? that died this turn", stext)
+        if m:  # Revenge of the Wild
+            race = m.group(1).upper()
+            pool = [d for d in dead if int(d.get("turn", -1) or -1) == turn and race in (d.get("races") or [])]
+            return self._history_result(t("impact.all_dead_title"), t("impact.this_turn_sub"), pool, "all", no_dead)
+
+        # --- Cards you've played this game -----------------------------------------
+        if "you've played this game" in stext or "you played this game" in stext or "you've played between" in stext:
+            pool = None
+            if "1-cost minion you've played" in stext:  # Confront the Tol'vir
+                pool = [p for p in played if p.get("type") == "MINION" and int(p.get("cost", 0) or 0) == 1]
+            elif "demon you played this game that didn't start in your deck" in stext:  # Archimonde
+                pool = [p for p in played if "DEMON" in (p.get("races") or []) and not p.get("started_in_deck")]
+            elif "minion you've played this game that did not start in your deck" in stext:  # Ra-den
+                pool = [p for p in not_self(played) if p.get("type") == "MINION" and not p.get("started_in_deck")]
+            elif "battlecries from cards you played" in stext:  # Shudderwock
+                pool = [p for p in not_self(played) if "battlecry" in (p.get("mechanics") or [])]
+            elif "draenei you played this game" in stext:  # Velen
+                pool = [p for p in not_self(played) if "DRAENEI" in (p.get("races") or [])]
+            elif "1-attack or 1-health minion you've played" in stext:  # Joymancer Jepetto
+                pool = [p for p in played if p.get("type") == "MINION" and (p.get("attack") == 1 or p.get("health") == 1)]
+            elif "deathrattle card you've played" in stext:  # Return Policy
+                pool = [p for p in played if p.get("has_deathrattle")]
+            elif "from other classes you've played" in stext or "from another class you've played" in stext:  # Contraband Stash, Tess
+                pool = [p for p in not_self(played) if p.get("card_class") not in ("", "NEUTRAL", hero_cls)]
+            if pool is not None:
+                picks = 5 if re.search(r"\b5 cards\b", stext) else 1
+                mode = "discover" if stext.startswith("discover") else ("random" if picks > 1 else "all")
+                return self._history_result(pl_title, t("impact.played_sub"), pool, mode, no_card, picks)
+
+        # --- Cards you discarded this game -----------------------------------------
+        m = re.search(r"(?:(\d+) random )?(?:random )?(cards?|minions?) you discarded this game", stext)
+        if m and "for each" not in stext:  # Cho'gall, Soulwarden, Cruel Dinomancer
+            pool = list(tp.get("cards_discarded") or [])
+            if m.group(2).startswith("minion"):
+                pool = [d for d in pool if d.get("type") == "MINION"]
+            picks = int(m.group(1)) if m.group(1) else 1
+            mode = "all" if "all cards you discarded" in stext else "random"
+            return self._history_result(t("impact.discarded_title"), t("impact.discarded_sub"), pool, mode,
+                                        t("impact.no_discarded"), picks)
+
+        # --- Opponent's played cards (Mixtape) -------------------------------------
+        if "card your opponent played this game" in stext:
+            opp = (gs.get("opponent") or {}).get("played_cards") or []
+            items = [{"card_id": c.get("card_id"), "name": c.get("name"), "cost": c.get("cost", 0)}
+                     for c in opp for _ in range(int(c.get("count", 1) or 1))]
+            return self._history_result(t("impact.opp_played_title"), t("impact.opp_played_sub"), items, ret_mode(), no_card)
+        return None
 
     def _build_pool_result(self, pool_type: str, title: str, subtitle: str, items: List[Dict[str, Any]], empty_msg: str) -> Dict[str, Any]:
         """Ölen minyonları kart kimliğine göre gruplar ve dirilme olasılıklarını hesaplar."""

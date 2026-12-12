@@ -431,6 +431,60 @@ class DeckBottomTests(unittest.TestCase):
         self.assertEqual({c["card_id"]: c["bottom"] for c in gs.to_dict()["player"]["in_deck"]}["B"], 0)
 
 
+class CardsPlayedHistoryTests(unittest.TestCase):
+    def test_started_in_deck_flag(self):
+        from src.engine.game_state import GameState
+        gs = GameState(None)
+        gs.card_db = type("DB", (), {"get_by_id": lambda self, cid: {"name": cid, "cost": 1, "type": "MINION"}})()
+        gs.initial_deck = {"A": 1}
+        gs.record_friendly_card_played(1, "A")
+        gs.record_friendly_card_played(1, "A")              # same entity twice: ignored
+        gs.record_friendly_card_played(2, "A")              # 2nd copy of a 1-copy card: generated
+        gs.record_friendly_card_played(3, "B")              # not in the list
+        gs.record_friendly_card_played(4, "A", created=True)
+        got = [(p["entity_id"], p["started_in_deck"]) for p in gs.to_dict()["player"]["cards_played"]]
+        self.assertEqual(got, [(1, True), (2, False), (3, False), (4, False)])
+
+
+class DiscardTrackingTests(unittest.TestCase):
+    def test_discard_vs_played(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+        cards = {"SP": {"id": "SP", "type": "SPELL", "name": "Soulfire", "cost": 1},
+                 "M1": {"id": "M1", "type": "MINION", "name": "Imp", "cost": 1},
+                 "S2": {"id": "S2", "type": "SPELL", "name": "Bolt", "cost": 1}}
+
+        class _DB:
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        gs.friendly_id, gs.opponent_id = 1, 2
+        parser = PowerParser(gs, _DB())
+        for eid, cid in ((10, "SP"), (11, "M1"), (12, "S2")):
+            parser.entities[eid] = {"zone": "HAND", "card_id": cid, "controller": 1, "name": cards[cid]["name"]}
+        P = "D 10:00:00.0000000 GameState.DebugPrintPower() - "
+        ent = lambda eid, cid, z: f"[entityName={cards[cid]['name']} id={eid} zone={z} zonePos=1 cardId={cid} player=1]"
+        for ln in [
+            "BLOCK_START BlockType=PLAY Entity=" + ent(10, "SP", "HAND") + " EffectCardId=x EffectIndex=0 Target=0 SubOption=-1 ",
+            "    TAG_CHANGE Entity=" + ent(10, "SP", "HAND") + " tag=ZONE value=GRAVEYARD ",
+            "    BLOCK_START BlockType=POWER Entity=" + ent(10, "SP", "GRAVEYARD") + " EffectCardId=x EffectIndex=0 Target=0 SubOption=-1 ",
+            "        TAG_CHANGE Entity=" + ent(11, "M1", "HAND") + " tag=ZONE value=GRAVEYARD ",
+            "    BLOCK_END",
+            "BLOCK_END",
+            "BLOCK_START BlockType=PLAY Entity=" + ent(12, "S2", "HAND") + " EffectCardId=x EffectIndex=0 Target=0 SubOption=-1 ",
+            "    TAG_CHANGE Entity=" + ent(12, "S2", "HAND") + " tag=ZONE value=GRAVEYARD ",
+            "BLOCK_END",
+        ]:
+            parser.parse_line(P + ln)
+        d = gs.to_dict()["player"]
+        self.assertEqual([x["card_id"] for x in d["cards_discarded"]], ["M1"])
+        self.assertEqual([x["card_id"] for x in d["cards_played"]], ["SP", "S2"])  # the discarded Imp is not "played"
+
+
 class CurrentSetCardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -466,6 +520,34 @@ class CurrentSetCardTests(unittest.TestCase):
         self.assertEqual([c["card_id"] for c in r["cards"]], ["CORE_EX1_096"])
         self.assertEqual([c["card_id"] for c in det.detect_impact("BE_993", st)["cards"]], ["BE_223"])
         self.assertIsNone(det.detect_impact("EDR_465", st))  # Ysondre: no resurrect pool
+
+    def test_rewind_shows_cast_spells_with_discover_odds(self):
+        from src.engine.card_impact import CardImpactDetector
+        det = CardImpactDetector(self.db)
+        spells = [{"card_id": c, "name": c, "cost": 1} for c in ("ETC_532", "A", "A", "B", "C", "D")]
+        r = det.detect_impact("ETC_532", {"player": {"spells_cast": spells, "dead_minions": []}})
+        self.assertEqual(r["type"], "SPELLS_CAST")
+        self.assertEqual(sorted(c["card_id"] for c in r["cards"]), ["A", "B", "C", "D"])  # "another": no Rewind
+        self.assertTrue(all(c["prob"] == 75.0 for c in r["cards"]))  # 3 of 4 offered
+        self.assertIsNone(det.detect_impact("GILA_907", {"player": {"spells_cast": spells}}))  # counter, no pool
+
+    def test_game_history_pools(self):
+        from src.engine.card_impact import CardImpactDetector
+        det = CardImpactDetector(self.db)
+        played = [{"card_id": "X1", "name": "X1", "cost": 4, "type": "MINION", "races": ["DEMON"], "started_in_deck": False},
+                  {"card_id": "X2", "name": "X2", "cost": 4, "type": "MINION", "races": ["DEMON"], "started_in_deck": True}]
+        dead = [{"card_id": "D1", "name": "D1", "cost": 2, "has_deathrattle": True}, {"card_id": "D2", "name": "D2", "cost": 2}]
+        st = {"turn": 3, "player": {"cards_played": played, "dead_minions": dead, "spells_cast": []},
+              "opponent": {"played_cards": [{"card_id": "O1", "name": "O1", "cost": 1, "count": 1}]}}
+        ids = lambda cid: [c["card_id"] for c in det.detect_impact(cid, st)["cards"]]
+        self.assertEqual(ids("GDB_128"), ["X1"])         # Archimonde: demons that didn't start in deck
+        self.assertEqual(ids("CORE_ICC_098"), ["D1"])    # Tomb Lurker: deathrattle minions that died
+        self.assertEqual(ids("ETC_074"), ["O1"])         # Mixtape: opponent's played cards
+        self.assertIsNone(det.detect_impact("ETC_074", st, is_friendly=False))
+        st["player"]["cards_discarded"] = [{"card_id": "M1", "name": "M1", "cost": 1, "type": "MINION"},
+                                           {"card_id": "S1", "name": "S1", "cost": 1, "type": "SPELL"}]
+        self.assertEqual(ids("UNG_830"), ["M1"])                 # Cruel Dinomancer: minions only
+        self.assertEqual(sorted(ids("OG_121")), ["M1", "S1"])    # Cho'gall: every discarded card
 
 
 class MetaArchetypeMergeTests(unittest.TestCase):
