@@ -5,7 +5,8 @@
 </p>
 
 <p align="center">
-  <b>Free · No Overwolf · No ads · No account · 15 languages</b>
+  <b>Free · No Overwolf · No ads · No account · 15 languages</b><br/>
+  <a href="https://github.com/berkaymhc/Topstone-Releases/discussions">💬 Community</a>
 </p>
 
 > ### ⬇️ Download v1.4.10 for Windows
@@ -71,13 +72,14 @@ Every Discover / Choose One / Assemble choice gets a score and a label (**Best p
 ## 🔒 Privacy
 Topstone shares **anonymous** match summaries (classes, deck list, win/loss, turn count) to build the community meta. It never sends BattleTags, player names, account IDs or file paths. You can turn it off at any time in Settings or `/stats`. Your history, replays, collection and notes stay on your PC.
 
-## 💬 Feedback & bugs
-Use **Report / Feedback** inside `/stats`, or open an issue in **[Issues](https://github.com/berkaymhc/Topstone-Releases/issues)**.
+## 💬 Community, feedback & bugs
+- 🗨️ **[Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)** — questions, ideas, screenshots (English or Turkish)
+- 🐞 **[Issues](https://github.com/berkaymhc/Topstone-Releases/issues)** — bug reports, or **Report / Feedback** inside `/stats`
 
 ---
 
 ### 🇹🇷 Türkçe
-Topstone ücretsiz, reklamsız ve Overwolf gerektirmeyen bir Hearthstone deste takipçisidir. Tamamen Türkçe arayüzü vardır ve oyunun dili otomatik algılanır. Kartın üzerine gelince o oyunda neler verebileceğini ihtimalleriyle gösterir (Rewind, diriltme havuzları, Discover önerileri). Rakibin destene sakladığı kartları ve destenin altına giden kartları da takip eder. Kurulum için yukarıdaki **Setup** dosyasını indirip çalıştırman yeterli.
+Topstone ücretsiz, reklamsız ve Overwolf gerektirmeyen bir Hearthstone deste takipçisidir. Tamamen Türkçe arayüzü vardır ve oyunun dili otomatik algılanır. Kartın üzerine gelince o oyunda neler verebileceğini ihtimalleriyle gösterir (Rewind, diriltme havuzları, Discover önerileri). Rakibin destene sakladığı kartları ve destenin altına giden kartları da takip eder. Kurulum için yukarıdaki **Setup** dosyasını indirip çalıştırman yeterli. Soru, öneri ve sohbet için: **[Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)**.
 
 ---
 
