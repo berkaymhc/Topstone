@@ -127,6 +127,7 @@ class GameState:
             self.player_tags: Dict[bool, Dict[str, int]] = {True: {}, False: {}}
             self.deck_bottom: Dict[int, str] = {}  # friendly deck entity id -> card id known to be at the bottom
             self._counter_relevance_cache: Dict[Any, Any] = {}
+            self._clear_history_extras()
             self.opponent_played_ids: List[str] = []
             self.opponent_start_of_game_cards: List[Dict[str, Any]] = []
             self.opponent_other_cards: List[Dict[str, Any]] = []
@@ -229,6 +230,7 @@ class GameState:
             self.opponent_hand_cards.clear()
             self.opponent_played_cards.clear()
             self.player_tags = {True: {}, False: {}}
+            self._clear_history_extras()
             self.deck_bottom = {}
             self.opponent_played_ids.clear()
             self.opponent_start_of_game_cards.clear()
@@ -297,6 +299,7 @@ class GameState:
                 self.quests_mgr.quests = self.quests_mgr._load()
             self.opponent_played_cards.clear()
             self.player_tags = {True: {}, False: {}}
+            self._clear_history_extras()
             self.deck_bottom = {}
             self.opponent_played_ids.clear()
             self.opponent_start_of_game_cards.clear()
@@ -305,6 +308,8 @@ class GameState:
             self.opponent_known_dark_gifts.clear()
             self.opponent_hand_cards.clear()
             self.opponent_hand_count = 0
+            self.friendly_excavate_tier = 0
+            self.opponent_excavate_tier = 0
         self.notify()
 
     def reset_for_menu(self):
@@ -339,6 +344,7 @@ class GameState:
                 self.quests_mgr.quests = self.quests_mgr._load()
             self.opponent_played_cards.clear()
             self.player_tags = {True: {}, False: {}}
+            self._clear_history_extras()
             self.deck_bottom = {}
             self.opponent_played_ids.clear()
             self.opponent_start_of_game_cards.clear()
@@ -400,9 +406,27 @@ class GameState:
                 self.opponent_deck_count = 0
         self.notify()
 
+    def _count_other_class_added(self, entity_id: int, card_id: str) -> None:
+        """Count a non-Rogue class card entering our hand, once per entity (lock held by caller)."""
+        if not entity_id or not card_id or int(entity_id) in self._counted_non_rogue_eids:
+            return
+        if self.game_status == "MATCH_OVER":
+            return
+        if self.mulligan_active:
+            # The starting hand is not "added"; remember it so it is never counted afterwards.
+            self._counted_non_rogue_eids.add(int(entity_id))
+            return
+        self._counted_non_rogue_eids.add(int(entity_id))
+        cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+        if cinfo and self._is_non_rogue_class_card(cinfo):
+            side = self.player_tags.setdefault(True, {})
+            side["TOPSTONE_OTHER_CLASS_ADDED"] = int(side.get("TOPSTONE_OTHER_CLASS_ADDED", 0) or 0) + 1
+
     def update_entity_card(self, entity_id: int, card_id: str = "", card_name: str = ""):
         """Kart kimliği veya adı sonradan açığa çıktığında el ve mezarlık listelerini anında günceller."""
         with self.lock:
+            if card_id and any(c.get("entity_id") == entity_id for c in self.player_hand_cards):
+                self._count_other_class_added(entity_id, card_id)
             for c in self.player_hand_cards:
                 if c.get("entity_id") == entity_id:
                     if card_id and not c.get("card_id"):
@@ -504,11 +528,16 @@ class GameState:
 
         return None
 
-    def card_returned_to_deck(self, card_id: str, is_created: bool = False):
+    def card_returned_to_deck(self, card_id: str, is_created: bool = False, entity_id: int = 0,
+                              to_bottom: bool = False):
         """Mulligan sırasında veya Tradeable/Shuffle ile kart desteye geri döndüğünde kalan sayıyı artırır."""
         if not card_id:
             return
         with self.lock:
+            if to_bottom and entity_id and card_id:
+                self.deck_bottom[int(entity_id)] = card_id
+            elif not self.mulligan_active:
+                self.deck_bottom = {}
             matched = self._find_matching_deck_cid(card_id)
             if matched and not is_created:
                 max_count = self.initial_deck.get(matched, 0)
@@ -1327,10 +1356,15 @@ class GameState:
     def update_excavate_tier(self, tier: int, is_friendly: bool = True):
         """Excavate kademesini günceller (1-4)."""
         with self.lock:
+            prev = self.friendly_excavate_tier if is_friendly else self.opponent_excavate_tier
+            new = max(0, min(4, tier))
             if is_friendly:
-                self.friendly_excavate_tier = max(0, min(4, tier))
+                self.friendly_excavate_tier = new
             else:
-                self.opponent_excavate_tier = max(0, min(4, tier))
+                self.opponent_excavate_tier = new
+            if new > 0 and new != prev:
+                side = self.player_tags.setdefault(bool(is_friendly), {})
+                side["TOPSTONE_EXCAVATES"] = int(side.get("TOPSTONE_EXCAVATES", 0) or 0) + 1
         self.notify()
 
     # --- Animal Companion (Hunter) ---
@@ -1377,6 +1411,70 @@ class GameState:
             st["summoned"] = st["summoned"][-6:]
         self.notify()
 
+    def _clear_history_extras(self):
+        """Reset the per-game history used by the extra counters / hover pools."""
+        self._history_seq = 0
+        self.friendly_summoned: List[Dict[str, Any]] = []
+        self._seen_summoned_eids: set = set()
+        self._seen_plague_eids: set = set()
+        self._counted_non_rogue_eids: set = set()
+
+    _NON_ROGUE = frozenset({"DEATHKNIGHT", "DEMONHUNTER", "DRUID", "HUNTER", "MAGE", "PALADIN",
+                            "PRIEST", "SHAMAN", "WARLOCK", "WARRIOR"})
+
+    @staticmethod
+    def _base_cid(card_id: str) -> str:
+        cid = str(card_id or "")
+        for pfx in ("CORE_", "VAN_", "LEG_", "FB_"):
+            if cid.startswith(pfx):
+                return cid[len(pfx):]
+        return cid
+
+    @classmethod
+    def _is_treant(cls, card_id: str, name: str, collectible: bool = False) -> bool:
+        return (name == "Treant" and not collectible) or cls._base_cid(card_id) in ("SCH_612t", "UNG_111t1")
+
+    @classmethod
+    def _is_protoss(cls, card_id: str) -> bool:
+        return cls._base_cid(card_id).startswith("SC_7")
+
+    @classmethod
+    def _is_non_rogue_class_card(cls, cinfo: dict) -> bool:
+        if not cinfo:
+            return False
+        if cinfo.get("classes"):
+            classes = {str(c).upper() for c in cinfo["classes"]}
+            return ("ROGUE" not in classes) and bool(classes & cls._NON_ROGUE)
+        return str(cinfo.get("cardClass") or "").upper() in cls._NON_ROGUE
+
+    def add_player_counter(self, is_friendly: bool, tag: str, delta: int = 1) -> None:
+        with self.lock:
+            side = self.player_tags.setdefault(bool(is_friendly), {})
+            side[tag] = int(side.get(tag, 0) or 0) + int(delta)
+        self.notify()
+
+    def record_friendly_summon(self, entity_id: int, card_id: str) -> None:
+        """A minion entered our board (any way: played, summoned, transformed in)."""
+        with self.lock:
+            if not entity_id or not card_id or int(entity_id) in self._seen_summoned_eids:
+                return
+            self._seen_summoned_eids.add(int(entity_id))
+            info = (self.card_db.get_by_id(card_id) if self.card_db else None) or {}
+            races = [r.upper() for r in (info.get("races") or [])]
+            if info.get("race") and str(info.get("race")).upper() not in races:
+                races.append(str(info.get("race")).upper())
+            self.friendly_summoned.append({
+                "entity_id": int(entity_id), "card_id": card_id,
+                "name": info.get("name", card_id), "races": races,
+                "collectible": bool(info.get("collectible")),
+            })
+        self.notify()
+
+    def forget_friendly_summon(self, entity_id: int) -> None:
+        """A minion left the board for the hand/deck (bounce): it counts as summoned again when it returns."""
+        with self.lock:
+            self._seen_summoned_eids.discard(int(entity_id or 0))
+
     # Player-level counters Hearthstone itself keeps (Power.log player TAG_CHANGEs).
     # key -> (tag, regex on card text that makes the counter worth showing)
     PLAYER_COUNTER_TAGS = {
@@ -1384,12 +1482,105 @@ class GameState:
         # Only cards that scale with the game's total spell count (Arcane Giant, Umbral Owl, Yogg, "cast 5 spells this game").
         # Not "the next spell you cast" (Preparation) nor pools like Rewind (shown on hover), nor per-school/turn counts.
         "spells_cast": ("NUM_SPELLS_PLAYED_THIS_GAME", r"(?:for each|for every|improved by|number of) spells? you'?ve cast this game|\b(?:cast|played) \d+ (?:or more )?spells? this game"),
-        "minions_died": ("NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME", r"minions? (?:that )?died this game|friendly minions? (?:that )?died"),
+        "minions_died": ("NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME", r"(?:friendly )?minions? (?:that |have |has )?died this game"),
         "herald": ("HERALD_COLOSSAL_AMOUNT", r"\bherald"),
-        "armor_gained": ("ARMOR_GAINED_THIS_GAME", r"armor (?:you'?ve )?gained this game|gained armor this game|armor you'?ve gained"),
-        "healed": ("AMOUNT_HEALED_THIS_GAME", r"(?:restored|healed) this game|health restored this game|healing you'?ve done"),
+        "armor_gained": ("ARMOR_GAINED_THIS_GAME", r"armor (?:you'?ve )?gained this game|gained armor this game|armor you'?ve gained|gained \d+ (?:or more )?armor this game"),
+        "healed": ("AMOUNT_HEALED_THIS_GAME", r"(?:restored|healed) this game|health restored this game|healing you'?ve done|restored \d+ (?:or more )?health this game"),
+        # Not Hearthstone tags: Topstone counts these itself (record_attack / derived below) and stores them
+        # in player_tags under its own names so they flow through the same pack.
+        "attacks": ("TOPSTONE_ATTACKS", r"friendly character attacked this game|characters? (?:have |has )?attacked this game"),
+        "hero_attacks": ("TOPSTONE_HERO_ATTACKS", r"hero attacks this game|your hero (?:has )?attacked this game"),
+        "played_created": ("TOPSTONE_PLAYED_CREATED", r"for each card you(?:'?ve)? played this game that didn'?t start in your deck"),
+        "ysondre_deaths": ("TOPSTONE_YSONDRE_DEATHS", r"time ysondre has died"),
+        "paladin_played": ("TOPSTONE_PALADIN_PLAYED", r"for each paladin card you'?ve played this game"),
+        "spell_schools": ("TOPSTONE_SPELL_SCHOOLS", r"spell schools? you(?:'?ve| have) cast this game"),
+        "holy_spells": ("TOPSTONE_HOLY_SPELLS", r"for each holy spells? you'?ve cast this game"),
+        "fel_spells": ("TOPSTONE_FEL_SPELLS", r"for each fel spells? you'?ve cast this game"),
+        "protoss_spells": ("TOPSTONE_PROTOSS_SPELLS", r"protoss spells? you(?:'?ve)? cast this game"),
+        "protoss_discount": ("TOPSTONE_PROTOSS_DISCOUNT", r"your protoss minions cost \(\d+\) less this game"),
+        "libram_discount": ("TOPSTONE_LIBRAM_DISCOUNT", r"reduce the cost of your librams"),
+        "discarded": ("TOPSTONE_DISCARDED", r"(?:for each|if you'?ve discarded a) card(?: you'?ve discarded)? this game"),
+        "hp_damage": ("NUM_HERO_POWER_DAMAGE_THIS_GAME", r"damage with your hero power this game|your hero power dealt \d+ damage this game"),
+        "secrets_played": ("TOPSTONE_SECRETS_PLAYED", r"secrets? you'?ve played this game"),
+        "secrets_triggered": ("TOPSTONE_SECRETS_TRIGGERED", r"secrets? that (?:has |have )?triggered this game"),
+        "other_class_added": ("TOPSTONE_OTHER_CLASS_ADDED", r"non-rogue class cards? added to your hand this game"),
+        "spell_mana": ("TOPSTONE_SPELL_MANA", r"mana you'?ve spent on spells this game"),
+        "cards_drawn": ("TOPSTONE_CARDS_DRAWN", r"for each card you'?ve drawn this game"),
+        "totems_summoned": ("TOPSTONE_TOTEMS", r"totems? you'?ve summoned this game"),
+        "dragons_played": ("TOPSTONE_DRAGONS_PLAYED", r"\bplayed \d+ other dragons this game"),
+        "dragons_summoned": ("TOPSTONE_DRAGONS_SUMMONED", r"dragons? you'?ve summoned this game"),
+        "one_cost_played": ("TOPSTONE_ONE_COST_PLAYED", r"1-cost cards? you'?ve played this game"),
+        "outcast_played": ("TOPSTONE_OUTCAST_PLAYED", r"outcast cards? you'?ve played this game"),
+        "treants_summoned": ("TOPSTONE_TREANTS_SUMMONED", r"treants? you'?ve summoned this game"),
+        "treants_died": ("TOPSTONE_TREANTS_DIED", r"friendly treants? that died this game"),
+        "automatons": ("TOPSTONE_AUTOMATONS", r"astral automatons? you'?ve summoned this game"),
+        "plagues_shuffled": ("TOPSTONE_PLAGUES", r"plagues? shuffled into the enemy deck this game"),
+        "discovered": ("TOPSTONE_DISCOVERED", r"cards? you(?:'?ve)? discovered this game"),
+        "self_damage": ("TOPSTONE_SELF_DAMAGE", r"(?:damage you'?ve taken|taken \d+ damage) on your turns?"),
+        "elwynn_boars": ("TOPSTONE_ELWYNN_BOARS", r"elwynn boars? die"),
+        "excavates": ("TOPSTONE_EXCAVATES", r"excavated (?:twice|\d+ times)"),
     }
+    YSONDRE_IDS = frozenset({"EDR_465", "CORE_EDR_465"})
     PLAYER_COUNTER_TAG_NAMES = frozenset(v[0] for v in PLAYER_COUNTER_TAGS.values())
+
+    def record_attack(self, is_friendly: bool, is_hero: bool) -> None:
+        """One attack declared (ATTACKING=1). Muradin's Last Stand counts every friendly character,
+        Infest the Scullery / Kurtrus only the hero."""
+        with self.lock:
+            side = self.player_tags.setdefault(bool(is_friendly), {})
+            side["TOPSTONE_ATTACKS"] = int(side.get("TOPSTONE_ATTACKS", 0) or 0) + 1
+            if is_hero:
+                side["TOPSTONE_HERO_ATTACKS"] = int(side.get("TOPSTONE_HERO_ATTACKS", 0) or 0) + 1
+        self.notify()
+
+    def _derived_counter_tags(self, is_friendly: bool) -> Dict[str, int]:
+        """Counters computed from Topstone's own game history lists."""
+        out: Dict[str, int] = {}
+        if is_friendly:
+            out["TOPSTONE_PLAYED_CREATED"] = sum(1 for p in self.friendly_cards_played if not p.get("started_in_deck"))
+        dead = self.friendly_dead_minions if is_friendly else self.opponent_dead_minions
+        out["TOPSTONE_YSONDRE_DEATHS"] = sum(1 for m in dead if m.get("card_id") in self.YSONDRE_IDS)
+        if not is_friendly:
+            return out
+        bc = self._base_cid
+        played = self.friendly_cards_played
+        spells = self.friendly_spells_cast
+        ftags = self.player_tags.get(True) or {}
+        out["TOPSTONE_PALADIN_PLAYED"] = sum(
+            1 for p in played if p.get("card_class") == "PALADIN" or "PALADIN" in (p.get("classes") or ()))
+        out["TOPSTONE_SPELL_SCHOOLS"] = len({s["school"] for s in spells if s.get("school")})
+        out["TOPSTONE_HOLY_SPELLS"] = sum(1 for s in spells if s.get("school") == "HOLY")
+        out["TOPSTONE_FEL_SPELLS"] = sum(1 for s in spells if s.get("school") == "FEL")
+        out["TOPSTONE_PROTOSS_SPELLS"] = sum(1 for s in spells if self._is_protoss(s.get("card_id", "")))
+        out["TOPSTONE_PROTOSS_DISCOUNT"] = (
+            2 * sum(1 for p in played if bc(p.get("card_id")) == "SC_754")
+            + sum(1 for m in dead if bc(m.get("card_id")) == "SC_764")
+            + int(ftags.get("TOPSTONE_PROTOSS_CANNON", 0) or 0))
+        lib = {"BT_020": 1, "BT_026": 2, "GDB_721": 1, "GDB_726": 1}
+        out["TOPSTONE_LIBRAM_DISCOUNT"] = (
+            sum(lib.get(bc(p.get("card_id")), 0) for p in played)
+            + sum(1 for m in dead if bc(m.get("card_id")) == "GDB_721")
+            + int(ftags.get("TOPSTONE_LIBRAM_WEAPON_DR", 0) or 0))
+        out["TOPSTONE_DISCARDED"] = len(self.friendly_cards_discarded)
+        out["TOPSTONE_SECRETS_PLAYED"] = sum(1 for p in played if "secret" in (p.get("mechanics") or ()))
+        out["TOPSTONE_TOTEMS"] = sum(
+            1 for m in self.friendly_summoned if "TOTEM" in m.get("races", ()) or "ALL" in m.get("races", ()))
+        out["TOPSTONE_DRAGONS_PLAYED"] = sum(
+            1 for p in played if p.get("type") == "MINION" and bc(p.get("card_id")) != "ONY_005"
+            and ("DRAGON" in (p.get("races") or ()) or "ALL" in (p.get("races") or ())))
+        out["TOPSTONE_DRAGONS_SUMMONED"] = sum(
+            1 for m in self.friendly_summoned if "DRAGON" in m.get("races", ()) or "ALL" in m.get("races", ()))
+        out["TOPSTONE_ONE_COST_PLAYED"] = sum(
+            1 for p in played
+            if (p.get("played_cost") if p.get("played_cost") is not None else p.get("cost", -1)) == 1)
+        out["TOPSTONE_OUTCAST_PLAYED"] = sum(1 for p in played if "outcast" in (p.get("mechanics") or ()))
+        out["TOPSTONE_TREANTS_SUMMONED"] = sum(
+            1 for m in self.friendly_summoned if self._is_treant(m.get("card_id", ""), m.get("name", ""), m.get("collectible", False)))
+        out["TOPSTONE_TREANTS_DIED"] = sum(
+            1 for m in dead if self._is_treant(m.get("card_id", ""), m.get("name", "")))
+        out["TOPSTONE_AUTOMATONS"] = sum(1 for m in self.friendly_summoned if bc(m.get("card_id")) == "TTN_401")
+        out["TOPSTONE_ELWYNN_BOARS"] = sum(1 for m in dead if bc(m.get("card_id")) == "SW_075")
+        return out
 
     def mark_deck_bottom(self, items) -> None:
         """Cards put on the bottom of our deck (Waveshaping: the options not picked)."""
@@ -1415,7 +1606,8 @@ class GameState:
 
     def _player_counter_pack(self, is_friendly: bool) -> Optional[Dict[str, int]]:
         """Values of the player counters whose mechanic appears on a card this side owns."""
-        tags = self.player_tags.get(bool(is_friendly)) or {}
+        tags = dict(self.player_tags.get(bool(is_friendly)) or {})
+        tags.update({k: v for k, v in self._derived_counter_tags(is_friendly).items() if v})
         if not tags or not self.card_db:
             return None
         if is_friendly:
@@ -1431,7 +1623,7 @@ class GameState:
             for cid in ids:
                 info = self.card_db.get_by_id(cid)
                 if info:
-                    texts.append(re.sub(r"<[^>]+>|\[x\]|\$|#", "", str(info.get("text") or "")).replace("\n", " ").lower())
+                    texts.append(re.sub(r"\s+", " ", re.sub(r"<[^>]+>|\[x\]|[$#]", "", str(info.get("text") or "")).replace("\xa0", " ")).strip().lower())
             blob = " | ".join(texts)
             rel = frozenset(k for k, (_tag, rx) in self.PLAYER_COUNTER_TAGS.items() if re.search(rx, blob))
             if len(self._counter_relevance_cache) > 64:
@@ -1535,7 +1727,8 @@ class GameState:
             })
         self.notify()
 
-    def record_friendly_card_played(self, entity_id: int, card_id: str, turn: int = 0, created: Optional[bool] = None):
+    def record_friendly_card_played(self, entity_id: int, card_id: str, turn: int = 0, created: Optional[bool] = None,
+                                    played_cost: Optional[int] = None):
         """Every card the friendly player played this game (Shudderwock / Archimonde / Ra-den / Tess pools)."""
         with self.lock:
             if not card_id or any(p.get("entity_id") == entity_id for p in self.friendly_cards_played):
@@ -1552,11 +1745,15 @@ class GameState:
             if cinfo.get("race") and str(cinfo.get("race")).upper() not in races:
                 races.append(str(cinfo.get("race")).upper())
             text = (cinfo.get("text") or "").lower()
+            self._history_seq += 1
             self.friendly_cards_played.append({
+                "seq": self._history_seq,
+                "classes": [str(c).upper() for c in (cinfo.get("classes") or [])],
                 "entity_id": entity_id,
                 "card_id": card_id,
                 "name": cinfo.get("name", card_id),
                 "cost": cinfo.get("cost", 0),
+                "played_cost": played_cost,
                 "type": cinfo.get("type", ""),
                 "card_class": str(cinfo.get("cardClass") or "").upper(),
                 "races": races,
@@ -1572,10 +1769,13 @@ class GameState:
                     sp["started_in_deck"] = started
                     break
 
-    def record_friendly_spell_cast(self, entity_id: int, card_id: str, turn: int = 0):
+    def record_friendly_spell_cast(self, entity_id: int, card_id: str, turn: int = 0,
+                                   target_friendly: Optional[bool] = None):
         """Dost oyuncu tarafından oynanan büyüleri kaydeder (Rommath/Yogg/Spell havuzu)."""
         with self.lock:
             if not card_id:
+                return
+            if entity_id and any(s.get("entity_id") == entity_id for s in self.friendly_spells_cast):
                 return
             cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
             if not cinfo or cinfo.get("type") != "SPELL":
@@ -1583,7 +1783,10 @@ class GameState:
             name = cinfo.get("name", card_id)
             cost = cinfo.get("cost", 0)
             school = (cinfo.get("spellSchool") or "").upper()
+            self._history_seq += 1
             self.friendly_spells_cast.append({
+                "seq": self._history_seq,
+                "target_friendly": bool(target_friendly),
                 "entity_id": entity_id,
                 "card_id": card_id,
                 "name": name,
@@ -1630,7 +1833,9 @@ class GameState:
                         c["card_id"] = card_id
                     if is_created:
                         c["is_created"] = True
+                    self._count_other_class_added(entity_id, card_id)
                     return
+            self._count_other_class_added(entity_id, card_id)
             self.player_hand_cards.append({
                 "entity_id": entity_id,
                 "card_id": card_id or "",
@@ -1655,6 +1860,7 @@ class GameState:
                     ent_data = entities_dict[eid]
                     if not c.get("card_id") and ent_data.get("card_id"):
                         c["card_id"] = ent_data.get("card_id")
+                        self._count_other_class_added(eid, c["card_id"])
                     if not c.get("name") and ent_data.get("name"):
                         c["name"] = ent_data.get("name")
                     
@@ -1668,10 +1874,10 @@ class GameState:
                     if "COIN" in (cid_curr or "").upper() or ent_data.get("name") == "The Coin":
                         c["name"] = "The Coin"
                         c["is_created"] = True
+                    elif ent_data.get("was_discover") or ent_data.get("is_created"):
+                        c["is_created"] = True
                     elif is_in_deck:
                         c["is_created"] = False
-                    elif ent_data.get("is_created"):
-                        c["is_created"] = True
             
             # 3. El bölgesinde olup listede henüz yer almayan varlıkları ekle
             if entities_dict:
@@ -1700,10 +1906,12 @@ class GameState:
                             name = "The Coin"
                             cid = cid or "GAME_005"
                             is_cr = True
+                        elif ent_data.get("was_discover") or ent_data.get("is_created"):
+                            is_cr = True
                         elif is_in_deck:
                             is_cr = False
                         else:
-                            is_cr = bool(ent_data.get("is_created", False))
+                            is_cr = False
                         surviving.append({
                             "entity_id": eid,
                             "card_id": cid,
@@ -1751,6 +1959,7 @@ class GameState:
                 self.discover_advice.clear()
                 self.opponent_played_cards.clear()
                 self.player_tags = {True: {}, False: {}}
+                self._clear_history_extras()
                 self.deck_bottom = {}
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()
@@ -1814,6 +2023,8 @@ class GameState:
             self.game_mode = "TAVERN_BRAWL"
             self.game_format = "BRAWL"
             self.is_brawl = True
+            self.friendly_excavate_tier = 0
+            self.opponent_excavate_tier = 0
             b_name = brawl_deck_name or "Tavern Brawl"
             self.deck_name = b_name
             self.deck_id = "TAVERN_BRAWL"
@@ -1836,6 +2047,8 @@ class GameState:
             self.deck_id = "BATTLEGROUNDS"
             self.is_brawl = False
             self.is_dynamic_deck = False
+            self.friendly_excavate_tier = 0
+            self.opponent_excavate_tier = 0
             self.initial_deck.clear()
             self.remaining_deck.clear()
             self.deck_created_cards.clear()
@@ -1942,7 +2155,12 @@ class GameState:
                     remaining.append(c)
             self.player_hand_cards = remaining
             self.player_hand = list(self.player_hand_cards)
-            
+            # A card that leaves the hand may be added again later (bounce): allow it to be recounted.
+            try:
+                self._counted_non_rogue_eids.discard(int(entity_id))
+            except (TypeError, ValueError):
+                pass
+
             cid = card_id or (removed.get("card_id", "") if removed else "")
             if cid and new_zone in ("PLAY", "GRAVEYARD", "SECRET") and self._is_trackable_other_card(cid):
                 if not any(oc["entity_id"] == entity_id for oc in self.player_other_cards):
@@ -1967,11 +2185,16 @@ class GameState:
                     })
         self.notify()
 
-    def friendly_card_shuffled_to_deck(self, entity_id: int, card_id: str, is_created: bool = True):
-        """Dışarıdan veya efektlerle desteye kart eklendiğinde (Azalina, Bombs vb.) takip eder."""
-        # A card shuffled in can land below the known bottom cards: they are no longer surely last
-        self.deck_bottom = {}
+    def friendly_card_shuffled_to_deck(self, entity_id: int, card_id: str, is_created: bool = True,
+                                       to_bottom: bool = False):
+        """Dışarıdan veya efektlerle desteye kart eklendiğinde (Azalina, Bombs vb.) takip eder.
+        to_bottom: the source put it on the bottom (Imp Gang Stooge, Meadowstrider) instead of shuffling."""
         with self.lock:
+            if to_bottom and entity_id and card_id:
+                self.deck_bottom[int(entity_id)] = card_id
+            else:
+                # A card shuffled in can land below the known bottom cards: they are no longer surely last
+                self.deck_bottom = {}
             if card_id:
                 self.deck_created_cards[card_id] = self.deck_created_cards.get(card_id, 0) + 1
         self.notify()
@@ -2046,6 +2269,7 @@ class GameState:
                 self.player_graveyard.clear()
                 self.friendly_dead_minions.clear()
                 self.friendly_spells_cast.clear()
+                self._clear_history_extras()
                 self.friendly_cards_played.clear()
                 self.friendly_cards_discarded.clear()
                 self.opponent_dead_minions.clear()
@@ -2066,6 +2290,7 @@ class GameState:
                 self.player_hand_cards.clear()
                 self.opponent_played_cards.clear()
                 self.player_tags = {True: {}, False: {}}
+                self._clear_history_extras()
                 self.deck_bottom = {}
                 self.opponent_played_ids.clear()
                 self.opponent_hand_cards.clear()

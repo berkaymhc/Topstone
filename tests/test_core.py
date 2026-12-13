@@ -242,6 +242,34 @@ class TelemetryFlushTests(unittest.TestCase):
         tm._public_stats_at = time.time()
         self.assertEqual(tm.get_public_stats()["users_total"], 3)
 
+    def test_anonymous_id_persisted_on_first_init(self):
+        from src.engine.telemetry import TelemetryManager
+        d = tempfile.mkdtemp()
+        qf = os.path.join(d, "q.json")
+        cf = os.path.join(d, "c.json")
+        tm1 = TelemetryManager(queue_file=qf, config_path=cf)
+        self.assertTrue(os.path.exists(qf))
+        tm2 = TelemetryManager(queue_file=qf, config_path=cf)
+        self.assertEqual(tm1.get_status()["anonymous_id"], tm2.get_status()["anonymous_id"])
+
+    def test_dev_mode_telemetry_off_by_default(self):
+        from unittest import mock
+        from src.engine.telemetry import TelemetryManager
+        d = tempfile.mkdtemp()
+        qf = os.path.join(d, "q.json")
+        cf = os.path.join(d, "c.json")
+        tm = TelemetryManager(queue_file=qf, config_path=cf)
+        with mock.patch("src.engine.telemetry.is_frozen", return_value=False):
+            self.assertFalse(tm.is_enabled())
+        with mock.patch("src.engine.telemetry.is_frozen", return_value=True):
+            self.assertTrue(tm.is_enabled())
+        tm.set_enabled(True)
+        with mock.patch("src.engine.telemetry.is_frozen", return_value=False):
+            self.assertTrue(tm.is_enabled())
+        tm.set_enabled(False)
+        with mock.patch("src.engine.telemetry.is_frozen", return_value=True):
+            self.assertFalse(tm.is_enabled())
+
 
 class InspectorTests(unittest.TestCase):
     class _FakeState:
@@ -943,6 +971,950 @@ class RedditMonitorTests(unittest.TestCase):
         md = rm.build_report([{"post": post, "new_comments": flat}], [], 0)
         self.assertIn("Bug reports", md)
         self.assertIn("u/u2", md)
+
+
+class StandardCounterTests(unittest.TestCase):
+    """Counters added from the Standard coverage report (Muradin, Infest the Scullery, Techysaurus,
+    Aessina, Ysondre) and created cards put on the bottom of the deck (Imp Gang Stooge)."""
+    P = "D 10:00:00.0000000 GameState.DebugPrintPower() - "
+    PTL = "D 10:00:00.0000000 PowerTaskList.DebugPrintPower() - "
+    CARDS = {
+        "CATA_568": {"id": "CATA_568", "type": "SPELL", "name": "Muradin's Last Stand", "cost": 6,
+                     "text": "Draw 2 cards. Costs (1) less for each time a friendly character attacked this game."},
+        "JAIL_200": {"id": "JAIL_200", "type": "SPELL", "name": "Infest the Scullery", "cost": 3,
+                     "text": "Summon two random 2-Cost minions. <i>(Improved by your hero attacks this game.)</i>"},
+        "DINO_409": {"id": "DINO_409", "type": "MINION", "name": "Techysaurus", "cost": 8,
+                     "text": "<b>Taunt</b>. Costs (1) less for each card you played this game that didn't start in your deck."},
+        "EDR_430": {"id": "EDR_430", "type": "MINION", "name": "Aessina", "cost": 9,
+                    "text": "<b>Battlecry:</b> If 20 friendly minions have died this game, deal 20 damage."},
+        "EDR_465": {"id": "EDR_465", "type": "MINION", "name": "Ysondre", "cost": 6,
+                    "text": "<b>Taunt</b>. <b>Deathrattle:</b> Summon a random Dragon for each time Ysondre has died this game."},
+        "JAIL_399": {"id": "JAIL_399", "type": "MINION", "name": "Imp Gang Stooge", "cost": 3,
+                     "text": "<b>Taunt</b>. <b>Deathrattle:</b> Put two 8/8 Demons on the bottom of your deck."},
+        "JAIL_399t": {"id": "JAIL_399t", "type": "MINION", "name": "Demon", "cost": 8, "text": ""},
+        "SHUF": {"id": "SHUF", "type": "SPELL", "name": "Shuffler", "cost": 1, "text": "Shuffle a Bomb into your deck."},
+        "BOMB": {"id": "BOMB", "type": "SPELL", "name": "Bomb", "cost": 5, "text": ""},
+        "M1": {"id": "M1", "type": "MINION", "name": "Wisp", "cost": 0, "text": ""},
+    }
+
+    def _make(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+        cards = self.CARDS
+
+        class _DB:
+            cards_by_id = cards
+
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        gs.friendly_id, gs.opponent_id = 1, 2
+        return gs, PowerParser(gs, _DB())
+
+    def test_attacks_counted_once_and_hero_separately(self):
+        gs, parser = self._make()
+        parser.hero_entity_to_player[64] = 1
+        gs.initial_deck = {"CATA_568": 1, "JAIL_200": 1}
+        minion = "[entityName=Wisp id=20 zone=PLAY zonePos=1 cardId=M1 player=1]"
+        hero = "[entityName=Hero id=64 zone=PLAY zonePos=0 cardId=HERO_01 player=1]"
+        enemy = "[entityName=Wisp id=30 zone=PLAY zonePos=1 cardId=M1 player=2]"
+        for pfx in (self.P, self.PTL):  # PowerTaskList repeats every attack: must not double count
+            for e in (minion, hero, enemy):
+                parser.parse_line(pfx + "TAG_CHANGE Entity=" + e + " tag=ATTACKING value=1 ")
+                parser.parse_line(pfx + "TAG_CHANGE Entity=" + e + " tag=ATTACKING value=0 ")
+        pack = gs.to_dict()["player"]["counters"]["pack"]
+        self.assertEqual((pack.get("attacks"), pack.get("hero_attacks")), (2, 1))
+        self.assertEqual(gs.player_tags[False].get("TOPSTONE_ATTACKS"), 1)
+
+    def test_derived_counters_and_aessina(self):
+        gs, _ = self._make()
+        gs.initial_deck = {"DINO_409": 1, "EDR_430": 1, "EDR_465": 1}
+        gs.record_friendly_card_played(1, "DINO_409")
+        gs.record_friendly_card_played(2, "M1", created=True)
+        gs.record_friendly_card_played(3, "M1", created=True)
+        gs.friendly_dead_minions.append({"card_id": "EDR_465"})
+        gs.set_player_tag(True, "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME", 4)
+        pack = gs.to_dict()["player"]["counters"]["pack"]
+        self.assertEqual(pack.get("played_created"), 2)
+        self.assertEqual(pack.get("ysondre_deaths"), 1)
+        self.assertEqual(pack.get("minions_died"), 4)  # Aessina: "20 friendly minions have died"
+
+    def test_put_on_bottom_vs_shuffle(self):
+        gs, parser = self._make()
+        P = self.P
+        stooge = "[entityName=Imp Gang Stooge id=40 zone=GRAVEYARD zonePos=0 cardId=JAIL_399 player=1]"
+        shuf = "[entityName=Shuffler id=41 zone=PLAY zonePos=0 cardId=SHUF player=1]"
+        parser.entities[40] = {"id": 40, "card_id": "JAIL_399", "zone": "GRAVEYARD", "controller": 1}
+        parser.entities[41] = {"id": 41, "card_id": "SHUF", "zone": "PLAY", "controller": 1}
+        gs.turn = 5
+        for ln in [
+            "BLOCK_START BlockType=DEATHS Entity=" + stooge + " EffectCardId=x EffectIndex=0 Target=0 SubOption=-1",
+            "    FULL_ENTITY - Creating ID=90 CardID=JAIL_399t", "        tag=CONTROLLER value=1", "        tag=ZONE value=SETASIDE",
+            "    TAG_CHANGE Entity=[entityName=Demon id=90 zone=SETASIDE zonePos=0 cardId=JAIL_399t player=1] tag=ZONE value=DECK ",
+            "BLOCK_END",
+        ]:
+            parser.parse_line(P + ln)
+        self.assertEqual(gs.deck_bottom, {90: "JAIL_399t"})
+        for ln in [
+            "BLOCK_START BlockType=POWER Entity=" + shuf + " EffectCardId=x EffectIndex=0 Target=0 SubOption=-1",
+            "    FULL_ENTITY - Creating ID=91 CardID=BOMB", "        tag=CONTROLLER value=1", "        tag=ZONE value=SETASIDE",
+            "    TAG_CHANGE Entity=[entityName=Bomb id=91 zone=SETASIDE zonePos=0 cardId=BOMB player=1] tag=ZONE value=DECK ",
+            "BLOCK_END",
+        ]:
+            parser.parse_line(P + ln)
+        self.assertEqual(gs.deck_bottom, {})  # a shuffle can land below it: no longer surely last
+        self.assertEqual(gs.deck_created_cards, {"JAIL_399t": 1, "BOMB": 1})
+
+
+class CoverageReportTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        import coverage_report as cr
+        self.cr = cr
+
+    def test_relevance_and_kind(self):
+        cr = self.cr
+        t = cr.clean_text("Discover a copy of another spell you've cast this game.")
+        self.assertEqual(cr.relevant_mechanics(t), ["spells cast"])
+        self.assertEqual(cr.classify_kind(t), "POOL")
+        t = cr.clean_text("Costs (1) less for each friendly minion that died this game.")
+        self.assertIn("minions died", cr.relevant_mechanics(t))
+        self.assertEqual(cr.classify_kind(t), "COUNTER")
+        self.assertEqual(cr.relevant_mechanics(cr.clean_text("<b>Taunt</b>. Deal 3 damage.")), [])
+
+    def test_id_in_source(self):
+        cr = self.cr
+        lits = {"TIME_005", "BE_153"}
+        self.assertTrue(cr.id_in_source("TIME_005t1", lits))
+        self.assertTrue(cr.id_in_source("CORE_BE_153", lits))
+        self.assertFalse(cr.id_in_source("TIME_0050", lits))
+        self.assertFalse(cr.id_in_source("TIME_006", lits))
+
+
+class WildCounterTests(unittest.TestCase):
+    CARDS = {
+        "TR": {"id": "TR", "type": "MINION", "name": "Treant", "races": ["ALL"], "collectible": False},
+        "SP": {"id": "SP", "type": "SPELL", "name": "Smite", "spellSchool": "HOLY", "cost": 1},
+        "HERO_01": {"id": "HERO_01", "type": "HERO", "name": "Hero"},
+        "FIRE": {"id": "FIRE", "type": "SPELL", "name": "Fireball", "cardClass": "MAGE", "cost": 4},
+    }
+    P = "D 10:00:00.0000000 GameState.DebugPrintPower() - "
+
+    def _make(self):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+        cards = self.CARDS
+
+        class _DB:
+            def get_by_id(self, cid):
+                return cards.get(cid)
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        gs.friendly_id, gs.opponent_id = 1, 2
+        return gs, PowerParser(gs, _DB())
+
+    def test_summons_treants_and_excavate_once(self):
+        gs, parser = self._make()
+        gs.card_db = parser.card_db
+        for ln in ["FULL_ENTITY - Creating ID=60 CardID=TR",
+                   "        tag=CONTROLLER value=1", "        tag=ZONE value=PLAY"]:
+            parser.parse_line(self.P + ln)
+        for ln in ["FULL_ENTITY - Creating ID=60 CardID=TR", "        tag=ZONE value=PLAY"]:
+            parser.parse_line(self.P + ln)
+        self.assertEqual(len(gs.friendly_summoned), 1)
+        self.assertEqual(gs._derived_counter_tags(True)["TOPSTONE_TREANTS_SUMMONED"], 1)
+        self.assertEqual(gs._derived_counter_tags(True)["TOPSTONE_TOTEMS"], 1)
+        # the friendly player entity line (a GameEntity line is never ours)
+        parser.friendly_tag = "Me#1234"
+        tag = "TAG_CHANGE Entity=Me#1234 tag=CURRENT_EXCAVATE_TIER value=3"
+        gs.update_excavate_tier(1, True)
+        gs.update_excavate_tier(1, True)
+        gs.update_excavate_tier(2, True)
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_EXCAVATES"], 2)
+        parser.parse_line("D 10:00:00.0 PowerTaskList.DebugPrintPower() - " + tag)  # PTL repeats GS: ignored
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_EXCAVATES"], 2)
+        parser.parse_line(self.P + tag)
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_EXCAVATES"], 3)
+
+    def test_spell_history_and_bottom_return(self):
+        gs, _ = self._make()
+        gs.record_friendly_spell_cast(5, "SP", turn=2, target_friendly=True)
+        gs.record_friendly_spell_cast(5, "SP", turn=2, target_friendly=True)  # same entity: deduped
+        gs.record_friendly_spell_cast(6, "SP", turn=3)
+        self.assertEqual([s["target_friendly"] for s in gs.friendly_spells_cast], [True, False])
+        self.assertEqual(gs.friendly_spells_cast[1]["seq"], 2)
+        d = gs._derived_counter_tags(True)
+        self.assertEqual((d["TOPSTONE_HOLY_SPELLS"], d["TOPSTONE_SPELL_SCHOOLS"]), (2, 1))
+        gs.card_returned_to_deck("SP", entity_id=9, to_bottom=True)
+        self.assertEqual(gs.deck_bottom, {9: "SP"})
+        gs.add_player_counter(True, "TOPSTONE_SELF_DAMAGE", 3)
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SELF_DAMAGE"], 3)
+
+    def test_other_class_added_counts_once(self):
+        gs, _ = self._make()
+        gs.friendly_card_added_to_hand(70, "FIRE")
+        gs.update_entity_card(70, "FIRE")
+        gs.friendly_card_added_to_hand(70, "FIRE")
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_OTHER_CLASS_ADDED"], 1)
+
+
+# ---------------------------------------------------------------------------------------------
+# Review-fix regression tests: Power.log counters (GS/PTL interleaving, reset blocks, hover pools)
+# ---------------------------------------------------------------------------------------------
+_REVIEW_CARDS = {
+    "M1": {"id": "M1", "type": "MINION", "name": "Wisp", "cost": 1, "attack": 1, "health": 1, "text": ""},
+    "M2": {"id": "M2", "type": "MINION", "name": "Enemy Wisp", "cost": 1, "attack": 1, "health": 1, "text": ""},
+    "HERO_01": {"id": "HERO_01", "type": "HERO", "name": "Hero"},
+    "LOC": {"id": "LOC", "type": "LOCATION", "name": "Place", "cost": 1},
+    "HP": {"id": "HP", "type": "HERO_POWER", "name": "Power", "cost": 2},
+    "FIRE": {"id": "FIRE", "type": "SPELL", "name": "Fireball", "cardClass": "MAGE", "cost": 4},
+    "DISC": {"id": "DISC", "type": "MINION", "name": "Discoverer", "cost": 2, "mechanics": ["DISCOVER"],
+             "text": "<b>Battlecry:</b> <b>Discover</b> a card."},
+    "CHOOSE": {"id": "CHOOSE", "type": "MINION", "name": "Chooser", "cost": 2, "mechanics": ["CHOOSE_ONE"],
+               "text": "<b>Choose One -</b> Draw a card; or gain 2 Armor."},
+    "SC_753": {"id": "SC_753", "type": "SPELL", "name": "Photon Cannon", "cost": 2,
+               "text": "Deal $3 damage.\nIf this kills a minion, your Protoss minions cost (1) less this game."},
+    "SC_754": {"id": "SC_754", "type": "HERO", "name": "Artanis", "cost": 7, "cardClass": "NEUTRAL",
+               "text": "[x]<b>Battlecry:</b> Summon two\n3/4 Zealots with <b>Charge</b>.\nYour Protoss minions cost\n(2) less this game."},
+    "SC_764": {"id": "SC_764", "type": "MINION", "name": "Protoss Dude", "cost": 2, "cardClass": "PRIEST",
+               "text": "<b>Lifesteal</b>. <b>Deathrattle:</b>\nYour Protoss minions cost (1) less this game."},
+    "SC_700": {"id": "SC_700", "type": "SPELL", "name": "Protoss Spell", "cost": 1},
+    "BT_020": {"id": "BT_020", "type": "MINION", "name": "Aldor Attendant", "cost": 1, "cardClass": "PALADIN",
+               "text": "<b>Battlecry:</b> Reduce the Cost\xa0of your Librams by\xa0(1) this game."},
+    "BT_026": {"id": "BT_026", "type": "MINION", "name": "Aldor Truthseeker", "cost": 5, "cardClass": "PALADIN",
+               "text": "<b>Taunt</b>. <b>Battlecry:</b> Reduce the Cost of your Librams by (2) this game."},
+    "GDB_721": {"id": "GDB_721", "type": "MINION", "name": "Libram Dude", "cost": 4, "cardClass": "PALADIN",
+                "text": "<b>Divine Shield</b>. <b>Battlecry and Deathrattle:</b> Reduce the Cost of your Librams by (1) this game."},
+    "GDB_726": {"id": "GDB_726", "type": "WEAPON", "name": "Starslicer", "cost": 3, "cardClass": "PALADIN",
+                "text": "<b>Battlecry and Deathrattle:</b> Reduce the Cost of your Librams by (1)\nthis game."},
+    "BT_334": {"id": "BT_334", "type": "MINION", "name": "Lady Liadrin", "cost": 7, "cardClass": "PALADIN",
+               "text": "[x]<b>Battlecry:</b> Add a copy of\neach spell you cast on\nfriendly characters this\ngame to your hand."},
+    "VAC_519": {"id": "VAC_519", "type": "MINION", "name": "Mistah Vistah", "cost": 5, "cardClass": "DRUID",
+                "text": "[x]<b>Mage Tourist</b>\n<b>Battlecry:</b> In 3 turns, replay\nevery spell you've cast\n\xa0\xa0between now and then."},
+    "TSC_908": {"id": "TSC_908", "type": "MINION", "name": "Sir Finley", "cost": 1, "cardClass": "NEUTRAL",
+                "text": "[x]<b>Battlecry:</b> Swap your\nhand with the bottom of\nyour deck."},
+    "TIME_730": {"id": "TIME_730", "type": "MINION", "name": "Kaldorei Cultivator", "cost": 2, "cardClass": "DRUID",
+                 "mechanics": ["DISCOVER"],
+                 "text": "[x]<b>Battlecry:</b> <b>Discover</b> 2 Beasts.\nPut them on the bottom of\nyour deck with +5/+5."},
+    "BEAST": {"id": "BEAST", "type": "MINION", "name": "Beast", "cost": 3, "text": ""},
+    "WW_387": {"id": "WW_387", "type": "MINION", "name": "Cost Reducer", "cost": 6,
+               "text": "<b>Taunt</b>\nCosts (1) less for each\n1-Cost card you've played this game."},
+    "PAL": {"id": "PAL", "type": "MINION", "name": "Paladin Guy", "cost": 2, "cardClass": "PALADIN"},
+    "DUAL": {"id": "DUAL", "type": "MINION", "name": "Dual Guy", "cost": 2, "cardClass": "NEUTRAL", "classes": ["MAGE", "PALADIN"]},
+    "FELSP": {"id": "FELSP", "type": "SPELL", "name": "Fel Spell", "cost": 1, "spellSchool": "FEL"},
+    "SECRET": {"id": "SECRET", "type": "SPELL", "name": "A Secret", "cost": 1, "mechanics": ["SECRET"]},
+    "OUTC": {"id": "OUTC", "type": "MINION", "name": "Outcaster", "cost": 2, "mechanics": ["OUTCAST"]},
+    "DRAG": {"id": "DRAG", "type": "MINION", "name": "Dragon", "cost": 5, "races": ["DRAGON"]},
+    "ONY_005": {"id": "ONY_005", "type": "MINION", "name": "Onyxia's Pal", "cost": 8, "races": ["DRAGON"]},
+    "ALLMIN": {"id": "ALLMIN", "type": "MINION", "name": "Amalgam", "cost": 3, "races": ["ALL"]},
+    "SCH_612t": {"id": "SCH_612t", "type": "MINION", "name": "Treant", "cost": 1},
+    "TTN_401": {"id": "TTN_401", "type": "MINION", "name": "Astral Automaton", "cost": 1},
+    "SW_075": {"id": "SW_075", "type": "MINION", "name": "Elwynn Boar", "cost": 1},
+    "DISCARDME": {"id": "DISCARDME", "type": "MINION", "name": "Discardable", "cost": 1},
+}
+
+_REVIEW_TEXTS = {  # real card texts (data/cards_all.json) for the counter-regex regressions
+    "BT_427": "Draw a card for each friendly minion that died this turn. <i>(0)</i>",
+    "EX1_190": "<b>Battlecry:</b> Summon all friendly minions that died\xa0this turn.",
+    "SW_065": "[x]<b>Battlecry:</b> <b>Discover</b> a\nspell that didn't start\nin your deck.",
+    "DINO_409": "[x]<b>Taunt</b>. Costs (1) less for\neach card you played this\ngame that didn't start\nin your deck.",
+    "DRG_109": "[x]Costs (1) less for each\ncard you've played this\ngame that didn't start\nin your deck.",
+    "TTN_480": "[x]For each spell school\nyou have cast this game,\nsummon a 4/5 Vortex with\na random <b>Bonus Effect</b>. <i>(0)</i>",
+    "VAC_945": "<b>Battlecry:</b> If you've taken\n8 damage on your turns, summon Ourobos.@\n<i>({0} left!)</i>@\n<i>(Ready!)</i>",
+    "AV_145": "[x]<b>Battlecry:</b> If you have\ngained 15 or more Armor\nthis game, gain +3/+3\nand <b>Charge</b>.@ <i>({0} left!)</i>@ <i>(Ready!)</i>",
+    "DAL_799": "<b>Rush</b>. <b>Battlecry:</b> If you've restored 5 Health this game, summon a copy of this.@ <i>({0} left!)</i>@ <i>(Ready!)</i>",
+    "TRL_545": "[x]<b>Battlecry:</b> If you've restored\n10 Health this game, gain\n+4/+4 and <b>Taunt</b>.@ <i>({0} left!)</i>@ <i>(Ready!)</i>",
+    "EDR_430": "<b>Battlecry:</b> If 20 friendly minions have died this game, deal 20 damage.",
+}
+
+
+class ReviewFixBase(unittest.TestCase):
+    P = "D 10:00:00.0000000 GameState.DebugPrintPower() - "
+    PTL = "D 10:00:00.0000000 PowerTaskList.DebugPrintPower() - "
+    CH = "D 10:00:00.0000000 GameState.DebugPrintEntityChoices() - "
+    SEND = "D 10:00:00.0000000 GameState.SendChoices() - "
+    CHOSEN = "D 10:00:00.0000000 GameState.DebugPrintEntitiesChosen() - "
+    ME = "Me#1234"
+    OPP = "Opp#5678"
+
+    def _make(self, cards=None):
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+        table = dict(_REVIEW_CARDS)
+        table.update(cards or {})
+
+        class _DB:
+            cards_by_id = table
+
+            def get_by_id(self, cid):
+                return table.get(cid)
+
+            def __getattr__(self, name):
+                return lambda *a, **k: None
+
+        gs = GameState(_DB())
+        gs.friendly_id, gs.opponent_id = 1, 2
+        gs.game_status = "IN_GAME"
+        gs.mulligan_active = False
+        gs.turn = 3
+        gs.active_player_id = 1
+        parser = PowerParser(gs, _DB())
+        parser.friendly_tag = self.ME
+        return gs, parser
+
+    @staticmethod
+    def ent(eid, cid, zone="PLAY", plr=1):
+        return f"[entityName={cid} id={eid} zone={zone} zonePos=1 cardId={cid} player={plr}]"
+
+    def feed(self, parser, lines, pfx=None):
+        for ln in lines:
+            parser.parse_line((pfx or self.P) + ln)
+
+    def block(self, btype, entity, target="0", extra=""):
+        return (f"BLOCK_START BlockType={btype} Entity={entity} EffectCardId=x EffectIndex=0 "
+                f"Target={target} SubOption=-1 {extra}")
+
+    def put(self, parser, eid, cid, zone, ctrl=1, ctype=None, **extra):
+        info = _REVIEW_CARDS.get(cid) or {}
+        parser.entities[eid] = dict({"id": eid, "card_id": cid, "zone": zone, "controller": ctrl,
+                                     "card_type": ctype or info.get("type", ""), "name": info.get("name", cid)}, **extra)
+
+
+class SelfDamageTests(ReviewFixBase):
+    def test_gs_ptl_interleaving_and_armor(self):
+        gs, parser = self._make()
+        parser.hero_entity_to_player[64] = 1
+        hero = self.ent(64, "HERO_01")
+
+        def tag(pfx, name, v):
+            parser.parse_line(pfx + f"TAG_CHANGE Entity={hero} tag={name} value={v} ")
+
+        # PowerTaskList lags behind GameState: its stale values must never move ent["damage"] backwards
+        for pfx, v in ((self.P, 5), (self.P, 10), (self.PTL, 5), (self.PTL, 10), (self.P, 12)):
+            tag(pfx, "DAMAGE", v)
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SELF_DAMAGE"], 12)
+        self.assertEqual(parser.entities[64]["damage"], 12)
+
+        # armor absorbed damage counts as damage taken (the first value only initialises the baseline)
+        tag(self.P, "ARMOR", 5)
+        tag(self.P, "ARMOR", 2)
+        tag(self.PTL, "ARMOR", 2)
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SELF_DAMAGE"], 15)
+        tag(self.P, "ARMOR", 8)  # gaining armor is not damage
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SELF_DAMAGE"], 15)
+
+    def test_only_on_our_turn_and_not_in_reset_or_mulligan(self):
+        gs, parser = self._make()
+        parser.hero_entity_to_player[64] = 1
+        hero = self.ent(64, "HERO_01")
+        line = lambda name, v: self.P + f"TAG_CHANGE Entity={hero} tag={name} value={v} "
+        parser.parse_line(line("ARMOR", 6))
+        gs.active_player_id = 2  # opponent's turn: our damage/armor loss is not "on your turn"
+        parser.parse_line(line("DAMAGE", 4))
+        parser.parse_line(line("ARMOR", 1))
+        self.assertEqual(gs.player_tags[True].get("TOPSTONE_SELF_DAMAGE", 0), 0)
+        gs.active_player_id = 1
+        gs.mulligan_active = True
+        parser.parse_line(line("DAMAGE", 6))
+        self.assertEqual(gs.player_tags[True].get("TOPSTONE_SELF_DAMAGE", 0), 0)
+        gs.mulligan_active = False
+        parser.parse_line(self.P + self.block("GAME_RESET", "0"))
+        parser.parse_line(line("DAMAGE", 20))  # the state is only being re-sent
+        parser.parse_line(line("ARMOR", 0))
+        parser.parse_line(self.P + "BLOCK_END")
+        self.assertEqual(gs.player_tags[True].get("TOPSTONE_SELF_DAMAGE", 0), 0)
+        parser.parse_line(line("DAMAGE", 23))
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SELF_DAMAGE"], 3)
+
+    def test_enemy_hero_damage_is_not_ours(self):
+        gs, parser = self._make()
+        parser.hero_entity_to_player[65] = 2
+        parser.parse_line(self.P + f"TAG_CHANGE Entity={self.ent(65, 'HERO_01', plr=2)} tag=DAMAGE value=7 ")
+        self.assertEqual(gs.player_tags[True].get("TOPSTONE_SELF_DAMAGE", 0), 0)
+
+
+class ExcavateTests(ReviewFixBase):
+    def test_gs_ptl_dedup_and_wrap_counts_five(self):
+        gs, parser = self._make()
+        for v in (0, 1, 2, 3, 4, 0, 1):
+            for pfx in (self.P, self.PTL):
+                parser.parse_line(pfx + f"TAG_CHANGE Entity={self.ME} tag=CURRENT_EXCAVATE_TIER value={v}")
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_EXCAVATES"], 5)  # 1,2,3,4 and the new cycle's 1
+        self.assertEqual(gs.friendly_excavate_tier, 1)
+
+    def test_opponent_side_and_reset_block(self):
+        gs, parser = self._make()
+        parser.parse_line(self.P + f"TAG_CHANGE Entity={self.OPP} tag=CURRENT_EXCAVATE_TIER value=2")
+        self.assertEqual(gs.opponent_excavate_tier, 2)
+        self.assertEqual(gs.player_tags[False]["TOPSTONE_EXCAVATES"], 1)
+        self.assertEqual(gs.player_tags.get(True, {}).get("TOPSTONE_EXCAVATES", 0), 0)
+        parser.parse_line(self.P + self.block("GAME_RESET", "0"))
+        parser.parse_line(self.P + f"TAG_CHANGE Entity={self.ME} tag=CURRENT_EXCAVATE_TIER value=3")
+        parser.parse_line(self.P + "BLOCK_END")
+        self.assertEqual(gs.player_tags.get(True, {}).get("TOPSTONE_EXCAVATES", 0), 0)
+
+    def test_tiers_reset_between_games_and_modes(self):
+        gs, _ = self._make()
+        gs.update_excavate_tier(3, True)
+        gs.update_excavate_tier(2, False)
+        gs.reset_deck_on_match_end()
+        self.assertEqual((gs.friendly_excavate_tier, gs.opponent_excavate_tier), (0, 0))
+        gs.update_excavate_tier(3, True)
+        gs.set_brawl_mode()
+        self.assertEqual(gs.friendly_excavate_tier, 0)
+        gs.update_excavate_tier(2, False)
+        gs.set_battlegrounds_mode()
+        self.assertEqual(gs.opponent_excavate_tier, 0)
+        gs.update_excavate_tier(3, True)
+        gs.reset_for_new_game()
+        self.assertEqual(gs.friendly_excavate_tier, 0)
+
+
+class PlagueTests(ReviewFixBase):
+    PL = "TTN_450t"
+
+    def _plagues(self, gs):
+        return gs.player_tags[True].get("TOPSTONE_PLAGUES", 0)
+
+    def test_full_entity_tag_change_and_hide_entity(self):
+        gs, parser = self._make()
+        # FULL_ENTITY: controller first, then zone / zone first, then controller
+        self.feed(parser, ["FULL_ENTITY - Creating ID=80 CardID=" + self.PL,
+                           "        tag=CONTROLLER value=2", "        tag=ZONE value=DECK"])
+        self.assertEqual(self._plagues(gs), 1)
+        self.feed(parser, ["FULL_ENTITY - Creating ID=81 CardID=" + self.PL,
+                           "        tag=ZONE value=DECK", "        tag=CONTROLLER value=2"])
+        self.assertEqual(self._plagues(gs), 2)
+        # TAG_CHANGE: a plague moved into the opponent's deck
+        self.feed(parser, ["TAG_CHANGE Entity=[entityName=Plague id=82 zone=SETASIDE zonePos=0 cardId=" + self.PL
+                           + " player=2] tag=ZONE value=DECK "])
+        self.assertEqual(self._plagues(gs), 3)
+        # HIDE_ENTITY: a card of the opponent's hand goes back into the deck as a plague
+        self.put(parser, 83, self.PL, "HAND", ctrl=2)
+        self.feed(parser, ["HIDE_ENTITY - Entity=" + self.ent(83, self.PL, "HAND", 2) + " tag=ZONE value=DECK"])
+        self.assertEqual(self._plagues(gs), 4)
+        # the same plague again (and the PTL replay) is not counted twice
+        self.feed(parser, ["TAG_CHANGE Entity=[entityName=Plague id=82 zone=DECK zonePos=0 cardId=" + self.PL
+                           + " player=2] tag=ZONE value=DECK "])
+        self.feed(parser, ["FULL_ENTITY - Creating ID=80 CardID=" + self.PL, "        tag=ZONE value=DECK"], self.PTL)
+        self.assertEqual(self._plagues(gs), 4)
+
+    def test_friendly_plagues_are_ignored(self):
+        gs, parser = self._make()
+        self.feed(parser, ["FULL_ENTITY - Creating ID=90 CardID=" + self.PL,
+                           "        tag=CONTROLLER value=1", "        tag=ZONE value=DECK"])
+        self.put(parser, 91, self.PL, "HAND", ctrl=1)
+        self.feed(parser, ["HIDE_ENTITY - Entity=" + self.ent(91, self.PL, "HAND", 1) + " tag=ZONE value=DECK"])
+        self.assertEqual(self._plagues(gs), 0)
+
+
+class SecretsTriggeredTests(ReviewFixBase):
+    def _count(self, gs):
+        return gs.player_tags[True].get("TOPSTONE_SECRETS_TRIGGERED", 0)
+
+    def test_trigger_keyword_secret_gs_only(self):
+        gs, parser = self._make()
+        sec = lambda eid, plr=1: self.ent(eid, "SECRET", "SECRET", plr)
+        self.feed(parser, [self.block("TRIGGER", sec(100), extra="TriggerKeyword=SECRET"), "BLOCK_END"])
+        self.assertEqual(self._count(gs), 1)
+        self.feed(parser, [self.block("TRIGGER", sec(101), extra="TriggerKeyword=SECRET"), "BLOCK_END"], self.PTL)
+        self.assertEqual(self._count(gs), 1)  # PowerTaskList only replays it
+        self.feed(parser, [self.block("TRIGGER", sec(102), extra="TriggerKeyword=DEATHRATTLE"), "BLOCK_END",
+                           self.block("DEATHS", sec(103)), "BLOCK_END",  # a secret that is merely destroyed
+                           self.block("TRIGGER", sec(104, 2), extra="TriggerKeyword=SECRET"), "BLOCK_END"])  # opponent's
+        self.assertEqual(self._count(gs), 1)
+        self.feed(parser, [self.block("TRIGGER", sec(100), extra="TriggerKeyword=SECRET"), "BLOCK_END"])
+        self.assertEqual(self._count(gs), 1)  # same secret entity: once
+
+    def test_create_game_resets(self):
+        gs, parser = self._make()
+        sec = self.ent(100, "SECRET", "SECRET")
+        self.feed(parser, [self.block("TRIGGER", sec, extra="TriggerKeyword=SECRET"), "BLOCK_END"])
+        self.assertEqual(self._count(gs), 1)
+        parser.parse_line("D 10:00:09.0000000 GameState.DebugPrintPower() - CREATE_GAME")
+        self.assertEqual(parser.seen_triggered_secret_eids, set())
+        self.assertEqual(self._count(gs), 0)
+        gs.friendly_id, gs.opponent_id = 1, 2
+        self.feed(parser, [self.block("TRIGGER", sec, extra="TriggerKeyword=SECRET"), "BLOCK_END"])
+        self.assertEqual(self._count(gs), 1)
+
+
+class DiscoveredTests(ReviewFixBase):
+    def _choice(self, parser, cid, source_cid, player=None, kind="GENERAL", opts=((50, "M1"), (51, "M2"))):
+        player = player or self.ME
+        self.feed(parser, [f"id={cid} Player={player} TaskList=7 ChoiceType={kind} CountMin=1 CountMax=1"], self.CH)
+        if source_cid:
+            self.feed(parser, [f"  Source=[entityName=Src id=30 zone=PLAY zonePos=1 cardId={source_cid} player=1]"], self.CH)
+        for i, (eid, c) in enumerate(opts):
+            self.feed(parser, [f"  Entities[{i}]=[entityName={c} id={eid} zone=SETASIDE zonePos=0 cardId={c} player=1]"], self.CH)
+
+    def _count(self, gs):
+        return gs.player_tags[True].get("TOPSTONE_DISCOVERED", 0)
+
+    def test_real_discover_counted_once_across_send_and_chosen(self):
+        gs, parser = self._make()
+        self._choice(parser, 5, "DISC")
+        self.assertTrue(parser.in_discover_choices)
+        self.feed(parser, ["id=5 ChoiceType=GENERAL"], self.SEND)
+        self.feed(parser, ["id=5 Player=" + self.ME + " EntitiesCount=1"], self.CHOSEN)
+        self.assertEqual(self._count(gs), 1)
+        # a second resolution message of the same choice never counts again
+        self.feed(parser, ["id=5 Player=" + self.ME + " EntitiesCount=1"], self.CHOSEN)
+        self.assertEqual(self._count(gs), 1)
+
+    def test_discover_option_flag_without_known_source(self):
+        gs, parser = self._make()
+        self.put(parser, 50, "M1", "SETASIDE", was_discover=True, is_created=True)
+        self._choice(parser, 6, "")
+        self.feed(parser, ["id=6 Player=" + self.ME + " EntitiesCount=1"], self.CHOSEN)
+        self.assertEqual(self._count(gs), 1)
+
+    def test_non_discover_general_choice_is_ignored(self):
+        gs, parser = self._make()
+        self._choice(parser, 7, "CHOOSE")
+        self.feed(parser, ["id=7 ChoiceType=GENERAL"], self.SEND)
+        self.feed(parser, ["id=7 Player=" + self.ME + " EntitiesCount=1"], self.CHOSEN)
+        self.assertEqual(self._count(gs), 0)
+
+    def test_opponent_choice_header_does_not_cancel_ours(self):
+        gs, parser = self._make()
+        self._choice(parser, 9, "DISC")
+        self.feed(parser, [f"id=10 Player={self.OPP} TaskList=3 ChoiceType=GENERAL CountMin=1 CountMax=1"], self.CH)
+        self.assertEqual(parser.current_choice_id, 9)
+        self.assertTrue(parser.in_discover_choices)
+        self.assertEqual(len(parser.current_discover_eids), 2)
+        self.feed(parser, ["id=9 ChoiceType=GENERAL"], self.SEND)
+        self.assertEqual(self._count(gs), 1)
+        # with nothing of ours open, an opponent header just leaves things closed
+        self.feed(parser, [f"id=11 Player={self.OPP} TaskList=3 ChoiceType=GENERAL CountMin=1 CountMax=1"], self.CH)
+        self.assertFalse(parser.in_discover_choices)
+
+
+class ProtossAndLibramTests(ReviewFixBase):
+    def _cast_cannon(self, parser, target, died_eids, eid=110):
+        self.put(parser, eid, "SC_753", "HAND")
+        lines = [self.block("PLAY", self.ent(eid, "SC_753", "HAND"), target=target)]
+        for d in died_eids:
+            lines.append(f"    TAG_CHANGE Entity={self.ent(d, 'M2', 'PLAY', 2)} tag=ZONE value=GRAVEYARD ")
+        lines.append("BLOCK_END")
+        self.feed(parser, lines)
+
+    def _cannon(self, gs):
+        return gs.player_tags[True].get("TOPSTONE_PROTOSS_CANNON", 0)
+
+    def test_photon_cannon_counts_only_its_kill(self):
+        gs, parser = self._make()
+        for eid in (20, 21):
+            self.put(parser, eid, "M2", "PLAY", ctrl=2)
+        self._cast_cannon(parser, self.ent(20, "M2", "PLAY", 2), [20])
+        self.assertEqual(self._cannon(gs), 1)
+        # aimed at the face: a minion dying to some other trigger is not "killed by this"
+        self.put(parser, 65, "HERO_01", "PLAY", ctrl=2)
+        self._cast_cannon(parser, self.ent(65, "HERO_01", "PLAY", 2), [21], eid=111)
+        self.assertEqual(self._cannon(gs), 1)
+
+    def test_photon_cannon_ignored_in_game_reset(self):
+        gs, parser = self._make()
+        self.put(parser, 20, "M2", "PLAY", ctrl=2)
+        self.put(parser, 110, "SC_753", "HAND")
+        self.feed(parser, [self.block("PLAY", self.ent(110, "SC_753", "HAND"), target=self.ent(20, "M2", "PLAY", 2)),
+                           self.block("GAME_RESET", "0"),
+                           f"    TAG_CHANGE Entity={self.ent(20, 'M2', 'PLAY', 2)} tag=ZONE value=GRAVEYARD ",
+                           "BLOCK_END", "BLOCK_END"])
+        self.assertEqual(self._cannon(gs), 0)
+
+    def test_protoss_discount_sum(self):
+        gs, parser = self._make()
+        gs.record_friendly_card_played(1, "SC_754")  # Artanis: (2)
+        gs.record_friendly_minion_died(2, "SC_764")  # deathrattle: (1)
+        self.put(parser, 20, "M2", "PLAY", ctrl=2)
+        self._cast_cannon(parser, self.ent(20, "M2", "PLAY", 2), [20])  # cannon kill: (1)
+        self.assertEqual(gs._derived_counter_tags(True)["TOPSTONE_PROTOSS_DISCOUNT"], 4)
+
+    def test_libram_discount_sum(self):
+        gs, parser = self._make()
+        for eid, cid in enumerate(("BT_020", "BT_026", "GDB_721", "GDB_726"), start=1):
+            gs.record_friendly_card_played(eid, cid)        # 1 + 2 + 1 + 1
+        gs.record_friendly_minion_died(3, "GDB_721")        # deathrattle: +1
+        self.assertEqual(gs._derived_counter_tags(True)["TOPSTONE_LIBRAM_DISCOUNT"], 6)
+        self.put(parser, 120, "GDB_726", "PLAY", ctype="WEAPON")  # Starslicer breaks: deathrattle +1
+        self.feed(parser, [f"TAG_CHANGE Entity={self.ent(120, 'GDB_726', 'PLAY')} tag=ZONE value=GRAVEYARD "])
+        self.assertEqual(gs._derived_counter_tags(True)["TOPSTONE_LIBRAM_DISCOUNT"], 7)
+        # an enemy weapon is not ours
+        self.put(parser, 121, "GDB_726", "PLAY", ctrl=2, ctype="WEAPON")
+        self.feed(parser, [f"TAG_CHANGE Entity={self.ent(121, 'GDB_726', 'PLAY', 2)} tag=ZONE value=GRAVEYARD "])
+        self.assertEqual(gs._derived_counter_tags(True)["TOPSTONE_LIBRAM_DISCOUNT"], 7)
+
+
+class SpellManaAndDrawTests(ReviewFixBase):
+    def _spent(self, v, pfx=None):
+        return (pfx or self.P) + f"TAG_CHANGE Entity={self.ME} tag=NUM_RESOURCES_SPENT_THIS_GAME value={v}"
+
+    def test_spell_mana_only_inside_friendly_spell_play_block(self):
+        gs, parser = self._make()
+        spell = self.ent(130, "FIRE", "HAND")
+        self.feed(parser, [self.block("PLAY", spell)])
+        parser.parse_line(self._spent(4))
+        parser.parse_line(self._spent(4, self.PTL))          # PowerTaskList replay: ignored
+        self.feed(parser, ["BLOCK_END"])
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SPELL_MANA"], 4)
+        self.feed(parser, [self.block("PLAY", self.ent(131, "M1", "HAND"))])  # minion: mana is not spell mana
+        parser.parse_line(self._spent(6))
+        self.feed(parser, ["BLOCK_END", self.block("POWER", self.ent(132, "HP", "PLAY"))])  # hero power
+        parser.parse_line(self._spent(8))
+        self.feed(parser, ["BLOCK_END"])
+        parser.parse_line(self._spent(10))                  # outside any block
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SPELL_MANA"], 4)
+        self.feed(parser, [self.block("PLAY", spell)])
+        parser.parse_line(self._spent(13))
+        self.feed(parser, ["BLOCK_END"])
+        self.assertEqual(gs.player_tags[True]["TOPSTONE_SPELL_MANA"], 7)
+
+    def test_spell_mana_ignored_while_game_resets(self):
+        gs, parser = self._make()
+        # the game re-sends its state inside a GAME_RESET block, replaying a spell play as well
+        self.feed(parser, [self.block("GAME_RESET", "0"), self.block("PLAY", self.ent(130, "FIRE", "HAND"))])
+        parser.parse_line(self._spent(9))
+        self.feed(parser, ["BLOCK_END", "BLOCK_END"])
+        self.assertEqual(gs.player_tags[True].get("TOPSTONE_SPELL_MANA", 0), 0)
+
+    def _drawn(self, v, pfx=None):
+        return (pfx or self.P) + f"TAG_CHANGE Entity={self.ME} tag=NUM_CARDS_DRAWN_THIS_TURN value={v}"
+
+    def _count(self, gs):
+        return gs.player_tags[True].get("TOPSTONE_CARDS_DRAWN", 0)
+
+    def test_cards_drawn_turns_mulligan_and_game_reset(self):
+        gs, parser = self._make()
+        for v in (1, 2):                                      # a two-card turn
+            parser.parse_line(self._drawn(v))
+        parser.parse_line(self._drawn(2, self.PTL))           # PTL replay
+        self.assertEqual(self._count(gs), 2)
+        gs.mulligan_active = True
+        parser.parse_line(self._drawn(3))                     # the opening hand is not "drawn"
+        gs.mulligan_active = False
+        self.assertEqual(self._count(gs), 2)
+        # new turn: the tag is not re-sent as 0 -> the baseline must restart anyway
+        parser.parse_line(self.P + "TAG_CHANGE Entity=GameEntity tag=TURN value=4")
+        parser.parse_line(self._drawn(1))
+        self.assertEqual(self._count(gs), 3)
+        parser.parse_line(self._drawn(0))                     # the game's own reset to 0
+        parser.parse_line(self._drawn(1))
+        self.assertEqual(self._count(gs), 4)
+        # GAME_RESET re-sends old values: not new draws, and the baseline follows them
+        self.feed(parser, [self.block("GAME_RESET", "0")])
+        parser.parse_line(self._drawn(5))
+        self.feed(parser, ["BLOCK_END"])
+        self.assertEqual(self._count(gs), 4)
+        parser.parse_line(self._drawn(6))
+        self.assertEqual(self._count(gs), 5)
+
+
+class HistoryPoolTests(ReviewFixBase):
+    def _impact(self, cid, player):
+        from src.engine.card_impact import CardImpactDetector
+        gs, _ = self._make()
+        return CardImpactDetector(gs.card_db).detect_impact(cid, {"turn": 5, "player": player})
+
+    def test_lady_liadrin_pool(self):
+        spells = [
+            {"card_id": "FIRE", "name": "Fireball", "cost": 4, "target_friendly": True, "seq": 1, "turn": 1},
+            {"card_id": "FELSP", "name": "Fel Spell", "cost": 1, "target_friendly": False, "seq": 2, "turn": 2},
+            {"card_id": "SC_700", "name": "Protoss Spell", "cost": 1, "target_friendly": True, "seq": 3, "turn": 3},
+        ]
+        res = self._impact("BT_334", {"spells_cast": spells})
+        self.assertEqual(res["type"], "HISTORY_POOL")
+        self.assertEqual(sorted(c["card_id"] for c in res["cards"]), ["FIRE", "SC_700"])
+
+    def test_liadrin_target_friendly_hook(self):
+        gs, parser = self._make()
+        cases = [  # (target entity string, expected target_friendly)
+            (self.ent(20, "M1", "PLAY", 1), True),          # friendly minion
+            (self.ent(64, "HERO_01", "PLAY", 1), True),     # friendly hero
+            (self.ent(21, "M2", "PLAY", 2), False),         # enemy minion
+            (self.ent(22, "LOC", "PLAY", 1), False),        # friendly Location
+            (self.ent(23, "M1", "HAND", 1), False),         # card in our hand
+            ("0", False),                                    # untargeted
+        ]
+        for i, (target, expected) in enumerate(cases):
+            eid = 200 + i
+            self.put(parser, eid, "FIRE", "HAND")
+            spell = self.ent(eid, "FIRE", "HAND")
+            self.feed(parser, [self.block("PLAY", spell, target=target),
+                               f"    TAG_CHANGE Entity={spell} tag=ZONE value=GRAVEYARD ", "BLOCK_END"])
+            cast = [s for s in gs.friendly_spells_cast if s["entity_id"] == eid]
+            self.assertEqual(len(cast), 1)
+            self.assertIs(cast[0]["target_friendly"], expected, target)
+
+    def test_mistah_vistah_pool_window(self):
+        from src.engine import card_impact
+        res = self._impact("VAC_519", {"spells_cast": [], "cards_played": []})
+        self.assertEqual(res["empty_msg"], card_impact.t("impact.mistah_not_played"))
+        self.assertEqual(res["cards"], [])
+        played = [{"card_id": "VAC_519", "seq": 5, "turn": 4}]
+        sp = lambda cid, seq, turn: {"card_id": cid, "name": cid, "cost": 1, "seq": seq, "turn": turn}
+        spells = [sp("A", 3, 4),    # cast before Mistah on the same turn
+                  sp("B", 6, 4),    # after it, same turn
+                  sp("C", 7, 9),    # turn 4 + 5: still inside the window
+                  sp("D", 8, 10)]   # turn 4 + 6: Mistah already replayed at the start of that turn
+        res = self._impact("VAC_519", {"spells_cast": spells, "cards_played": played})
+        self.assertEqual(sorted(c["card_id"] for c in res["cards"]), ["B", "C"])
+
+
+class DeckBottomAndCreatedTests(ReviewFixBase):
+    def _in_hand(self, parser, gs, eid, cid="M1", created=False):
+        self.put(parser, eid, cid, "HAND", is_created=created)
+        gs.player_hand_cards.append({"entity_id": eid, "card_id": cid, "is_created": created})
+        return self.ent(eid, cid, "HAND")
+
+    def test_sir_finley_bottom_trade_clears_and_created_copy(self):
+        gs, parser = self._make()
+        gs.initial_deck = {"M1": 2}
+        gs.remaining_deck = {"M1": 1}
+        finley = self.ent(300, "TSC_908", "PLAY")
+        card = self._in_hand(parser, gs, 301)
+        self.feed(parser, [self.block("PLAY", finley), f"    TAG_CHANGE Entity={card} tag=ZONE value=DECK ", "BLOCK_END"])
+        self.assertEqual(gs.deck_bottom, {301: "M1"})
+        self.assertEqual(gs.remaining_deck["M1"], 2)
+        # a normal Tradeable swap afterwards: the shuffle may land under it -> no longer surely last
+        trade = self._in_hand(parser, gs, 302)
+        self.feed(parser, [self.block("TRADE", trade), f"    TAG_CHANGE Entity={trade} tag=ZONE value=DECK ", "BLOCK_END"])
+        self.assertEqual(gs.deck_bottom, {})
+        # an entity that was created (generated copy of a deck card) goes to the created cards
+        gs.remaining_deck = {"M1": 2}
+        copy = self._in_hand(parser, gs, 303, created=True)
+        self.feed(parser, [self.block("TRADE", copy), f"    TAG_CHANGE Entity={copy} tag=ZONE value=DECK ", "BLOCK_END"])
+        self.assertEqual(gs.deck_created_cards, {"M1": 1})
+        self.assertEqual(gs.remaining_deck["M1"], 2)
+
+    def test_created_copy_of_deck_card_keeps_is_created_on_draw(self):
+        gs, parser = self._make()
+        gs.initial_deck = {"M1": 1}
+        self.put(parser, 310, "M1", "DECK", is_created=True)   # a created copy sent to the deck earlier
+        self.put(parser, 311, "M1", "DECK")                    # the real deck card
+        for eid in (310, 311):
+            self.feed(parser, [f"TAG_CHANGE Entity={self.ent(eid, 'M1', 'DECK')} tag=ZONE value=HAND "])
+        flags = {c["entity_id"]: c["is_created"] for c in gs.player_hand_cards}
+        self.assertEqual(flags, {310: True, 311: False})
+        # same decision on the FULL_ENTITY tag-line path
+        self.put(parser, 312, "M1", "DECK", is_created=True)
+        self.feed(parser, ["FULL_ENTITY - Updating " + self.ent(312, "M1", "DECK") + " CardID=M1",
+                           "        tag=CONTROLLER value=1", "        tag=ZONE value=HAND"])
+        self.assertTrue({c["entity_id"]: c["is_created"] for c in gs.player_hand_cards}[312])
+
+    def test_kaldorei_cultivator_bottom_after_choice(self):
+        gs, parser = self._make()
+        gs.initial_deck = {"M1": 1}
+        parser.parse_line(self.CH + f"id=7 Player={self.ME} TaskList=3 ChoiceType=GENERAL CountMin=2 CountMax=2")
+        parser.parse_line(self.CH + "  Source=[entityName=Kaldorei Cultivator id=30 zone=PLAY zonePos=1 cardId=TIME_730 player=1]")
+        parser.parse_line(self.SEND + "id=7 ChoiceType=GENERAL")
+        parser.parse_line(self.CHOSEN + f"id=7 Player={self.ME} EntitiesCount=2")
+        self.assertEqual(parser._last_choice_source_cid, "TIME_730")
+        self.assertEqual(parser.block_source_stack["GS"], [])
+        for eid in (150, 151):
+            self.put(parser, eid, "BEAST", "SETASIDE")
+            self.feed(parser, [f"TAG_CHANGE Entity={self.ent(eid, 'BEAST', 'SETASIDE')} tag=ZONE value=DECK "])
+        self.assertEqual(gs.deck_bottom, {150: "BEAST", 151: "BEAST"})
+        # a later turn forgets the choice source: an unrelated empty-stack move is a shuffle again
+        parser.parse_line(self.P + "TAG_CHANGE Entity=GameEntity tag=TURN value=4")
+        self.assertEqual(parser._last_choice_source_cid, "")
+        self.put(parser, 152, "BEAST", "SETASIDE")
+        self.feed(parser, [f"TAG_CHANGE Entity={self.ent(152, 'BEAST', 'SETASIDE')} tag=ZONE value=DECK "])
+        self.assertNotIn(152, gs.deck_bottom)
+
+    def test_creator_cid_fallback(self):
+        gs, parser = self._make()
+        self.assertTrue(parser._source_puts_on_bottom(self.P + "x", {"creator_cid": "TIME_730"}))
+        self.assertFalse(parser._source_puts_on_bottom(self.P + "x", {"creator_cid": "M1"}))
+        self.assertFalse(parser._source_puts_on_bottom(self.P + "x"))
+
+
+class PlayerCounterRegexTests(unittest.TestCase):
+    @staticmethod
+    def _matches(key, cid):
+        import re
+        from src.engine.game_state import GameState
+        text = _REVIEW_TEXTS[cid]
+        blob = re.sub(r"\s+", " ", re.sub(r"<[^>]+>|\[x\]|[$#]", "", text).replace("\xa0", " ")).strip().lower()
+        return bool(re.search(GameState.PLAYER_COUNTER_TAGS[key][1], blob))
+
+    def test_minions_died_ignores_this_turn_cards(self):
+        for cid in ("BT_427", "EX1_190"):
+            self.assertFalse(self._matches("minions_died", cid), cid)
+        self.assertTrue(self._matches("minions_died", "EDR_430"))
+
+    def test_played_created(self):
+        self.assertFalse(self._matches("played_created", "SW_065"))  # "a spell that didn't start in your deck"
+        for cid in ("DINO_409", "DRG_109"):
+            self.assertTrue(self._matches("played_created", cid), cid)
+
+    def test_newly_matched_cards(self):
+        self.assertTrue(self._matches("spell_schools", "TTN_480"))
+        self.assertTrue(self._matches("self_damage", "VAC_945"))
+        self.assertTrue(self._matches("armor_gained", "AV_145"))
+        for cid in ("DAL_799", "TRL_545"):
+            self.assertTrue(self._matches("healed", cid), cid)
+
+    def test_all_regexes_compile(self):
+        import re
+        from src.engine.game_state import GameState
+        for _tag, rx in GameState.PLAYER_COUNTER_TAGS.values():
+            re.compile(rx)
+
+
+class OtherClassAddedTests(ReviewFixBase):
+    def _count(self, gs):
+        return gs.player_tags.get(True, {}).get("TOPSTONE_OTHER_CLASS_ADDED", 0)
+
+    def test_mulligan_hand_is_not_counted(self):
+        gs, _ = self._make()
+        gs.mulligan_active = True
+        gs.friendly_card_added_to_hand(70, "FIRE")
+        gs.mulligan_active = False
+        gs.update_entity_card(70, "FIRE")                 # revealed later: still the opening hand
+        gs.friendly_card_added_to_hand(70, "FIRE")
+        self.assertEqual(self._count(gs), 0)
+        gs.friendly_card_added_to_hand(71, "FIRE")        # a card added during the game
+        self.assertEqual(self._count(gs), 1)
+
+    def test_bounced_card_is_recounted_once_per_entry(self):
+        gs, _ = self._make()
+        gs.friendly_card_added_to_hand(71, "FIRE")
+        gs.friendly_card_added_to_hand(71, "FIRE")        # same entry again: once
+        self.assertEqual(self._count(gs), 1)
+        gs.friendly_card_removed_from_hand(71, "PLAY", "FIRE")
+        gs.friendly_card_added_to_hand(71, "FIRE")        # back in hand (bounce/return)
+        self.assertEqual(self._count(gs), 2)
+
+    def test_blank_card_id_filled_in_by_hand_sync(self):
+        gs, _ = self._make()
+        gs.friendly_card_added_to_hand(72, "")
+        self.assertEqual(self._count(gs), 0)
+        gs.sync_friendly_hand({72}, {72: {"card_id": "FIRE", "zone_position": 1}})
+        self.assertEqual(self._count(gs), 1)
+        gs.sync_friendly_hand({72}, {72: {"card_id": "FIRE", "zone_position": 1}})
+        self.assertEqual(self._count(gs), 1)
+
+    def test_after_match_nothing_leaks(self):
+        gs, parser = self._make()
+        tag = "NUM_FRIENDLY_MINIONS_THAT_DIED_THIS_GAME"
+        parser.parse_line(self.P + f"TAG_CHANGE Entity={self.ME} tag={tag} value=3")
+        parser.parse_line(self.PTL + f"TAG_CHANGE Entity={self.ME} tag={tag} value=4")  # PTL lags/replays
+        self.assertEqual(gs.player_tags[True][tag], 3)
+        gs.reset_deck_on_match_end()
+        self.assertEqual(gs.game_status, "MATCH_OVER")
+        parser.parse_line(self.PTL + f"TAG_CHANGE Entity={self.ME} tag={tag} value=9")
+        parser.parse_line(self.P + f"TAG_CHANGE Entity={self.ME} tag={tag} value=9")
+        gs.friendly_card_added_to_hand(73, "FIRE")
+        self.assertEqual(gs.player_tags[True].get(tag, 0), 0)
+        self.assertEqual(self._count(gs), 0)
+
+
+class DerivedCounterTests(ReviewFixBase):
+    def _derived(self, gs):
+        return gs._derived_counter_tags(True)
+
+    def test_history_based_counters(self):
+        gs, _ = self._make()
+        play = gs.record_friendly_card_played
+        play(1, "PAL")
+        play(2, "DUAL")                                    # Mage/Paladin dual-class card
+        play(3, "M1")
+        gs.record_friendly_spell_cast(4, "FELSP")
+        gs.record_friendly_spell_cast(5, "SC_700")
+        play(6, "SECRET")
+        play(7, "OUTC")
+        d = self._derived(gs)
+        self.assertEqual(d["TOPSTONE_PALADIN_PLAYED"], 2)
+        self.assertEqual(d["TOPSTONE_FEL_SPELLS"], 1)
+        self.assertEqual(d["TOPSTONE_PROTOSS_SPELLS"], 1)
+        self.assertEqual(d["TOPSTONE_SECRETS_PLAYED"], 1)
+        self.assertEqual(d["TOPSTONE_OUTCAST_PLAYED"], 1)
+
+    def test_dragons_played(self):
+        gs, _ = self._make()
+        for eid, cid in enumerate(("DRAG", "ONY_005", "ALLMIN", "M1", "FIRE"), start=1):
+            gs.record_friendly_card_played(eid, cid)
+        self.assertEqual(self._derived(gs)["TOPSTONE_DRAGONS_PLAYED"], 2)  # Onyxia's own card and non-minions excluded
+
+    def test_discarded(self):
+        gs, _ = self._make()
+        gs.record_friendly_card_discarded(1, "DISCARDME", turn=2)
+        gs.record_friendly_card_discarded(1, "DISCARDME", turn=2)  # same entity: once
+        gs.record_friendly_card_discarded(2, "M1", turn=3)
+        self.assertEqual(self._derived(gs)["TOPSTONE_DISCARDED"], 2)
+
+    def test_one_cost_uses_the_cost_it_was_played_at(self):
+        gs, parser = self._make()
+        gs.record_friendly_card_played(1, "WW_387", played_cost=1)     # base 6, discounted to 1
+        gs.record_friendly_card_played(2, "M1", played_cost=0)         # base 1, played for 0
+        gs.record_friendly_card_played(3, "M1")                        # unknown played cost: base cost 1
+        gs.record_friendly_card_played(4, "BEAST", played_cost=3)
+        self.assertEqual(gs.friendly_cards_played[0]["cost"], 6)
+        self.assertEqual(gs.friendly_cards_played[0]["played_cost"], 1)
+        self.assertEqual(self._derived(gs)["TOPSTONE_ONE_COST_PLAYED"], 2)
+        # the parser passes the entity's current COST
+        self.put(parser, 170, "WW_387", "HAND", cost=1)
+        self.feed(parser, [self.block("PLAY", self.ent(170, "WW_387", "HAND")),
+                           f"    TAG_CHANGE Entity={self.ent(170, 'WW_387', 'HAND')} tag=ZONE value=PLAY ", "BLOCK_END"])
+        row = [p for p in gs.friendly_cards_played if p["entity_id"] == 170][0]
+        self.assertEqual((row["cost"], row["played_cost"]), (6, 1))
+        self.assertEqual(self._derived(gs)["TOPSTONE_ONE_COST_PLAYED"], 3)
+
+    def test_died_and_summoned_counters(self):
+        gs, _ = self._make()
+        gs.friendly_dead_minions.append({"card_id": "SCH_612t", "name": "Treant"})
+        gs.friendly_dead_minions.append({"card_id": "SW_075", "name": "Elwynn Boar"})
+        gs.friendly_dead_minions.append({"card_id": "SW_075", "name": "Elwynn Boar"})
+        gs.record_friendly_summon(10, "TTN_401")
+        gs.record_friendly_summon(11, "TTN_401")
+        gs.record_friendly_summon(11, "TTN_401")           # same entity: once
+        d = self._derived(gs)
+        self.assertEqual((d["TOPSTONE_TREANTS_DIED"], d["TOPSTONE_ELWYNN_BOARS"], d["TOPSTONE_AUTOMATONS"]), (1, 2, 2))
+
+    def test_bounced_minion_is_summoned_again(self):
+        gs, parser = self._make()
+        self.feed(parser, ["FULL_ENTITY - Creating ID=160 CardID=SCH_612t",
+                           "        tag=CONTROLLER value=1", "        tag=ZONE value=PLAY"])
+        self.assertEqual(self._derived(gs)["TOPSTONE_TREANTS_SUMMONED"], 1)
+        minion = lambda zone: self.ent(160, "SCH_612t", zone)
+        self.feed(parser, [f"TAG_CHANGE Entity={minion('PLAY')} tag=ZONE value=HAND "])        # bounced to hand
+        self.feed(parser, [f"TAG_CHANGE Entity={minion('HAND')} tag=ZONE value=PLAY "])        # replayed
+        self.assertEqual(self._derived(gs)["TOPSTONE_TREANTS_SUMMONED"], 2)
+        self.feed(parser, [f"TAG_CHANGE Entity={minion('PLAY')} tag=ZONE value=DECK "])        # shuffled away
+        self.feed(parser, [f"TAG_CHANGE Entity={minion('DECK')} tag=ZONE value=PLAY "])
+        self.assertEqual(self._derived(gs)["TOPSTONE_TREANTS_SUMMONED"], 3)
+        # a minion that merely stays on the board is not counted again
+        self.feed(parser, [f"TAG_CHANGE Entity={minion('PLAY')} tag=ATK value=3 "])
+        self.assertEqual(self._derived(gs)["TOPSTONE_TREANTS_SUMMONED"], 3)
+
+    def test_ptl_show_entity_does_not_readd_cast_opponent_deck_card(self):
+        """Delayed PowerTaskList SHOW_ENTITY(zone=DECK) for a Casts When Drawn card
+        (e.g. Shred of Time) must not re-add it to opponent_deck_known_cards after GS cast it."""
+        gs, parser = self._make()
+        gs.turn = 4
+        shred = "[entityName=Shred of Time id=90 zone=DECK zonePos=0 cardId= player=2]"
+        self.feed(parser, [
+            f"SHOW_ENTITY - Updating Entity={shred} CardID=TIME_025t",
+            f"TAG_CHANGE Entity={shred} tag=ZONE value=HAND ",
+            f"TAG_CHANGE Entity={shred} tag=ZONE value=SETASIDE ",
+            f"HIDE_ENTITY - Entity={shred} tag=ZONE value=SETASIDE",
+        ])
+        self.assertNotIn(90, gs.opponent_deck_known_cards)
+        # Delayed PTL replay still has zone=DECK in Entity=[...]
+        self.feed(parser, [
+            f"SHOW_ENTITY - Updating Entity={shred} CardID=TIME_025t",
+            f"TAG_CHANGE Entity={shred} tag=ZONE value=HAND ",
+            f"TAG_CHANGE Entity={shred} tag=ZONE value=SETASIDE ",
+        ], pfx=self.PTL)
+        self.assertNotIn(90, gs.opponent_deck_known_cards)
 
 
 if __name__ == "__main__":

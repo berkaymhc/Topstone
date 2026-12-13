@@ -72,6 +72,75 @@ class PowerParser:
         self.shatter_groups: Dict[int, set] = {}
         self.pending_shatter_combined_eid: Dict[str, Optional[int]] = {"GS": None, "PTL": None}
         self.mulligan_deck_finalized: bool = False
+        self.seen_triggered_secret_eids: set = set()
+        self._last_resources_spent: int = 0
+        self._last_cards_drawn_turn: int = 0
+        self._last_choice_source_cid: str = ""
+        self._counted_discover_choices: set = set()
+        self._choice_is_general: bool = False
+
+    _PLAGUE_IDS = frozenset({"TTN_450t", "TTN_450t2", "TTN_450t3"})
+
+    def _in_game_reset_block(self) -> bool:
+        return any(b.get("type") == "GAME_RESET" for b in self.block_source_stack.get("GS", []))
+
+    def _is_friendly_hero_entity(self, eid, ent: Dict[str, Any]) -> bool:
+        return (self.hero_entity_to_player.get(eid) == self.state.friendly_id) or (
+            (ent.get("card_type") or "").upper() == "HERO" and ent.get("controller") == self.state.friendly_id
+            and ent.get("zone") == "PLAY")
+
+    def _maybe_record_friendly_summon(self, eid) -> None:
+        """A minion of ours is on the board (GS lines only): feed the summoned-minion history."""
+        if not eid or self._in_game_reset_block():
+            return
+        ent = self.entities.get(eid)
+        if not ent or ent.get("zone") != "PLAY" or ent.get("controller") != self.state.friendly_id:
+            return
+        cid = ent.get("card_id") or ""
+        if not cid:
+            return
+        ctype = (ent.get("card_type") or "").upper()
+        if not ctype and self.card_db:
+            ci = self.card_db.get_by_id(cid)
+            ctype = ((ci or {}).get("type") or "").upper()
+        if ctype == "MINION":
+            self.state.record_friendly_summon(eid, cid)
+
+    def _maybe_record_plague(self, eid) -> None:
+        """A Plague (Titans) entered the opponent's deck (GS lines only)."""
+        if not eid or self._in_game_reset_block():
+            return
+        ent = self.entities.get(eid)
+        if not ent or ent.get("zone") != "DECK" or not self.state.opponent_id:
+            return
+        if ent.get("controller") != self.state.opponent_id:
+            return
+        base = re.sub(r"^(?:CORE_|VAN_)", "", ent.get("card_id") or "")
+        if base not in self._PLAGUE_IDS or eid in self.state._seen_plague_eids:
+            return
+        self.state._seen_plague_eids.add(eid)
+        self.state.add_player_counter(True, "TOPSTONE_PLAGUES", 1)
+
+    def _maybe_count_discover(self, choice_id) -> None:
+        """A friendly GENERAL choice was resolved: count it when it was a real Discover."""
+        if choice_id is None or choice_id in self._counted_discover_choices:
+            return
+        if not getattr(self, "in_discover_choices", False) or not self._choice_is_general:
+            return
+        self._counted_discover_choices.add(choice_id)
+        real = False
+        for e in getattr(self, "current_discover_eids", []) or []:
+            if (self.entities.get(e) or {}).get("was_discover"):
+                real = True
+                break
+        src = self.current_discover_source_cid
+        if not real and src and self.card_db:
+            info = self.card_db.get_by_id(src) or {}
+            mech = [str(m).upper() for m in (info.get("mechanics") or [])]
+            text = re.sub(r"<[^>]+>|\[x\]", "", str(info.get("text") or "")).lower()
+            real = "DISCOVER" in mech or "discover" in text
+        if real:
+            self.state.add_player_counter(True, "TOPSTONE_DISCOVERED", 1)
 
     def _is_real_hero_entity(self, eid: Optional[int], plr: Optional[int], estr: str) -> bool:
         """A HERO card in SETASIDE (copies, Duos teammate hero) is not the player's hero."""
@@ -695,9 +764,39 @@ class PowerParser:
             self.state.friendly_card_shuffled_to_deck(eid, src_cid, is_created=True)
             return
 
+    _PUT_ON_BOTTOM_RX = re.compile(r"\b(?:on|to|with) the bottom of your deck")
+
+    def _text_puts_on_bottom(self, src_cid: str) -> bool:
+        info = self.card_db.get_by_id(src_cid) or {}
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>|\[x\]", "", str(info.get("text") or "")).replace("\xa0", " ")).strip().lower()
+        return bool(self._PUT_ON_BOTTOM_RX.search(text)) and "shuffle" not in text
+
+    def _source_puts_on_bottom(self, line: str, ent: Optional[Dict[str, Any]] = None) -> bool:
+        """The effect that is moving a card into our deck puts it on the bottom (Imp Gang Stooge,
+        Meadowstrider, Kaldorei Cultivator) rather than shuffling it in."""
+        if not self.card_db:
+            return False
+        stream = "GS" if "GameState.DebugPrint" in line else "PTL"
+        stack = self.block_source_stack.get(stream) or []
+        for blk in reversed(stack):
+            src_cid = blk.get("cid") or ""
+            if not src_cid:
+                continue
+            return self._text_puts_on_bottom(src_cid)
+        if not stack:
+            # Right after a resolved choice (DebugPrintEntitiesChosen) the cards move outside any block:
+            # fall back to the source of that choice / the creator of the moved entity (Kaldorei Cultivator).
+            for src_cid in (self._last_choice_source_cid, (ent or {}).get("creator_cid") or ""):
+                if src_cid:
+                    return self._text_puts_on_bottom(src_cid)
+        return False
+
     def _arm_bottom_tracking(self) -> None:
         """Our choice is being resolved: if its source puts the other options on the bottom of the deck,
         remember the options so the picked one can be told apart from the put-back ones."""
+        _src_now = getattr(self, "current_discover_source_cid", "") or ""
+        if _src_now:
+            self._last_choice_source_cid = _src_now
         if getattr(self, "_pending_bottom", None) is not None or not self.card_db:
             return
         eids = list(getattr(self, "current_discover_eids", None) or [])
@@ -856,6 +955,12 @@ class PowerParser:
             self.opponent_weapon_eid = None
             self.recent_friendly_hand_cards.clear()
             self.recent_friendly_summons.clear()
+            self.seen_triggered_secret_eids.clear()
+            self._last_resources_spent = 0
+            self._last_cards_drawn_turn = 0
+            self._last_choice_source_cid = ""
+            self._counted_discover_choices.clear()
+            self._choice_is_general = False
             self.duos_name_pid = {}
             self._friendly_pid_guessed = False
             self.state.clear_discover_choices()
@@ -914,6 +1019,7 @@ class PowerParser:
             if "ChoiceType=TARGET" not in line:
                 m_sc = re.search(r'SendChoices\(\) - id=(\d+)', line)
                 if m_sc and int(m_sc.group(1)) == getattr(self, "current_choice_id", None):
+                    self._maybe_count_discover(int(m_sc.group(1)))
                     self._arm_bottom_tracking()
                 self.in_discover_choices = False
                 self.current_discover_cids.clear()
@@ -1036,14 +1142,37 @@ class PowerParser:
                         if m_bp:
                             b_ctrl = int(m_bp.group(1))
                     self._mark_companion_block(b_info, b_cid, b_eid, b_ctrl)
+                    b_info["ctrl"] = b_ctrl
+                    if b_ctrl == self.state.friendly_id and b_type == "TRIGGER" and "TriggerKeyword=SECRET" in line:
+                        if b_eid and b_eid not in self.seen_triggered_secret_eids:
+                            self.seen_triggered_secret_eids.add(b_eid)
+                            self.state.add_player_counter(True, "TOPSTONE_SECRETS_TRIGGERED", 1)
                     if b_ctrl == self.state.friendly_id:
                         if b_type == "PLAY":
+                            m_ptgt = re.search(r'\bTarget=(?P<tgt>.+?)(?=\s+SubOption=|\s+TriggerKeyword=|$)', line)
+                            if m_ptgt:
+                                b_info["target_eid"] = self._extract_id(m_ptgt.group("tgt")) or 0
                             b_ctype = (self.entities.get(b_eid, {}).get("card_type") or "").upper() if b_eid else ""
                             if not b_ctype and b_cid and self.card_db:
                                 _bi = self.card_db.get_by_id(b_cid)
                                 b_ctype = (_bi.get("type") or "").upper() if _bi else ""
                             if b_ctype == "SPELL":
                                 b_info["secret_test"] = "CAST_SPELL"
+                                m_stgt = re.search(r'\bTarget=(?P<tgt>.+?)(?=\s+SubOption=|\s+TriggerKeyword=|$)', line)
+                                if m_stgt:
+                                    tgt_s = m_stgt.group("tgt")
+                                    t_eid = self._extract_id(tgt_s)
+                                    t_ent = self.entities.get(t_eid, {}) if t_eid else {}
+                                    t_ctrl = t_ent.get("controller") or self._extract_player(tgt_s)
+                                    m_tz = re.search(r'\bzone=(\w+)', tgt_s)
+                                    t_zone = (m_tz.group(1) if m_tz else "") or t_ent.get("zone", "")
+                                    t_cid = self._extract_card_id(tgt_s) or t_ent.get("card_id", "") or ""
+                                    t_ctype = (t_ent.get("card_type") or "").upper()
+                                    if not t_ctype and t_cid and self.card_db:
+                                        t_ctype = ((self.card_db.get_by_id(t_cid) or {}).get("type") or "").upper()
+                                    b_info["target_friendly"] = bool(
+                                        t_ctrl == self.state.friendly_id and t_zone == "PLAY"
+                                        and (t_ctype in ("MINION", "HERO") or (t_eid in self.hero_entity_to_player) or t_cid.startswith("HERO_")))
                             elif b_ctype == "MINION":
                                 b_info["secret_test"] = "PLAY_MINION"
                         elif b_type == "POWER":
@@ -1112,6 +1241,7 @@ class PowerParser:
         if "DebugPrintEntitiesChosen() - id=" in line and getattr(self, "current_choice_id", None) is not None:
             m_ch = re.search(r'\bid=(\d+)\b', line)
             if m_ch and int(m_ch.group(1)) == self.current_choice_id:
+                self._maybe_count_discover(self.current_choice_id)
                 self._arm_bottom_tracking()
                 self.current_choice_id = None
                 self.in_discover_choices = False
@@ -1202,6 +1332,11 @@ class PowerParser:
                     self.in_discover_choices = True
                     self.current_discover_cids.clear()
                     self.current_discover_eids = []
+                    self.current_discover_source_cid = ""
+                    self._choice_is_general = "ChoiceType=GENERAL" in line
+                elif getattr(self, "current_choice_id", None) is not None or getattr(self, "in_discover_choices", False):
+                    # Opponent's choice header while ours is still open: leave our Discover untouched.
+                    pass
                 else:
                     self.in_discover_choices = False
                     self.current_discover_cids.clear()
@@ -1227,6 +1362,7 @@ class PowerParser:
             m_sname = re.search(r'entityName=([^\]]+?)(?:\s+\w+=|\])', line)
             if m_scid:
                 self.current_discover_source_cid = m_scid.group(1)
+                self._last_choice_source_cid = m_scid.group(1)
             if m_sname:
                 self.current_discover_source_name = m_sname.group(1).strip()
 
@@ -1343,6 +1479,11 @@ class PowerParser:
                     try:
                         c_val = int(sval)
                         ent["controller"] = c_val
+                        if "PowerTaskList." not in line:
+                            if ent.get("zone") == "PLAY":
+                                self._maybe_record_friendly_summon(self.current_entity_id)
+                            elif ent.get("zone") == "DECK":
+                                self._maybe_record_plague(self.current_entity_id)
                         if ent.get("zone") == "HAND":
                             if c_val == self.state.friendly_id:
                                 cid_val = ent.get("card_id", "")
@@ -1377,10 +1518,14 @@ class PowerParser:
                     try: ent["health"] = int(sval)
                     except ValueError: pass
                 elif stag == "DAMAGE":
-                    try: ent["damage"] = int(sval)
-                    except ValueError: pass
+                    if "PowerTaskList." not in line:
+                        try: ent["damage"] = int(sval)
+                        except ValueError: pass
                 elif stag == "ARMOR":
-                    try: ent["armor"] = int(sval)
+                    try:
+                        ent["armor"] = int(sval)
+                        if "PowerTaskList." not in line:
+                            ent["gs_armor"] = int(sval)
                     except ValueError: pass
                 elif stag == "EXHAUSTED":
                     ent["exhausted"] = (sval in ("1", 1, True, "True"))
@@ -1436,6 +1581,10 @@ class PowerParser:
                     ent["zone"] = sval
                     ctrl = ent.get("controller") or self.current_player_pid
                     cid_val = ent.get("card_id", "")
+                    if sval == "PLAY" and old_zone != "PLAY":
+                        self._maybe_record_friendly_summon(self.current_entity_id)
+                    elif sval == "DECK" and old_zone != "DECK":
+                        self._maybe_record_plague(self.current_entity_id)
                     if ent.get("card_type") == "WEAPON":
                         if sval == "PLAY":
                             if ctrl == self.state.friendly_id:
@@ -1457,10 +1606,12 @@ class PowerParser:
                             ))
                             if is_coin:
                                 is_created = True
+                            elif ent.get("was_discover") or ent.get("is_created") or old_zone in ("SETASIDE", "GRAVEYARD"):
+                                is_created = True
                             elif is_in_deck:
                                 is_created = False
                             else:
-                                is_created = old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN") or ent.get("is_created", False) or ent.get("was_discover", False)
+                                is_created = old_zone == "UNKNOWN"
                             
                             ent["is_created"] = is_created
                             if cid_val:
@@ -1474,13 +1625,16 @@ class PowerParser:
                             if old_zone == "HAND":
                                 self.state.friendly_card_removed_from_hand(self.current_entity_id, sval, cid_val)
                                 if cid_val:
-                                    self.state.card_returned_to_deck(cid_val)
+                                    self.state.card_returned_to_deck(
+                                        cid_val, is_created=bool(ent.get("is_created")), entity_id=self.current_entity_id,
+                                        to_bottom=(not self.state.mulligan_active and self._source_puts_on_bottom(line, ent)))
                                 self._sync_friendly_hand_now()
                             elif cid_val and self.state.turn > 0 and not self.state.mulligan_active:
                                 cinfo_dk = self.card_db.get_by_id(cid_val) if self.card_db else None
                                 dk_type = ((cinfo_dk.get("type") if cinfo_dk else "") or ent.get("card_type") or "").upper()
                                 if dk_type not in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID"):
-                                    self.state.friendly_card_shuffled_to_deck(self.current_entity_id, cid_val, is_created=True)
+                                    self.state.friendly_card_shuffled_to_deck(self.current_entity_id, cid_val, is_created=True,
+                                                                              to_bottom=self._source_puts_on_bottom(line, ent))
                             self._sync_deck_counts_now()
                         elif old_zone == "HAND" and sval != "HAND":
                             self.state.friendly_card_removed_from_hand(self.current_entity_id, sval, cid_val)
@@ -2017,7 +2171,7 @@ class PowerParser:
                     self._sync_deck_counts_now()
 
             # Rakip kart oynadığında / açığa çıktığında (Opponent)
-            elif plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and self._is_real_playable_card(cid, cinfo):
+            elif plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and self._is_real_playable_card(cid, cinfo) and "PowerTaskList." not in line:
                 if cid in START_OF_GAME_CARD_IDS:
                     if eid:
                         sent = self._get_entity(eid)
@@ -2134,22 +2288,31 @@ class PowerParser:
                 h_ent["zone"] = h_new_zone
 
                 if h_ctrl == self.state.friendly_id:
+                    if h_old_zone == "PLAY" and h_new_zone in ("HAND", "DECK") and not self._in_game_reset_block():
+                        self.state.forget_friendly_summon(h_eid)
                     if h_new_zone == "DECK" and h_old_zone != "DECK":
                         self.seen_friendly_draw_entities.discard(h_eid)
                         if h_old_zone == "HAND":
                             self.state.friendly_card_removed_from_hand(h_eid, "DECK", h_cid)
                             if h_cid:
-                                self.state.card_returned_to_deck(h_cid)
+                                self.state.card_returned_to_deck(
+                                    h_cid, is_created=bool(h_ent.get("is_created")), entity_id=h_eid,
+                                    to_bottom=(not self.state.mulligan_active and self._source_puts_on_bottom(line, h_ent)))
                         elif h_cid and not self.state.mulligan_active:
                             cinfo_h = self.card_db.get_by_id(h_cid) if self.card_db else None
                             htype = ((cinfo_h.get("type") if cinfo_h else "") or h_ent.get("card_type") or "").upper()
                             if htype not in ("ENCHANTMENT", "HERO_POWER", "GAME_MODE_BUTTON", "INVALID"):
-                                self.state.friendly_card_shuffled_to_deck(h_eid, h_cid, is_created=True)
+                                self.state.friendly_card_shuffled_to_deck(h_eid, h_cid, is_created=True,
+                                                                          to_bottom=self._source_puts_on_bottom(line, h_ent))
                     self._sync_friendly_hand_now()
                     self._sync_deck_counts_now()
                 elif h_ctrl == self.state.opponent_id:
-                    if h_new_zone == "DECK" and h_old_zone != "DECK" and h_cid:
-                        self.state.record_opponent_deck_card(h_eid, h_cid, creator_name=h_ent.get("creator_name", ""))
+                    if h_new_zone == "DECK" and h_old_zone != "DECK":
+                        self._maybe_record_plague(h_eid)
+                        if h_cid:
+                            self.state.record_opponent_deck_card(h_eid, h_cid, creator_name=h_ent.get("creator_name", ""))
+                    elif h_old_zone == "DECK" and h_new_zone != "DECK":
+                        self.state.remove_opponent_deck_card(h_eid)
                     self._sync_opponent_hand_now()
                     self._sync_deck_counts_now()
             return
@@ -2229,7 +2392,8 @@ class PowerParser:
                     return
 
             # Counter pack: player-level game counters (Corpses, spells cast, minions died...)
-            if tag in self.state.PLAYER_COUNTER_TAG_NAMES and "[" not in estr and estr != "GameEntity" and not estr.isdigit():
+            if (tag in self.state.PLAYER_COUNTER_TAG_NAMES and "[" not in estr and estr != "GameEntity" and not estr.isdigit()
+                    and "PowerTaskList." not in line and self.state.game_status != "MATCH_OVER"):
                 try:
                     self.state.set_player_tag(is_friendly_player, tag, int(val))
                 except ValueError:
@@ -2265,8 +2429,34 @@ class PowerParser:
                     except ValueError:
                         pass
 
+            # Topstone event counters fed by player-level tags (GameState lines only: PowerTaskList repeats them)
+            if is_friendly_player and "PowerTaskList." not in line:
+                if tag == "NUM_RESOURCES_SPENT_THIS_GAME":
+                    try:
+                        _new_sp = int(val)
+                        _delta_sp = _new_sp - self._last_resources_spent
+                        self._last_resources_spent = _new_sp
+                        if _delta_sp > 0 and not self._in_game_reset_block():
+                            _gs_play = [b for b in (self.block_source_stack.get("GS") or []) if b.get("type") == "PLAY"]
+                            if _gs_play and _gs_play[-1].get("secret_test") == "CAST_SPELL":
+                                self.state.add_player_counter(True, "TOPSTONE_SPELL_MANA", _delta_sp)
+                    except ValueError:
+                        pass
+                elif tag == "NUM_CARDS_DRAWN_THIS_TURN":
+                    try:
+                        _new_dr = int(val)
+                        if _new_dr <= 0:
+                            self._last_cards_drawn_turn = 0
+                        else:
+                            _delta_dr = _new_dr - self._last_cards_drawn_turn
+                            self._last_cards_drawn_turn = _new_dr
+                            if _delta_dr > 0 and not self.state.mulligan_active and not self._in_game_reset_block():
+                                self.state.add_player_counter(True, "TOPSTONE_CARDS_DRAWN", _delta_dr)
+                    except ValueError:
+                        pass
+
             # Özel Mekanik Sayaç Etiketleri (Excavate, C'Thun, Godfrey)
-            if tag in ("2824", "CURRENT_EXCAVATE_TIER"):
+            if tag in ("2824", "CURRENT_EXCAVATE_TIER") and "PowerTaskList." not in line and not self._in_game_reset_block():
                 try:
                     self.state.update_excavate_tier(int(val), is_friendly=is_friendly_player)
                 except ValueError:
@@ -2458,7 +2648,13 @@ class PowerParser:
             # Tur Takibi (Yalnızca maç genel turunu temsil eden GameEntity tag=TURN ile güncellenir)
             elif tag == "TURN" and (estr == "GameEntity" or eid == 1 or not estr):
                 try:
+                    _prev_turn = self.state.turn
                     self.state.turn = int(val)
+                    if self.state.turn != _prev_turn and "PowerTaskList." not in line:
+                        # New turn: NUM_CARDS_DRAWN_THIS_TURN restarts from 0 (the tag may not be re-sent
+                        # after a GAME_RESET), and the last choice source no longer applies.
+                        self._last_cards_drawn_turn = 0
+                        self._last_choice_source_cid = ""
                     if self.state.turn >= 2:
                         self.state.mulligan_active = False
                         if self.state.turn == 2:
@@ -2572,6 +2768,9 @@ class PowerParser:
                     ent["is_created"] = True
 
             # Minyon ve Karakter İstatistikleri
+            elif tag == "COST" and ent and "PowerTaskList." not in line:
+                try: ent["cost"] = int(val)
+                except ValueError: pass
             elif tag == "ATK" and ent:
                 try: ent["atk"] = int(val)
                 except ValueError: pass
@@ -2579,18 +2778,44 @@ class PowerParser:
                 try: ent["health"] = int(val)
                 except ValueError: pass
             elif tag == "ARMOR" and ent:
-                try: ent["armor"] = int(val)
+                try:
+                    new_arm = int(val)
+                    ent["armor"] = new_arm
+                    if "PowerTaskList." not in line:
+                        old_arm = ent.get("gs_armor")
+                        ent["gs_armor"] = new_arm
+                        # Armor that absorbs damage counts as damage taken (Imprisoned Horror, Demon Seed, Vona).
+                        if old_arm is not None and old_arm > new_arm and not self.state.mulligan_active \
+                                and not self._in_game_reset_block() \
+                                and self.state.friendly_id and self.state.active_player_id == self.state.friendly_id \
+                                and self._is_friendly_hero_entity(eid, ent):
+                            self.state.add_player_counter(True, "TOPSTONE_SELF_DAMAGE", old_arm - new_arm)
                 except ValueError: pass
             elif tag == "DAMAGE" and ent:
                 try:
                     new_dmg = int(val)
-                    old_dmg = ent.get("damage", 0)
-                    diff = new_dmg - old_dmg
-                    ent["damage"] = new_dmg
-                    if diff > 0 and self.state.active_player_id == self.state.friendly_id:
-                        if hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
-                            self.state.quests_mgr.on_damage_dealt(diff)
+                    # PowerTaskList replays GameState lines late: it must never move ent["damage"] backwards
+                    # (GS 0->5->10, then PTL 5 would make the next GS/PTL diff count twice).
+                    if "PowerTaskList." not in line:
+                        old_dmg = ent.get("damage", 0)
+                        diff = new_dmg - old_dmg
+                        ent["damage"] = new_dmg
+                        if diff > 0 and not self.state.mulligan_active and not self._in_game_reset_block() \
+                                and self.state.friendly_id and self.state.active_player_id == self.state.friendly_id:
+                            if self._is_friendly_hero_entity(eid, ent):
+                                self.state.add_player_counter(True, "TOPSTONE_SELF_DAMAGE", diff)
+                        if diff > 0 and self.state.active_player_id == self.state.friendly_id:
+                            if hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
+                                self.state.quests_mgr.on_damage_dealt(diff)
                 except ValueError: pass
+            elif tag == "ATTACKING" and ent:
+                # Each attack is printed by GameState and again by PowerTaskList: count it once.
+                if val == "1" and "GameState.DebugPrint" in line:
+                    a_ctrl = ent.get("controller") or self._extract_player(estr)
+                    if a_ctrl and a_ctrl in (self.state.friendly_id, self.state.opponent_id):
+                        a_hero = ((ent.get("card_type") or "").upper() == "HERO" or eid in self.hero_entity_to_player
+                                  or "cardId=HERO_" in estr)
+                        self.state.record_attack(a_ctrl == self.state.friendly_id, bool(a_hero))
             elif tag == "EXHAUSTED" and ent:
                 ent["exhausted"] = (val in ("1", 1, True, "True"))
             elif tag == "TAUNT" and ent:
@@ -2653,6 +2878,32 @@ class PowerParser:
                 ctrl = ent.get("controller") or self._extract_player(estr)
                 cid = ent.get("card_id")
 
+                if old_zone == "PLAY" and val in ("HAND", "DECK") and ent.get("controller") == self.state.friendly_id \
+                        and not self._in_game_reset_block():
+                    self.state.forget_friendly_summon(eid)  # bounced: it counts again when it is re-summoned
+                if val == "PLAY" and old_zone != "PLAY":
+                    self._maybe_record_friendly_summon(eid)
+                elif val == "DECK" and old_zone != "DECK":
+                    self._maybe_record_plague(eid)
+                elif val == "GRAVEYARD" and old_zone == "PLAY" and cid and not self._in_game_reset_block():
+                    _ctype_g = (ent.get("card_type") or "").upper()
+                    if not _ctype_g and self.card_db:
+                        _ctype_g = ((self.card_db.get_by_id(cid) or {}).get("type") or "").upper()
+                    if _ctype_g == "MINION":
+                        # Photon Cannon: "if this kills a minion" -> the targeted minion died inside its PLAY block
+                        for _b in reversed(self.block_source_stack.get("GS") or []):
+                            if (_b.get("type") == "PLAY" and re.sub(r"^(?:CORE_|VAN_)", "", _b.get("cid") or "") == "SC_753"
+                                    and _b.get("ctrl") == self.state.friendly_id):
+                                if _b.get("target_eid") and eid != _b["target_eid"]:
+                                    continue  # collateral death (other trigger), not the cannon's kill
+                                if not _b.get("cannon_counted"):
+                                    _b["cannon_counted"] = True
+                                    self.state.add_player_counter(True, "TOPSTONE_PROTOSS_CANNON", 1)
+                                break
+                    elif _ctype_g == "WEAPON" and ctrl == self.state.friendly_id \
+                            and re.sub(r"^(?:CORE_|VAN_)", "", cid) == "GDB_726":
+                        self.state.add_player_counter(True, "TOPSTONE_LIBRAM_WEAPON_DR", 1)
+
                 # Silah kuşanma veya düşme takibi
                 if ent.get("card_type") == "WEAPON":
                     if val == "PLAY":
@@ -2684,10 +2935,12 @@ class PowerParser:
                         ))
                         if is_coin:
                             is_created = True
+                        elif ent.get("was_discover") or ent.get("is_created") or old_zone in ("SETASIDE", "GRAVEYARD"):
+                            is_created = True
                         elif is_in_deck:
                             is_created = False
                         else:
-                            is_created = old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN") or ent.get("was_discover", False) or ent.get("is_created", False)
+                            is_created = old_zone == "UNKNOWN"
                         ent["is_created"] = is_created
                         if cid:
                             self.state.friendly_card_added_to_hand(eid, cid, is_created)
@@ -2729,8 +2982,14 @@ class PowerParser:
                                     self.state.has_godfrey = True
 
                                 if card_info.get("type") == "SPELL":
-                                    self.state.record_friendly_spell_cast(eid, cid, turn=self.state.turn)
-                                self.state.record_friendly_card_played(eid, cid, turn=self.state.turn, created=ent.get("is_created"))
+                                    _tf = None
+                                    for _b in reversed(self.block_source_stack.get("GS") or []):
+                                        if _b.get("type") == "PLAY" and _b.get("eid") == eid:
+                                            _tf = _b.get("target_friendly")
+                                            break
+                                    self.state.record_friendly_spell_cast(eid, cid, turn=self.state.turn, target_friendly=_tf)
+                                self.state.record_friendly_card_played(eid, cid, turn=self.state.turn, created=ent.get("is_created"),
+                                                                       played_cost=ent.get("cost"))
                                 if hasattr(self.state, "quests_mgr") and self.state.quests_mgr:
                                     self.state.quests_mgr.on_card_played(
                                         card_info.get("name", ""),
@@ -2757,7 +3016,9 @@ class PowerParser:
                             if eid in self.seen_friendly_draw_entities:
                                 self.seen_friendly_draw_entities.remove(eid)
                             if cid:
-                                self.state.card_returned_to_deck(cid)
+                                self.state.card_returned_to_deck(
+                                    cid, is_created=bool(ent.get("is_created")), entity_id=eid,
+                                    to_bottom=(not self.state.mulligan_active and self._source_puts_on_bottom(line, ent)))
                     elif old_zone == "DECK" and val == "GRAVEYARD" and cid:
                         # El doluyken çekilip yakılan (Overdrawn) kart
                         self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
@@ -2798,7 +3059,8 @@ class PowerParser:
                     elif val == "DECK" and old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN", "PLAY"):
                         self.seen_friendly_draw_entities.discard(eid)
                         if cid:
-                            self.state.friendly_card_shuffled_to_deck(eid, cid, is_created=True)
+                            self.state.friendly_card_shuffled_to_deck(eid, cid, is_created=True,
+                                                                      to_bottom=self._source_puts_on_bottom(line, ent))
 
                     # Canlı el ve fiziksel kesin deste senkronizasyonu (Authoritative Hand & Deck Sync)
                     self._sync_friendly_hand_now()

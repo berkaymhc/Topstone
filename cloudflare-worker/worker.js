@@ -522,15 +522,19 @@ async function handlePublicStats(env) {
     return jsonResponse(publicStatsCache.body, 200, { "Cache-Control": `public, max-age=${CFG.PUBLIC_STATS_CACHE_SEC}` });
   }
   const nowSec = Math.floor(nowMs / 1000);
+  const onlineCutoff = nowSec - CFG.ONLINE_WINDOW_SEC;
   try {
+    // Ignore abandoned single-ping ghosts (0 matches, never seen again after first ping —
+    // e.g. pre-1.4.11 installs that didn't persist anonymous_id before the first match).
     const t = await env.DB.prepare(
       `SELECT COUNT(*) AS users_total,
               SUM(last_seen >= ?) AS online_now,
               SUM(last_seen >= ?) AS active_24h,
               SUM(last_seen >= ?) AS active_7d,
               (SELECT COUNT(*) FROM matches) AS matches_total
-       FROM clients`,
-    ).bind(nowSec - CFG.ONLINE_WINDOW_SEC, nowSec - 86400, nowSec - 7 * 86400).first();
+       FROM clients
+       WHERE matches > 0 OR last_seen > first_seen OR last_seen >= ?`,
+    ).bind(onlineCutoff, nowSec - 86400, nowSec - 7 * 86400, onlineCutoff).first();
     const downloads = await getDownloads(env, nowSec);
     const body = {
       users_total: Number(t?.users_total) || 0,
@@ -563,8 +567,9 @@ async function runCleanup(env) {
     env.DB.prepare("DELETE FROM rate WHERE day < ?").bind(daysAgo(nowSec, 2)),
     env.DB.prepare("DELETE FROM counters WHERE day < ?").bind(daysAgo(nowSec, 180)),
     env.DB.prepare("DELETE FROM shared_replays WHERE expires_at < ?").bind(nowSec),
+    env.DB.prepare("DELETE FROM clients WHERE matches = 0 AND last_seen = first_seen AND last_seen < ?").bind(nowSec - 86400),
   ]);
-  const names = ["matches", "deck_daily", "decks", "rate", "counters", "shared_replays"];
+  const names = ["matches", "deck_daily", "decks", "rate", "counters", "shared_replays", "ghost_clients"];
   return Object.fromEntries(names.map((n, i) => [n, res[i]?.meta?.changes ?? 0]));
 }
 
@@ -781,19 +786,21 @@ async function adminStats(env) {
   const d7 = daysAgo(nowSec, 6);
   const d14 = daysAgo(nowSec, 13);
   const d30 = daysAgo(nowSec, 29);
+  const onlineCutoff = nowSec - CFG.ONLINE_WINDOW_SEC;
 
   const [totals, active, perDay, byFmtMode, versions, classes, counters, topDecks] = await db.batch([
     db.prepare(
       `SELECT (SELECT COUNT(*) FROM matches) AS matches,
               (SELECT COUNT(*) FROM matches WHERE day = ?) AS matches_today,
-              (SELECT COUNT(*) FROM clients) AS clients,
+              (SELECT COUNT(*) FROM clients WHERE matches > 0 OR last_seen > first_seen OR last_seen >= ?) AS clients,
               (SELECT COUNT(*) FROM decks) AS decks`,
-    ).bind(today),
+    ).bind(today, onlineCutoff),
     db.prepare(
       `SELECT SUM(last_seen >= ?) AS online, SUM(last_seen >= ?) AS d1, SUM(last_seen >= ?) AS d7,
               SUM(last_seen >= ?) AS d30, SUM(first_seen >= ?) AS new_7d
-       FROM clients`,
-    ).bind(nowSec - CFG.ONLINE_WINDOW_SEC, nowSec - 86400, nowSec - 7 * 86400, nowSec - 30 * 86400, nowSec - 7 * 86400),
+       FROM clients
+       WHERE matches > 0 OR last_seen > first_seen OR last_seen >= ?`,
+    ).bind(onlineCutoff, nowSec - 86400, nowSec - 7 * 86400, nowSec - 30 * 86400, nowSec - 7 * 86400, onlineCutoff),
     db.prepare(
       `SELECT day, COUNT(*) AS matches, COUNT(DISTINCT client_hash) AS clients
        FROM matches WHERE day >= ? GROUP BY day ORDER BY day`,
@@ -803,8 +810,9 @@ async function adminStats(env) {
     ).bind(d30),
     db.prepare(
       `SELECT CASE WHEN app_version = '' THEN '?' ELSE app_version END AS version, COUNT(*) AS clients
-       FROM clients WHERE last_seen >= ? GROUP BY version ORDER BY clients DESC LIMIT 20`,
-    ).bind(nowSec - 30 * 86400),
+       FROM clients WHERE last_seen >= ? AND (matches > 0 OR last_seen > first_seen OR last_seen >= ?)
+       GROUP BY version ORDER BY clients DESC LIMIT 20`,
+    ).bind(nowSec - 30 * 86400, onlineCutoff),
     db.prepare(
       `SELECT hero_class, SUM(games) AS games, SUM(wins) AS wins
        FROM deck_daily WHERE day >= ? GROUP BY hero_class ORDER BY games DESC`,

@@ -8,7 +8,7 @@ import urllib.request
 import uuid
 from typing import Any, Dict, List, Optional
 
-from src.utils.paths import get_config_path, get_writable_data_path
+from src.utils.paths import get_config_path, get_writable_data_path, is_frozen
 from src.utils.updater import APP_VERSION
 from src.utils.atomic_io import atomic_write_json, load_json_safe
 from src.utils.errlog import log_exception
@@ -42,7 +42,7 @@ class TelemetryManager:
         self._public_stats_lock = threading.Lock()
         self._downloads: Optional[int] = None
         self._downloads_at = 0.0
-        os.makedirs(os.path.dirname(self.queue_file), exist_ok=True)
+        os.makedirs(os.path.dirname(os.path.abspath(self.queue_file)), exist_ok=True)
         self._store: Dict[str, Any] = self._load_store()
 
     def _load_config(self) -> Dict[str, Any]:
@@ -52,16 +52,27 @@ class TelemetryManager:
     def _load_store(self) -> Dict[str, Any]:
         d = load_json_safe(self.queue_file, lambda: None, expected_type=dict)
         if isinstance(d, dict):
-            d.setdefault("anonymous_id", uuid.uuid4().hex[:16])
+            dirty = False
+            if not d.get("anonymous_id"):
+                d["anonymous_id"] = uuid.uuid4().hex[:16]
+                dirty = True
             d.setdefault("sent_count", 0)
             d.setdefault("pending", [])
+            if dirty:
+                self._store = d
+                self._save_store()
             return d
-        return {
+        d = {
             "anonymous_id": uuid.uuid4().hex[:16],
             "sent_count": 0,
             "last_sent_at": 0,
             "pending": [],
         }
+        # Persist immediately so the heartbeat (/ping) reuses the same anonymous_id
+        # across restarts even before the user finishes their first match.
+        self._store = d
+        self._save_store()
+        return d
 
     def _save_store(self) -> None:
         try:
@@ -74,7 +85,9 @@ class TelemetryManager:
         tel = cfg.get("telemetry", {})
         if isinstance(tel, dict) and "enabled" in tel:
             return bool(tel.get("enabled"))
-        return True
+        # Packaged builds are opt-out (enabled by default). Dev/source runs and test scripts
+        # default to off so local replays/tests don't register as extra users or send duplicate matches.
+        return is_frozen()
 
     def set_enabled(self, enabled: bool) -> bool:
         from src.utils.config_store import update_config

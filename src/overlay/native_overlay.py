@@ -10,11 +10,11 @@ from typing import Optional, Dict, Any, List, Tuple
 user32 = ctypes.windll.user32
 
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLayout, QLabel, 
     QScrollArea, QFrame, QSizePolicy, QSizeGrip, QComboBox, QPushButton, 
     QToolTip, QDialog, QCheckBox, QSlider, QProgressBar, QMenu, QSystemTrayIcon
 )
-from PySide6.QtCore import Qt, QPoint, QRect, QTimer, QObject, Signal
+from PySide6.QtCore import Qt, QPoint, QRect, QSize, QTimer, QObject, Signal
 from PySide6.QtGui import (
     QAction, QColor, QFont, QPixmap, QPainter, QLinearGradient, QRadialGradient, 
     QBrush, QPen, QCursor, QPainterPath, QIcon, QRegion
@@ -23,6 +23,7 @@ from PySide6.QtGui import (
 from src.cards.image_cache import CardImageManager
 from src.engine.synergy import CardSynergyDetector
 from src.engine.card_impact import CardImpactDetector
+from src.engine.game_state import GameState
 from src.utils.errlog import log_exception
 from src.utils.i18n import BATTLE_NET_LOCALES, load_locale_from_config, set_locale, t
 from src.utils.paths import detect_hearthstone_logs_path, ensure_user_config, get_asset_path, get_read_or_writable_data_path, get_writable_data_path
@@ -740,10 +741,11 @@ class CardImpactPopup(QWidget):
         self.title_lbl = QLabel(t("impact.pool_title"))
         self.title_lbl.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 800; letter-spacing: 0.5px; border: none; background: transparent;")
         self.subtitle_lbl = QLabel(t("impact.died_cards"))
+        self.subtitle_lbl.setWordWrap(True)
         self.subtitle_lbl.setStyleSheet("color: #94a3b8; font-size: 9px; font-weight: 600; border: none; background: transparent;")
         v_title.addWidget(self.title_lbl)
         v_title.addWidget(self.subtitle_lbl)
-        h_box.addLayout(v_title)
+        h_box.addLayout(v_title, 1)
 
         self.count_badge = QLabel("0")
         self.count_badge.setStyleSheet("""
@@ -1591,15 +1593,22 @@ class MinimalCardItem(QFrame):
                 prob_w += 3
 
             # Known to be at the bottom of the deck (Waveshaping): drawn last
-            if getattr(self, "bottom_count", 0) and not self.is_drawn:
-                b_w = 16
+            b_cnt = getattr(self, "bottom_count", 0)
+            if b_cnt > 0 and not self.is_drawn:
+                partial_bottom = b_cnt < max(1, int(getattr(self, "count", 1) or 1))
+                b_text = f"⤓{b_cnt}" if partial_bottom else "⤓"
+                b_w = 22 if partial_bottom else 16
                 b_rect = QRect(right_offset - gift_w - prob_w - b_w - 3, 3, b_w, h - 6)
                 painter.fillRect(b_rect, QColor(10, 15, 26, 225))
                 painter.setPen(QPen(QColor(251, 191, 36, 140), 1))
                 painter.drawRoundedRect(b_rect, 3, 3)
-                painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                b_font = QFont()
+                b_font.setFamilies(["Segoe UI Symbol", "Segoe UI"])
+                b_font.setPointSize(8)
+                b_font.setWeight(QFont.Bold)
+                painter.setFont(b_font)
                 painter.setPen(QColor("#fbbf24"))
-                painter.drawText(b_rect, Qt.AlignCenter, "⤓")
+                painter.drawText(b_rect, Qt.AlignCenter, b_text)
                 prob_w += b_w + 3
 
             # 6. Kart İsmi
@@ -4875,14 +4884,159 @@ class TurnAdviceWidget(QFrame):
         self.show()
 
 
+class FlowLayout(QLayout):
+    """Lightweight wrapping layout for compact badge pills inside narrow overlays."""
+    def __init__(self, parent=None, margin: int = 0, h_spacing: int = 4, v_spacing: int = 3):
+        super().__init__(parent)
+        self._items: List[Any] = []
+        self._h_spacing = h_spacing
+        self._v_spacing = v_spacing
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def insertWidget(self, index: int, widget: QWidget):
+        self.addWidget(widget)
+        if 0 <= index < len(self._items) - 1:
+            item = self._items.pop()
+            self._items.insert(index, item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int):
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index: int):
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect: QRect):
+        super().setGeometry(rect)
+        self._do_layout(rect, False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        size = QSize()
+        for item in self._items:
+            w = item.widget()
+            if w is not None and w.isHidden():
+                continue
+            size = size.expandedTo(item.minimumSize())
+        left, top, right, bottom = self.getContentsMargins()
+        size += QSize(left + right, top + bottom)
+        return size
+
+    def _do_layout(self, rect: QRect, test_only: bool) -> int:
+        left, top, right, bottom = self.getContentsMargins()
+        effective = rect.adjusted(left, top, -right, -bottom)
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+        for item in self._items:
+            w = item.widget()
+            if w is not None and w.isHidden():
+                continue
+            hint = item.sizeHint()
+            next_x = x + hint.width() + self._h_spacing
+            if next_x - self._h_spacing > effective.right() and line_height > 0:
+                x = effective.x()
+                y = y + line_height + self._v_spacing
+                next_x = x + hint.width() + self._h_spacing
+                line_height = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x = next_x
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + bottom
+
+
 class CounterBadgeWidget(QWidget):
     """Küçük, şık Firestone stili sayaç rozeti (Rafaam, C'Thun, Excavate, Starship, Overdrawn)."""
+    MAX_VISIBLE_PACK_BADGES = 6
+
+    _PILL_BASE = (
+        'border-radius: 3px; font-family: "Segoe UI", "Segoe UI Emoji"; '
+        'font-size: 9px; font-weight: 700; padding: 1px 4px;'
+    )
+    _CAT_STYLES = {
+        "amber": f"background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.65); color: #fde68a; {_PILL_BASE}",
+        "purple": f"background: rgba(168, 85, 247, 0.18); border: 1px solid rgba(168, 85, 247, 0.65); color: #e9d5ff; {_PILL_BASE}",
+        "red": f"background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.65); color: #fecaca; {_PILL_BASE}",
+        "green": f"background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(16, 185, 129, 0.65); color: #a7f3d0; {_PILL_BASE}",
+        "sky": f"background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.60); color: #e0f2fe; {_PILL_BASE}",
+        "overflow": f"background: rgba(148, 163, 184, 0.18); border: 1px solid rgba(148, 163, 184, 0.55); color: #cbd5e1; {_PILL_BASE}",
+    }
+    PACK_BADGE_STYLES: Dict[str, str] = {
+        # Amber/Gold: resources & discounts
+        "corpses": _CAT_STYLES["amber"],
+        "armor_gained": _CAT_STYLES["amber"],
+        "protoss_discount": _CAT_STYLES["amber"],
+        "libram_discount": _CAT_STYLES["amber"],
+        "spell_mana": _CAT_STYLES["amber"],
+        "excavates": _CAT_STYLES["amber"],
+        # Purple: spells & magic
+        "spells_cast": _CAT_STYLES["purple"],
+        "spell_schools": _CAT_STYLES["purple"],
+        "holy_spells": _CAT_STYLES["purple"],
+        "fel_spells": _CAT_STYLES["purple"],
+        "protoss_spells": _CAT_STYLES["purple"],
+        "secrets_played": _CAT_STYLES["purple"],
+        "secrets_triggered": _CAT_STYLES["purple"],
+        # Red/Crimson: damage, death & plagues
+        "minions_died": _CAT_STYLES["red"],
+        "self_damage": _CAT_STYLES["red"],
+        "hp_damage": _CAT_STYLES["red"],
+        "discarded": _CAT_STYLES["red"],
+        "plagues_shuffled": _CAT_STYLES["red"],
+        "treants_died": _CAT_STYLES["red"],
+        "elwynn_boars": _CAT_STYLES["red"],
+        "ysondre_deaths": _CAT_STYLES["red"],
+        # Green/Emerald: combat, summons & healing
+        "healed": _CAT_STYLES["green"],
+        "attacks": _CAT_STYLES["green"],
+        "hero_attacks": _CAT_STYLES["green"],
+        "totems_summoned": _CAT_STYLES["green"],
+        "dragons_played": _CAT_STYLES["green"],
+        "dragons_summoned": _CAT_STYLES["green"],
+        "treants_summoned": _CAT_STYLES["green"],
+        "automatons": _CAT_STYLES["green"],
+        "paladin_played": _CAT_STYLES["green"],
+        # Sky/Cyan: cards/discover/misc
+        "herald": _CAT_STYLES["sky"],
+        "played_created": _CAT_STYLES["sky"],
+        "other_class_added": _CAT_STYLES["sky"],
+        "cards_drawn": _CAT_STYLES["sky"],
+        "one_cost_played": _CAT_STYLES["sky"],
+        "outcast_played": _CAT_STYLES["sky"],
+        "discovered": _CAT_STYLES["sky"],
+    }
+
+    @classmethod
+    def _pill_style(cls, bg: str, border: str, color: str) -> str:
+        return f"background: {bg}; border: 1px solid {border}; color: {color}; {cls._PILL_BASE}"
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.layout = QHBoxLayout(self)
-        self.layout.setContentsMargins(2, 2, 2, 2)
-        self.layout.setSpacing(4)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.layout = FlowLayout(self, margin=2, h_spacing=4, v_spacing=3)
         self.labels: Dict[str, QLabel] = {}
+        self._layout_dirty = False
         self.card_db = None
         try:
             from src.cards.fetcher import CardDatabase
@@ -4892,24 +5046,50 @@ class CounterBadgeWidget(QWidget):
             pass
         self.hide()
 
+    def _apply_badge(self, key: str, text: str, style: str, tooltip: str):
+        lbl = self._get_label(key)
+        prev = getattr(lbl, "_cached_state", None)
+        state = (text, style, tooltip)
+        if prev != state:
+            if prev is None or prev[1] != style:
+                lbl.setStyleSheet(style)
+            if prev is None or prev[0] != text:
+                lbl.setText(text)
+                self._layout_dirty = True
+            if prev is None or prev[2] != tooltip:
+                lbl.setToolTip(tooltip)
+            lbl._cached_state = state
+        if lbl.isHidden():
+            lbl.show()
+            self._layout_dirty = True
+
+    def _hide_badge(self, key: str):
+        lbl = self.labels.get(key)
+        if lbl is not None and not lbl.isHidden():
+            lbl.hide()
+            self._layout_dirty = True
+
     def update_counters(self, counters: Dict[str, Any], is_friendly: bool = True):
         if not counters:
-            self.hide()
+            if not self.isHidden():
+                self.hide()
             return
-        
+
         has_any = False
+        self._layout_dirty = False
         pfx = "" if is_friendly else t("counters.opp_prefix")
+        opp_tag = pfx.strip()
+
         # 1. Rafaam Counter
         r_data = counters.get("rafaam")
         if r_data:
             has_any = True
-            lbl = self._get_label("rafaam")
             is_ready = r_data.get("ready", False)
-            bg = "rgba(234, 179, 8, 0.25)" if is_ready else "rgba(168, 85, 247, 0.2)"
-            border = "#eab308" if is_ready else "#a855f7"
-            color = "#fde047" if is_ready else "#e9d5ff"
-            lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(t("counters.rafaam_badge", pfx=pfx, played=r_data["played"], total=r_data["total"]))
+            style = self._pill_style(
+                "rgba(234, 179, 8, 0.25)" if is_ready else "rgba(168, 85, 247, 0.2)",
+                "#eab308" if is_ready else "#a855f7",
+                "#fde047" if is_ready else "#e9d5ff",
+            )
             played_ids = r_data.get("played_ids", [])
             played_names = []
             if self.card_db:
@@ -4919,146 +5099,207 @@ class CounterBadgeWidget(QWidget):
             elif played_ids:
                 played_names = [str(x) for x in played_ids]
             p_str = "\n• " + "\n• ".join(played_names) if played_names else t("counters.not_played_yet")
-            lbl.setToolTip(t("counters.rafaam_tooltip", pfx=pfx, played=r_data["played"], remaining=r_data["remaining"], played_list=p_str))
-            lbl.show()
-        elif "rafaam" in self.labels:
-            self.labels["rafaam"].hide()
+            self._apply_badge(
+                "rafaam",
+                t("counters.rafaam_badge", pfx=pfx, played=r_data["played"], total=r_data["total"]),
+                style,
+                t("counters.rafaam_tooltip", pfx=pfx, played=r_data["played"], remaining=r_data["remaining"], played_list=p_str),
+            )
+        else:
+            self._hide_badge("rafaam")
 
         # 2. C'Thun Empire (BE_013)
         c_data = counters.get("cthun_empire")
         if c_data:
             has_any = True
-            lbl = self._get_label("cthun_empire")
             is_quad = c_data.get("quadrupled", False)
-            bg = "rgba(168, 85, 247, 0.35)" if is_quad else "rgba(59, 130, 246, 0.2)"
-            border = "#c084fc" if is_quad else "#3b82f6"
-            color = "#f3e8ff" if is_quad else "#93c5fd"
-            lbl.setStyleSheet(f"background: {bg}; border: 1px solid {border}; border-radius: 3px; color: {color}; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
+            style = self._pill_style(
+                "rgba(168, 85, 247, 0.35)" if is_quad else "rgba(59, 130, 246, 0.2)",
+                "#c084fc" if is_quad else "#3b82f6",
+                "#f3e8ff" if is_quad else "#93c5fd",
+            )
             abilities_list = c_data.get("abilities", [])
             ab_str = "\n• " + "\n• ".join(abilities_list) if abilities_list else t("counters.no_ability_yet")
-            lbl.setText(t("counters.cthun_empire_badge", pfx=pfx, count=c_data["count"], total=c_data["total"]))
-            lbl.setToolTip(t("counters.cthun_empire_tooltip", pfx=pfx, count=c_data["count"], abilities=ab_str))
-            lbl.show()
-        elif "cthun_empire" in self.labels:
-            self.labels["cthun_empire"].hide()
+            self._apply_badge(
+                "cthun_empire",
+                t("counters.cthun_empire_badge", pfx=pfx, count=c_data["count"], total=c_data["total"]),
+                style,
+                t("counters.cthun_empire_tooltip", pfx=pfx, count=c_data["count"], abilities=ab_str),
+            )
+        else:
+            self._hide_badge("cthun_empire")
 
         # 3. C'Thun Classic Stats
         cs_data = counters.get("cthun_stats")
         if cs_data and not c_data:
             has_any = True
-            lbl = self._get_label("cthun_stats")
-            lbl.setStyleSheet("background: rgba(147, 51, 234, 0.2); border: 1px solid #a855f7; border-radius: 3px; color: #e9d5ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             atk_v = cs_data.get("attack", 6)
             hp_v = cs_data.get("health", 6)
-            lbl.setText(t("counters.cthun_stats_badge", pfx=pfx, atk=atk_v, hp=hp_v))
-            lbl.setToolTip(t("counters.cthun_stats_tooltip", pfx=pfx, atk=atk_v, hp=hp_v))
-            lbl.show()
-        elif "cthun_stats" in self.labels:
-            self.labels["cthun_stats"].hide()
+            self._apply_badge(
+                "cthun_stats",
+                t("counters.cthun_stats_badge", pfx=pfx, atk=atk_v, hp=hp_v),
+                self._pill_style("rgba(147, 51, 234, 0.2)", "#a855f7", "#e9d5ff"),
+                t("counters.cthun_stats_tooltip", pfx=pfx, atk=atk_v, hp=hp_v),
+            )
+        else:
+            self._hide_badge("cthun_stats")
 
         # 4. C'Thun Shattered (DMF_254)
         csh_data = counters.get("cthun_shattered")
         if csh_data and not c_data:
             has_any = True
-            lbl = self._get_label("cthun_shattered")
-            lbl.setStyleSheet("background: rgba(168, 85, 247, 0.2); border: 1px solid #c084fc; border-radius: 3px; color: #f3e8ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(t("counters.cthun_shattered_badge", pfx=pfx, count=csh_data["count"]))
-            lbl.setToolTip(t("counters.cthun_shattered_tooltip", pfx=pfx, count=csh_data["count"]))
-            lbl.show()
-        elif "cthun_shattered" in self.labels:
-            self.labels["cthun_shattered"].hide()
+            self._apply_badge(
+                "cthun_shattered",
+                t("counters.cthun_shattered_badge", pfx=pfx, count=csh_data["count"]),
+                self._pill_style("rgba(168, 85, 247, 0.2)", "#c084fc", "#f3e8ff"),
+                t("counters.cthun_shattered_tooltip", pfx=pfx, count=csh_data["count"]),
+            )
+        else:
+            self._hide_badge("cthun_shattered")
 
         # 5. Excavate
         ex_data = counters.get("excavate")
         if ex_data:
             has_any = True
-            lbl = self._get_label("excavate")
-            lbl.setStyleSheet("background: rgba(245, 158, 11, 0.2); border: 1px solid #f59e0b; border-radius: 3px; color: #fde68a; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-            lbl.setText(t("counters.excavate_badge", pfx=pfx, tier=ex_data["tier"]))
-            lbl.setToolTip(t("counters.excavate_tooltip", pfx=pfx, tier=ex_data["tier"]))
-            lbl.show()
-        elif "excavate" in self.labels:
-            self.labels["excavate"].hide()
+            self._apply_badge(
+                "excavate",
+                t("counters.excavate_badge", pfx=pfx, tier=ex_data["tier"]),
+                self._pill_style("rgba(245, 158, 11, 0.2)", "#f59e0b", "#fde68a"),
+                t("counters.excavate_tooltip", pfx=pfx, tier=ex_data["tier"]),
+            )
+        else:
+            self._hide_badge("excavate")
 
         # 5b. Animal Companion (Hunter)
         comp_data = counters.get("companions")
         if comp_data:
             has_any = True
-            lbl = self._get_label("companions")
-            lbl.setStyleSheet("background: rgba(34, 197, 94, 0.18); border: 1px solid #22c55e; border-radius: 3px; color: #bbf7d0; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             bonus = int(comp_data.get("cost_bonus", 0) or 0)
             names = [str(n) for n in (comp_data.get("pool_names") or [])]
             if comp_data.get("known") and names:
                 pool_txt = " / ".join(n.split(" ")[0] for n in names)
-                lbl.setText(t("counters.companions_badge", pfx=pfx, pool=pool_txt))
+                comp_text = t("counters.companions_badge", pfx=pfx, pool=pool_txt)
                 pool_lines = "\n• " + "\n• ".join(names)
             else:
-                lbl.setText(t("counters.companions_badge_unknown", pfx=pfx, bonus=bonus))
+                comp_text = t("counters.companions_badge_unknown", pfx=pfx, bonus=bonus)
                 pool_lines = "\n• " + t("counters.companions_unknown_pool", bonus=bonus)
             seen = [str(n) for n in (comp_data.get("summoned_names") or [])]
             seen_txt = "\n• " + "\n• ".join(seen) if seen else "\n• -"
-            lbl.setToolTip(t("counters.companions_tooltip", pfx=pfx, pool=pool_lines, bonus=bonus, replaced=int(comp_data.get("replaced", 0) or 0), seen=seen_txt))
-            lbl.show()
-        elif "companions" in self.labels:
-            self.labels["companions"].hide()
+            self._apply_badge(
+                "companions",
+                comp_text,
+                self._pill_style("rgba(34, 197, 94, 0.18)", "#22c55e", "#bbf7d0"),
+                t("counters.companions_tooltip", pfx=pfx, pool=pool_lines, bonus=bonus, replaced=int(comp_data.get("replaced", 0) or 0), seen=seen_txt),
+            )
+        else:
+            self._hide_badge("companions")
 
         # 6. Starship
         st_data = counters.get("starship")
         if st_data and st_data.get("count", 0) > 0:
             has_any = True
-            lbl = self._get_label("starship")
-            lbl.setStyleSheet("background: rgba(14, 165, 233, 0.2); border: 1px solid #0ea5e9; border-radius: 3px; color: #bae6fd; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
             arm = f" (+{st_data['armor']})" if st_data.get("armor", 0) > 0 else ""
-            lbl.setText(t("counters.starship_badge", pfx=pfx, atk=st_data["attack"], hp=st_data["health"], armor=arm))
-            lbl.setToolTip(t("counters.starship_tooltip", pfx=pfx, count=st_data["count"], atk=st_data["attack"], hp=st_data["health"], armor=arm))
-            lbl.show()
-        elif "starship" in self.labels:
-            self.labels["starship"].hide()
+            self._apply_badge(
+                "starship",
+                t("counters.starship_badge", pfx=pfx, atk=st_data["attack"], hp=st_data["health"], armor=arm),
+                self._pill_style("rgba(14, 165, 233, 0.2)", "#0ea5e9", "#bae6fd"),
+                t("counters.starship_tooltip", pfx=pfx, count=st_data["count"], atk=st_data["attack"], hp=st_data["health"], armor=arm),
+            )
+        else:
+            self._hide_badge("starship")
 
         # 7. Overdrawn
         od_data = counters.get("overdrawn")
         if od_data and od_data.get("count", 0) > 0:
             has_any = True
-            lbl = self._get_label("overdrawn")
             if od_data.get("godfrey"):
                 # Godfrey the Betrayer: overdrawn cards come back, they are not burned
-                lbl.setStyleSheet("background: rgba(168, 85, 247, 0.2); border: 1px solid #a855f7; border-radius: 3px; color: #e9d5ff; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
                 waiting = max(0, od_data["count"] - od_data.get("returned", 0))
-                lbl.setText(t("counters.godfrey_badge", count=od_data["count"], waiting=waiting))
-                lbl.setToolTip(t("counters.godfrey_tooltip", count=od_data["count"], returned=od_data.get("returned", 0), waiting=waiting))
+                self._apply_badge(
+                    "overdrawn",
+                    t("counters.godfrey_badge", count=od_data["count"], waiting=waiting),
+                    self._pill_style("rgba(168, 85, 247, 0.2)", "#a855f7", "#e9d5ff"),
+                    t("counters.godfrey_tooltip", count=od_data["count"], returned=od_data.get("returned", 0), waiting=waiting),
+                )
             else:
-                lbl.setStyleSheet("background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; border-radius: 3px; color: #fecaca; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-                lbl.setText(t("counters.overdrawn_badge", count=od_data["count"]))
-                lbl.setToolTip(t("counters.overdrawn_tooltip", count=od_data["count"]))
-            lbl.show()
-        elif "overdrawn" in self.labels:
-            self.labels["overdrawn"].hide()
+                self._apply_badge(
+                    "overdrawn",
+                    t("counters.overdrawn_badge", count=od_data["count"]),
+                    self._pill_style("rgba(239, 68, 68, 0.2)", "#ef4444", "#fecaca"),
+                    t("counters.overdrawn_tooltip", count=od_data["count"]),
+                )
+        else:
+            self._hide_badge("overdrawn")
 
-        # 8. Counter pack (Corpses, spells cast, minions died, Herald, armor, healing)
+        # 8. Counter pack (Corpses, spells cast, minions died, Herald, armor, healing, attacks...)
         pack = counters.get("pack") or {}
-        for key in ("corpses", "spells_cast", "minions_died", "herald", "armor_gained", "healed"):
+        visible_pack_count = 0
+        overflow_lines: List[str] = []
+        default_pack_style = self._CAT_STYLES["sky"]
+        for key in GameState.PLAYER_COUNTER_TAGS:
             lkey = f"pack_{key}"
             val = pack.get(key)
             if val:
                 has_any = True
-                lbl = self._get_label(lkey)
-                lbl.setStyleSheet("background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 3px; color: #e0f2fe; font-size: 8.5px; font-weight: 700; padding: 1px 4px;")
-                lbl.setText(f"{pfx}{t(f'counters.{key}_badge', count=int(val))}")
-                lbl.setToolTip(t(f"counters.{key}_tooltip", count=int(val)))
-                lbl.show()
-            elif lkey in self.labels:
-                self.labels[lkey].hide()
+                ival = int(val)
+                badge_text = t(f"counters.{key}_badge", count=ival)
+                raw_tip = t(f"counters.{key}_tooltip", count=ival)
+                tip_text = f"[{opp_tag}] {raw_tip}" if opp_tag else raw_tip
+                if visible_pack_count < self.MAX_VISIBLE_PACK_BADGES:
+                    visible_pack_count += 1
+                    style = self.PACK_BADGE_STYLES.get(key, default_pack_style)
+                    self._apply_badge(lkey, badge_text, style, tip_text)
+                else:
+                    self._hide_badge(lkey)
+                    overflow_lines.append(f"{badge_text} — {tip_text}")
+            else:
+                self._hide_badge(lkey)
+
+        if overflow_lines:
+            self._apply_badge(
+                "_overflow",
+                f"+{len(overflow_lines)}",
+                self._CAT_STYLES["overflow"],
+                "\n".join(overflow_lines),
+            )
+        else:
+            self._hide_badge("_overflow")
+
+        if self._layout_dirty:
+            self.layout.invalidate()
+            self.updateGeometry()
 
         if has_any:
-            self.show()
-        else:
+            if self.isHidden():
+                self.show()
+        elif not self.isHidden():
             self.hide()
 
     def _get_label(self, key: str) -> QLabel:
         if key not in self.labels:
             lbl = QLabel()
             lbl.setAlignment(Qt.AlignCenter)
-            self.layout.addWidget(lbl)
+            if key == "_overflow":
+                self.layout.addWidget(lbl)
+            elif key.startswith("pack_"):
+                # Keep pack badges before the overflow pill
+                ov = self.labels.get("_overflow")
+                if ov is not None:
+                    self.layout.insertWidget(max(0, self.layout.count() - 1), lbl)
+                else:
+                    self.layout.addWidget(lbl)
+            else:
+                # Keep special high-priority badges before pack badges & overflow pill
+                insert_idx = 0
+                for i in range(self.layout.count()):
+                    it = self.layout.itemAt(i)
+                    w = it.widget() if it is not None else None
+                    w_key = getattr(w, "_badge_key", "") if w is not None else ""
+                    if w_key.startswith("pack_") or w_key == "_overflow":
+                        break
+                    insert_idx = i + 1
+                self.layout.insertWidget(insert_idx, lbl)
+            lbl._badge_key = key
             self.labels[key] = lbl
         return self.labels[key]
 

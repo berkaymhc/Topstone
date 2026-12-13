@@ -438,6 +438,17 @@ class CardImpactDetector:
             school = m.group(1) if m.group(1) in self._SCHOOLS else ""
             pool = [s for s in spells if not school or school_of(s) == school]
             return self._history_result(sp_title, t("impact.spells_sub"), pool, "all", no_spell)
+        if "each spell you cast on friendly characters" in stext:  # Lady Liadrin
+            pool = [s for s in spells if s.get("target_friendly")]
+            return self._history_result(sp_title, t("impact.liadrin_sub"), pool, "all", t("impact.no_friendly_target_spells"))
+        if "replay every spell you've cast between now and then" in stext:  # Mistah Vistah
+            mv = [p for p in played if str(p.get("card_id", "")).endswith("VAC_519")]
+            if not mv:
+                return self._history_result(sp_title, t("impact.mistah_sub"), [], "all", t("impact.mistah_not_played"))
+            m0 = max(mv, key=lambda p: int(p.get("seq", 0) or 0))
+            pool = [s for s in spells if int(s.get("seq", 0) or 0) > int(m0.get("seq", 0) or 0)
+                    and int(s.get("turn", 0) or 0) < int(m0.get("turn", 0) or 0) + 6]
+            return self._history_result(sp_title, t("impact.mistah_sub"), pool, "all", t("impact.no_spells"))
         if "spell you've cast this game that didn't start in your deck" in stext:  # Rommath
             pool = [s for s in spells if s.get("started_in_deck") is False]
             return self._history_result(sp_title, t("impact.not_in_deck_sub"), pool, "all", no_spell)

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/berkaymhc/Topstone-Releases/releases/latest"><b>⬇️ Download for Windows (v1.4.10)</b></a> ·
+  <a href="https://github.com/berkaymhc/Topstone-Releases/releases/latest"><b>⬇️ Download for Windows (v1.4.11)</b></a> ·
   <a href="#-why-topstone">Why Topstone</a> ·
   <a href="#-features">Features</a> ·
   <a href="#-privacy--telemetry">Privacy</a> ·
@@ -82,7 +82,7 @@ Questions, ideas and screenshots: **[GitHub Discussions](https://github.com/berk
 
 ## 🚀 Installation
 
-1. Download **`Topstone-Setup-v1.4.10.exe`** (installer) or **`Topstone-v1.4.10-win64-portable.zip`** from **[Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest)**.
+1. Download **`Topstone-Setup-v1.4.11.exe`** (installer) or **`Topstone-v1.4.11-win64-portable.zip`** from **[Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest)**.
 2. Run it. Your Hearthstone folder, `log.config` and language are set up automatically.
 3. Start Hearthstone. Settings, Stats, Replays, OBS and updates are in the tray icon and the HUD header.
 
