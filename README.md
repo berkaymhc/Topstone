@@ -142,12 +142,6 @@ Everything else (history, replays, collection, notes) stays on your PC in `%LOCA
 
 ---
 
-## 📄 License & Code Signing
+## 📄 License
 GNU General Public License v3.0 (GPL-3.0) — see [LICENSE](LICENSE).
 Hearthstone® is a registered trademark of Blizzard Entertainment, Inc. Topstone is an independent fan project and is not affiliated with or endorsed by Blizzard.
-
-### Code Signing Policy
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-- **Committers & Reviewers:** [Berkay Muhcu](https://github.com/berkaymhc) (sole maintainer).
-- **Privacy Policy:** Topstone collects only anonymous match statistics (toggleable in Settings, no BattleTags/account IDs/file paths); see the [Privacy & Telemetry](#-privacy--telemetry) section above.
-- **Build Integrity:** Release binaries are built on GitHub-hosted `windows-latest` runners via [.github/workflows/release-build.yml](.github/workflows/release-build.yml).
