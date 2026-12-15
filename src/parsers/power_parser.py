@@ -1647,7 +1647,10 @@ class PowerParser:
                                     counts_as_draw=(sval not in ("SETASIDE", "REMOVEDFROMGAME")),
                                 )
                                 if sval == "GRAVEYARD" and not self.state.mulligan_active:
-                                    self.state.record_overdrawn_card(cid_val, is_friendly=True, name=ent.get("name", ""))
+                                    self.state.record_overdrawn_card(
+                                        cid_val, is_friendly=True, name=ent.get("name", ""),
+                                        subtract_deck=False, entity_id=self.current_entity_id,
+                                    )
                     elif ctrl == self.state.opponent_id:
                         if sval == "HAND" and old_zone != "HAND":
                             is_created = self._is_opponent_card_created(ent, old_zone, cid_val)
@@ -2924,7 +2927,10 @@ class PowerParser:
                         if cid:
                             self._mark_card_drawn(eid, cid, counts_as_draw=(val not in ("SETASIDE", "REMOVEDFROMGAME")))
                         if val == "GRAVEYARD" and cid and not self.state.mulligan_active:
-                            self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
+                            self.state.record_overdrawn_card(
+                                cid, is_friendly=True, name=ent.get("name", ""),
+                                subtract_deck=False, entity_id=eid,
+                            )
 
                     if val == "HAND" and old_zone != "HAND":
                         is_coin = "COIN" in (cid or "").upper() or ent.get("name") == "The Coin"
@@ -3019,9 +3025,12 @@ class PowerParser:
                                 self.state.card_returned_to_deck(
                                     cid, is_created=bool(ent.get("is_created")), entity_id=eid,
                                     to_bottom=(not self.state.mulligan_active and self._source_puts_on_bottom(line, ent)))
-                    elif old_zone == "DECK" and val == "GRAVEYARD" and cid:
-                        # El doluyken çekilip yakılan (Overdrawn) kart
-                        self.state.record_overdrawn_card(cid, is_friendly=True, name=ent.get("name", ""))
+                    elif old_zone == "DECK" and val == "GRAVEYARD" and cid and not self.state.mulligan_active:
+                        # El doluyken çekilip yakılan (Overdrawn) kart (_mark_card_drawn yukarıda düşürdü)
+                        self.state.record_overdrawn_card(
+                            cid, is_friendly=True, name=ent.get("name", ""),
+                            subtract_deck=False, entity_id=eid,
+                        )
                     elif val in ("PLAY", "GRAVEYARD", "SECRET") and old_zone != "HAND":
                         if old_zone == "DECK" and not self.state.mulligan_active and cid:
                             self._mark_card_drawn(eid, cid)

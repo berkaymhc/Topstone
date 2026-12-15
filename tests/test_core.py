@@ -1916,6 +1916,26 @@ class DerivedCounterTests(ReviewFixBase):
         ], pfx=self.PTL)
         self.assertNotIn(90, gs.opponent_deck_known_cards)
 
+    def test_overdrawn_card_subtracts_once_from_remaining_deck(self):
+        """Overdrawing via SHOW_ENTITY(DECK->GRAVEYARD) or TAG_CHANGE must subtract 1 card, not 2."""
+        gs, parser = self._make()
+        gs.initial_deck = {"CATA_492": 2, "CS2_029": 2}
+        gs.remaining_deck = dict(gs.initial_deck)
+        gs.mulligan_active = False
+        gs.turn = 8
+        # Populate physical deck entities so _sync_deck_counts_now sees 4 cards in DECK
+        for eid in (50, 51, 52, 53):
+            self.feed(parser, [f"FULL_ENTITY - Creating ID={eid} CardID=", "        tag=CONTROLLER value=1", "        tag=ZONE value=DECK"])
+        self.feed(parser, [
+            "SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=52 zone=DECK zonePos=0 cardId= player=1] CardID=CATA_492",
+            "        tag=CONTROLLER value=1",
+            "        tag=ZONE value=GRAVEYARD",
+            "TAG_CHANGE Entity=[entityName=Fireball id=53 zone=DECK zonePos=0 cardId=CS2_029 player=1] tag=ZONE value=GRAVEYARD ",
+        ])
+        self.assertEqual(gs.remaining_deck["CATA_492"], 1)
+        self.assertEqual(gs.remaining_deck["CS2_029"], 1)
+        self.assertEqual(gs.friendly_overdrawn_cards, ["CATA_492", "CS2_029"])
+
 
 if __name__ == "__main__":
     unittest.main()

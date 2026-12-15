@@ -1418,6 +1418,7 @@ class GameState:
         self._seen_summoned_eids: set = set()
         self._seen_plague_eids: set = set()
         self._counted_non_rogue_eids: set = set()
+        self._seen_overdrawn_eids: set = set()
 
     _NON_ROGUE = frozenset({"DEATHKNIGHT", "DEMONHUNTER", "DRUID", "HUNTER", "MAGE", "PALADIN",
                             "PRIEST", "SHAMAN", "WARLOCK", "WARRIOR"})
@@ -1671,24 +1672,30 @@ class GameState:
             else:
                 self.opponent_godfrey_returned += 1
 
-    def record_overdrawn_card(self, card_id: str, is_friendly: bool = False, name: str = ""):
+    def record_overdrawn_card(self, card_id: str, is_friendly: bool = False, name: str = "",
+                              subtract_deck: bool = True, entity_id: int = 0):
         """El doluyken desteden çekilip yakılan veya desteden direkt mezara giden (Overdrawn/Milled) kartı kaydeder."""
         with self.lock:
+            if is_friendly and entity_id:
+                if entity_id in self._seen_overdrawn_eids:
+                    return
+                self._seen_overdrawn_eids.add(entity_id)
             cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
             cname = name or (cinfo.get("name", card_id) if cinfo else card_id)
             cost = cinfo.get("cost", 0) if cinfo else 0
             if is_friendly:
                 self.friendly_overdrawn_cards.append(card_id)
-                # Desteden düşür
-                matched = self._find_matching_deck_cid(card_id)
-                if matched and self.remaining_deck.get(matched, 0) > 0:
-                    self.remaining_deck[matched] -= 1
-                else:
-                    matched_cr = self._find_matching_deck_cid(card_id, target_dict=self.deck_created_cards)
-                    if matched_cr and self.deck_created_cards.get(matched_cr, 0) > 0:
-                        self.deck_created_cards[matched_cr] -= 1
-                        if self.deck_created_cards[matched_cr] <= 0:
-                            del self.deck_created_cards[matched_cr]
+                if subtract_deck:
+                    # Desteden düşür (yalnızca _mark_card_drawn daha önce düşürmediyse)
+                    matched = self._find_matching_deck_cid(card_id)
+                    if matched and self.remaining_deck.get(matched, 0) > 0:
+                        self.remaining_deck[matched] -= 1
+                    else:
+                        matched_cr = self._find_matching_deck_cid(card_id, target_dict=self.deck_created_cards)
+                        if matched_cr and self.deck_created_cards.get(matched_cr, 0) > 0:
+                            self.deck_created_cards[matched_cr] -= 1
+                            if self.deck_created_cards[matched_cr] <= 0:
+                                del self.deck_created_cards[matched_cr]
             else:
                 self.opponent_overdrawn_cards.append(card_id)
                 self.opponent_overdrawn_queue.append(card_id)
