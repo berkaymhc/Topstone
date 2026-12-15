@@ -5,16 +5,17 @@
 </p>
 
 <p align="center">
-  <b>Free · No Overwolf · No ads · No account · 15 languages</b><br/>
+  <b>Free · Open Source (GPL-3.0) · No Overwolf · No ads · No account · 15 languages</b><br/>
+  <a href="https://github.com/berkaymhc/Topstone">📦 Source Code</a> ·
   <a href="https://github.com/berkaymhc/Topstone-Releases/discussions">💬 Community</a>
 </p>
 
-> ### ⬇️ Download v1.4.10 for Windows
-> - **[Topstone-Setup-v1.4.10.exe](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — 1-click installer (recommended)
-> - **[Topstone-v1.4.10-win64-portable.zip](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — portable, no install
+> ### ⬇️ Download v1.4.11 for Windows
+> - **[Topstone-Setup-v1.4.11.exe](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — 1-click installer (recommended)
+> - **[Topstone-v1.4.11-win64-portable.zip](https://github.com/berkaymhc/Topstone-Releases/releases/latest)** — portable, no install
 >
 > Topstone updates itself; every update is checked against `SHA256SUMS.txt` before it is installed.
-> **SmartScreen:** the app isn't code-signed yet, so Windows may say *"Windows protected your PC"* → click **More info → Run anyway**.
+> **Code signing:** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). *(Until code signing is active on releases, Windows SmartScreen may show "Windows protected your PC" → click **More info → Run anyway**.)*
 
 ![Topstone in game: opponent panel on the left, deck tracker on the right](assets/screenshots/in-game-hud.jpg)
 
@@ -69,12 +70,16 @@ Every Discover / Choose One / Assemble choice gets a score and a label (**Best p
 ---
 
 ## 🚀 Quick start
-1. Download and run **`Topstone-Setup-v1.4.10.exe`** from [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest).
+1. Download and run **`Topstone-Setup-v1.4.11.exe`** from [Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest).
 2. Your Hearthstone folder, `log.config` and language are set up automatically.
 3. Start Hearthstone — Settings, Stats, Replays, OBS and updates are in the tray icon and the HUD header.
 
+## 🔐 Code Signing & Source Code
+- **Source code:** [berkaymhc/Topstone](https://github.com/berkaymhc/Topstone) (licensed under GPL-3.0).
+- **Code signing policy:** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Release artifacts are built from public source via GitHub Actions and published with `SHA256SUMS.txt`.
+
 ## 🔒 Privacy
-Topstone shares **anonymous** match summaries (classes, deck list, win/loss, turn count) to build the community meta. It never sends BattleTags, player names, account IDs or file paths. You can turn it off at any time in Settings or `/stats`. Your history, replays, collection and notes stay on your PC.
+Topstone shares **anonymous** match summaries (classes, deck list, win/loss, turn count) to build the community meta. It never sends BattleTags, player names, account IDs or file paths. You can turn it off at any time in Settings or `/stats`. Your history, replays, collection and notes stay on your PC. Full privacy details: [Privacy & Telemetry Policy](https://github.com/berkaymhc/Topstone#-privacy--telemetry).
 
 ## 💬 Community, feedback & bugs
 - 🗨️ **[Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)** — questions, ideas, screenshots (English or Turkish)
