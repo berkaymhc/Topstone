@@ -52,6 +52,11 @@ dist/
 *.swo
 *~
 
+# Local runtime backups and assistant notes
+*.bak
+data/personal_mulligan.json
+CLAUDE.md
+
 # Cloudflare Worker local secrets
 cloudflare-worker/.admin_token
 cloudflare-worker/.wrangler/

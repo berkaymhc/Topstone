@@ -57,21 +57,32 @@ def main():
 
     gh = find_gh()
 
-    # Sync public data/meta_archetypes.json & logo to releases repo (no source code!)
+    # Sync public README/LICENSE/data/meta_archetypes.json & assets to releases repo (no source code!)
     with tempfile.TemporaryDirectory() as td:
         run(["git", "clone", "--depth", "1", f"https://github.com/{args.repo}.git", td])
         os.makedirs(os.path.join(td, "data"), exist_ok=True)
         os.makedirs(os.path.join(td, "assets"), exist_ok=True)
-        meta_src = os.path.join(ROOT_DIR, "data", "meta_archetypes.json")
-        logo_src = os.path.join(ROOT_DIR, "assets", "topstone_logo.png")
-        if os.path.exists(meta_src):
-            shutil.copy2(meta_src, os.path.join(td, "data", "meta_archetypes.json"))
-        if os.path.exists(logo_src):
-            shutil.copy2(logo_src, os.path.join(td, "assets", "topstone_logo.png"))
+        for rel_src, rel_dst in (
+            ("README.md", "README.md"),
+            ("LICENSE", "LICENSE"),
+            ("data/meta_archetypes.json", "data/meta_archetypes.json"),
+            ("assets/topstone_logo.png", "assets/topstone_logo.png"),
+        ):
+            src = os.path.join(ROOT_DIR, *rel_src.split("/"))
+            dst = os.path.join(td, *rel_dst.split("/"))
+            if os.path.exists(src):
+                shutil.copy2(src, dst)
+        screenshots_src = os.path.join(ROOT_DIR, "assets", "screenshots")
+        if os.path.isdir(screenshots_src):
+            screenshots_dst = os.path.join(td, "assets", "screenshots")
+            os.makedirs(screenshots_dst, exist_ok=True)
+            for fn in os.listdir(screenshots_src):
+                if fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                    shutil.copy2(os.path.join(screenshots_src, fn), os.path.join(screenshots_dst, fn))
         status = subprocess.check_output(["git", "status", "--porcelain"], cwd=td).decode("utf-8").strip()
         if status:
-            run(["git", "add", "data/", "assets/"], cwd=td)
-            run(["git", "commit", "-m", f"chore(data): sync meta archetypes and assets for {tag}"], cwd=td)
+            run(["git", "add", "README.md", "LICENSE", "data/", "assets/"], cwd=td)
+            run(["git", "commit", "-m", f"chore(release): sync README, license, meta archetypes and assets for {tag}"], cwd=td)
             run(["git", "push", "origin", "main"], cwd=td)
 
     rel_cmd = [gh, "release", "create", tag, setup_exe, portable_zip, sums_path, "--repo", args.repo, "--title", f"Topstone {tag}"]
