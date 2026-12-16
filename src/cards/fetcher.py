@@ -1,14 +1,16 @@
+import email.utils
 import json
 import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.request
-from typing import Dict, Any, Optional
+from typing import Callable, Dict, Any, List, Optional
 
 from src.utils.i18n import get_card_db_locale, t
 from src.utils.paths import get_data_dir, get_writable_data_path
-from src.utils.atomic_io import atomic_write_text
+from src.utils.atomic_io import atomic_write_json, atomic_write_text, load_json_safe
 
 DEFAULT_URL = "https://api.hearthstonejson.com/v1/latest/{locale}/cards.json"
 
@@ -43,8 +45,40 @@ class CardDatabase:
         self.cards_by_dbfid: Dict[int, Dict[str, Any]] = CardDatabase._shared_cards_by_dbfid
         self.cards_by_id: Dict[str, Dict[str, Any]] = CardDatabase._shared_cards_by_id
         self.cards_by_name: Dict[str, Dict[str, Any]] = CardDatabase._shared_cards_by_name
+        self._update_listeners: List[Callable[[int], None]] = []
+        self._refresh_lock = threading.Lock()
+        self._refresh_in_flight: bool = False
+        self._last_update_check_ts: float = 0.0
         if (not CardDatabase._is_loaded or CardDatabase._shared_locale != self.locale) and os.path.exists(self.cache_file):
             self.load()
+
+    def add_update_listener(self, callback: Callable[[int], None]) -> None:
+        """Registers a callback invoked with card count whenever the DB refreshes in the background."""
+        if callback and callback not in self._update_listeners:
+            self._update_listeners.append(callback)
+
+    def _meta_path(self) -> str:
+        directory = os.path.dirname(self.cache_file) or get_data_dir()
+        return os.path.join(directory, f"cards_meta_{self.locale}.json")
+
+    def _save_http_meta(self, etag: Optional[str], last_modified: Optional[str]) -> None:
+        meta: Dict[str, Any] = {}
+        if etag:
+            meta["etag"] = etag
+        if last_modified:
+            meta["last_modified"] = last_modified
+        if meta:
+            try:
+                atomic_write_json(self._meta_path(), meta)
+            except Exception:
+                pass
+
+    def _load_http_meta(self) -> Dict[str, Any]:
+        try:
+            data = load_json_safe(self._meta_path(), dict)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
     @staticmethod
     def _resolve_cache_file(base_cache_file: str, card_locale: str) -> str:
@@ -93,13 +127,106 @@ class CardDatabase:
             content = response.read().decode("utf-8")
             parsed = json.loads(content)  # validate before replacing the cached copy
             atomic_write_text(self.cache_file, content)
+            self._save_http_meta(response.headers.get("ETag"), response.headers.get("Last-Modified"))
         self._index(parsed)
         print(t("console.carddb_cached", count=len(self.cards_by_dbfid), locale=self.locale))
 
-    def refresh_in_background_if_stale(self, max_age_hours: float = 24.0, force: bool = False, on_updated=None) -> bool:
-        """Refreshes cards JSON from HearthstoneJSON in background if cache is missing or older than max_age_hours."""
-        if getattr(self, "_refresh_in_flight", False):
-            return False
+    def check_for_update_in_background(
+        self,
+        min_interval_sec: float = 300.0,
+        force: bool = False,
+        on_updated=None,
+    ) -> bool:
+        """
+        Checks HearthstoneJSON for a newer cards.json using HTTP conditional headers
+        (If-None-Match / If-Modified-Since). Returns 304 Not Modified (0 bytes) when
+        unchanged, and downloads + re-indexes + syncs renders immediately when a balance
+        patch or expansion lands.
+        """
+        now = time.time()
+        with self._refresh_lock:
+            if self._refresh_in_flight:
+                return False
+            if not force and os.path.exists(self.cache_file) and (now - self._last_update_check_ts) < float(min_interval_sec):
+                return False
+            self._refresh_in_flight = True
+            self._last_update_check_ts = now
+
+        def _worker():
+            try:
+                url = DEFAULT_URL.format(locale=self.locale)
+                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopstoneTracker/1.4"}
+                if not force and os.path.exists(self.cache_file):
+                    meta = self._load_http_meta()
+                    etag = meta.get("etag")
+                    last_mod = meta.get("last_modified")
+                    if etag:
+                        headers["If-None-Match"] = str(etag)
+                    if last_mod:
+                        headers["If-Modified-Since"] = str(last_mod)
+                    elif not etag:
+                        try:
+                            mtime = os.path.getmtime(self.cache_file)
+                            headers["If-Modified-Since"] = email.utils.formatdate(mtime, usegmt=True)
+                        except OSError:
+                            pass
+
+                req = urllib.request.Request(url, headers=headers)
+                try:
+                    with urllib.request.urlopen(req, timeout=30) as response:
+                        content = response.read().decode("utf-8")
+                        resp_etag = response.headers.get("ETag")
+                        resp_lm = response.headers.get("Last-Modified")
+                except urllib.error.HTTPError as e:
+                    if e.code == 304:
+                        return
+                    raise
+
+                parsed = json.loads(content)
+                if isinstance(parsed, list) and len(parsed) > 1000:
+                    os.makedirs(os.path.dirname(self.cache_file) or ".", exist_ok=True)
+                    atomic_write_text(self.cache_file, content)
+                    self._save_http_meta(resp_etag, resp_lm)
+                    self._index(parsed)
+                    print(f"[CardDB] Updated cards database ({len(self.cards_by_dbfid)} cards, locale={self.locale})")
+                    self.sync_renders()
+                    callbacks = list(self._update_listeners)
+                    if on_updated and on_updated not in callbacks:
+                        callbacks.append(on_updated)
+                    for cb in callbacks:
+                        try:
+                            cb(len(self.cards_by_dbfid))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            finally:
+                with self._refresh_lock:
+                    self._refresh_in_flight = False
+
+        threading.Thread(target=_worker, daemon=True, name="carddb-update").start()
+        return True
+
+    def refresh_in_background_if_stale(
+        self,
+        max_age_hours: float = 24.0,
+        force: bool = False,
+        on_updated=None,
+        conditional: bool = True,
+    ) -> bool:
+        """Refreshes cards JSON from HearthstoneJSON in background.
+
+        When conditional=True (default), always performs a lightweight If-None-Match /
+        If-Modified-Since check (rate-limited by min_interval_sec) so balance patches
+        are picked up immediately instead of waiting 24 hours.
+        """
+        if conditional:
+            min_interval = 0.0 if (force or float(max_age_hours) <= 0.0) else 300.0
+            return self.check_for_update_in_background(
+                min_interval_sec=min_interval,
+                force=force,
+                on_updated=on_updated,
+            )
         is_stale = force or not os.path.exists(self.cache_file)
         if not is_stale:
             try:
@@ -109,36 +236,7 @@ class CardDatabase:
                 is_stale = True
         if not is_stale:
             return False
-
-        self._refresh_in_flight = True
-
-        def _worker():
-            try:
-                url = DEFAULT_URL.format(locale=self.locale)
-                req = urllib.request.Request(
-                    url,
-                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TopstoneTracker/1.3"},
-                )
-                with urllib.request.urlopen(req, timeout=30) as response:
-                    content = response.read().decode("utf-8")
-                parsed = json.loads(content)
-                if isinstance(parsed, list) and len(parsed) > 1000:
-                    os.makedirs(os.path.dirname(self.cache_file) or ".", exist_ok=True)
-                    tmp_path = self.cache_file + ".tmp"
-                    with open(tmp_path, "w", encoding="utf-8") as f:
-                        f.write(content)
-                    os.replace(tmp_path, self.cache_file)
-                    self._index(parsed)
-                    self.sync_renders()
-                    if on_updated:
-                        on_updated(len(self.cards_by_dbfid))
-            except Exception:
-                pass
-            finally:
-                self._refresh_in_flight = False
-
-        threading.Thread(target=_worker, daemon=True).start()
-        return True
+        return self.check_for_update_in_background(min_interval_sec=0.0, force=True, on_updated=on_updated)
 
     def sync_renders(self) -> None:
         """Deletes cached card renders whose card changed (balance patch). Safe to call from any thread."""
@@ -159,21 +257,37 @@ class CardDatabase:
         print(t("console.carddb_loaded", count=len(self.cards_by_dbfid), locale=self.locale))
 
     def _index(self, card_list: list) -> None:
-        self.cards_by_dbfid.clear()
-        self.cards_by_id.clear()
-        self.cards_by_name.clear()
+        new_dbf: Dict[int, Dict[str, Any]] = {}
+        new_id: Dict[str, Dict[str, Any]] = {}
+        new_name: Dict[str, Dict[str, Any]] = {}
         for card in card_list:
             dbf = card.get("dbfId")
             cid = card.get("id")
             name = card.get("name")
             if dbf is not None:
-                self.cards_by_dbfid[dbf] = card
+                new_dbf[dbf] = card
             if cid:
-                self.cards_by_id[cid] = card
+                new_id[cid] = card
             if name:
                 norm_name = name.lower().strip()
-                if norm_name not in self.cards_by_name or card.get("collectible", False):
-                    self.cards_by_name[norm_name] = card
+                if norm_name not in new_name or card.get("collectible", False):
+                    new_name[norm_name] = card
+
+        # Update shared dicts in-place without clearing first so concurrent readers never see empty maps.
+        self.cards_by_dbfid.update(new_dbf)
+        for k in list(self.cards_by_dbfid.keys()):
+            if k not in new_dbf:
+                self.cards_by_dbfid.pop(k, None)
+
+        self.cards_by_id.update(new_id)
+        for k in list(self.cards_by_id.keys()):
+            if k not in new_id:
+                self.cards_by_id.pop(k, None)
+
+        self.cards_by_name.update(new_name)
+        for k in list(self.cards_by_name.keys()):
+            if k not in new_name:
+                self.cards_by_name.pop(k, None)
 
         CardDatabase._shared_cards_by_dbfid = self.cards_by_dbfid
         CardDatabase._shared_cards_by_id = self.cards_by_id

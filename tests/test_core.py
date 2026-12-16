@@ -1937,5 +1937,511 @@ class DerivedCounterTests(ReviewFixBase):
         self.assertEqual(gs.friendly_overdrawn_cards, ["CATA_492", "CS2_029"])
 
 
+class OpponentLeakGuardTests(ReviewFixBase):
+    """Regression tests ensuring Power.log hidden-opponent leaks are never surfaced."""
+
+    def _make_leak_env(self):
+        cards = {
+            "JAIL_397": {"id": "JAIL_397", "type": "MINION", "name": "Commander Beatrix", "cost": 5, "rarity": "LEGENDARY",
+                         "mechanics": ["START_OF_GAME_KEYWORD", "TAUNT"]},
+            "EDR_000": {"id": "EDR_000", "type": "MINION", "name": "Ysera, Emerald Aspect", "cost": 9, "rarity": "LEGENDARY",
+                        "mechanics": ["START_OF_GAME_KEYWORD"]},
+            "EDR_100t5": {"id": "EDR_100t5", "type": "SPELL", "name": "Living Nightmare", "cost": 0, "rarity": "EPIC", "text": "+2/+2."},
+            "EDR_100t5e": {"id": "EDR_100t5e", "type": "ENCHANTMENT", "name": "Living Nightmare", "cost": 0},
+            "EDR_102t": {"id": "EDR_102t", "type": "SPELL", "name": "Dark Gift", "cost": 0},
+            "BE_993": {"id": "BE_993", "type": "MINION", "name": "Shadewing", "cost": 2},
+            "BE_EVENT_108": {"id": "BE_EVENT_108", "type": "SPELL", "name": "Whispers of the Old Gods", "cost": 4},
+            "TLC_252": {"id": "TLC_252", "type": "MINION", "name": "Dissolving Ooze", "cost": 3},
+            "CS2_029": {"id": "CS2_029", "type": "SPELL", "name": "Fireball", "cost": 4},
+            "JAIL_509": {"id": "JAIL_509", "dbfId": 126125, "type": "MINION", "name": "Godfrey the Betrayer", "cost": 4,
+                         "mechanics": ["START_OF_GAME_KEYWORD"]},
+            "JAIL_509e": {"id": "JAIL_509e", "type": "ENCHANTMENT", "name": "Godfrey's Atlas", "cost": 0},
+            "TIME_701": {"id": "TIME_701", "type": "SPELL", "name": "Waveshaping", "cost": 1,
+                         "text": "Discover a card from your deck. Put the other two on the bottom of your deck."},
+            "CORE_EDR_004_2026": {"id": "CORE_EDR_004_2026", "type": "MINION", "name": "Raptor Herald", "cost": 3},
+            "TLC_817t": {"id": "TLC_817t", "type": "SPELL", "name": "Cleanse the Shadow", "cost": 1},
+            "TLC_817t3": {"id": "TLC_817t3", "type": "MINION", "name": "Sol'etos, Cycle's Rebirth", "cost": 5},
+        }
+        gs, parser = self._make(cards)
+        gs.turn = 3
+        gs.mulligan_active = False
+        return gs, parser
+
+    def test_leak1_start_of_game_entity_name_and_slot_not_leaked(self):
+        gs, parser = self._make_leak_env()
+        gs.turn = 1
+        hidden_ent = "[entityName=Commander Beatrix id=53 zone=DECK zonePos=0 cardId= player=2]"
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=53 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=DECK",
+            # Opponent draws id=53 into hand slot 2 before Start of Game reveal
+            f"TAG_CHANGE Entity={hidden_ent} tag=ZONE value=HAND ",
+            f"TAG_CHANGE Entity={hidden_ent} tag=ZONE_POSITION value=2 ",
+            # Start of Game banner reveal + immediate HIDE_ENTITY
+            f"BLOCK_START BlockType=TRIGGER Entity={hidden_ent} EffectCardId=x EffectIndex=6 Target=0 SubOption=-1 TriggerKeyword=START_OF_GAME_KEYWORD",
+            f"    SHOW_ENTITY - Updating Entity={hidden_ent} CardID=JAIL_397",
+            "        tag=CONTROLLER value=2",
+            "        tag=CARDTYPE value=MINION",
+            "        tag=ZONE value=HAND",
+            "        tag=ZONE_POSITION value=2",
+            "        tag=START_OF_GAME_KEYWORD value=1",
+            "BLOCK_END",
+            f"BLOCK_START BlockType=TRIGGER Entity={hidden_ent} EffectCardId=x EffectIndex=4 Target=0 SubOption=-1 TriggerKeyword=START_OF_GAME_KEYWORD",
+            f"    HIDE_ENTITY - Entity={hidden_ent} tag=ZONE value=HAND",
+            f"    TAG_CHANGE Entity={hidden_ent} tag=REVEALED value=0 ",
+            "BLOCK_END",
+            # Later TAG_CHANGE still carries leaked entityName with empty cardId
+            "TAG_CHANGE Entity=[entityName=Commander Beatrix id=53 zone=HAND zonePos=2 cardId= player=2] tag=ZONE_POSITION value=1 ",
+        ])
+        # Public Start of Game banner IS recorded at deck level
+        self.assertEqual([c["card_id"] for c in gs.opponent_start_of_game_cards], ["JAIL_397"])
+        # Hidden entity / hand slot must NOT learn card_id or name
+        self.assertEqual(parser.entities[53].get("card_id", ""), "")
+        self.assertEqual(parser.entities[53].get("name", ""), "")
+        self.assertNotIn(53, gs.opponent_deck_known_cards)
+        slot = [c for c in gs.opponent_hand_cards if c["entity_id"] == 53]
+        self.assertEqual(len(slot), 1)
+        self.assertEqual(slot[0].get("card_id", ""), "")
+        self.assertEqual(slot[0].get("name", ""), "")
+
+    def test_leak2_dark_gift_hidden_in_hand_not_leaked_until_played(self):
+        gs, parser = self._make_leak_env()
+        card_112 = "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=112 zone=SETASIDE zonePos=0 cardId= player=2]"
+        gift_115 = "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=115 zone=SETASIDE zonePos=0 cardId= player=2]"
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=112 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=SETASIDE",
+            "FULL_ENTITY - Creating ID=115 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=SETASIDE",
+            "FULL_ENTITY - Creating ID=118 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=SETASIDE",
+            # Hidden card enters opponent hand; hidden Dark Gift spell casts onto it
+            f"TAG_CHANGE Entity={card_112} tag=ZONE value=HAND ",
+            f"SHOW_ENTITY - Updating Entity={gift_115} CardID=EDR_100t5",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=SPELL",
+            "    tag=TAG_SCRIPT_DATA_NUM_1 value=112",
+            "    tag=ZONE value=PLAY",
+            "    tag=IS_NIGHTMARE_BONUS value=1",
+            f"TAG_CHANGE Entity={gift_115} tag=ZONE value=GRAVEYARD ",
+            "TAG_CHANGE Entity=112 tag=DARK_GIFT_ENTITY value=115 ",
+            "TAG_CHANGE Entity=[entityName=Living Nightmare id=118 zone=PLAY zonePos=0 cardId=EDR_100t5e player=2] tag=ATTACHED value=112 ",
+        ])
+        # While card 112 is still hidden in opponent hand, no Dark Gift info may leak
+        self.assertEqual(gs.opponent_known_dark_gifts, {})
+        self.assertEqual(gs.opponent_spells_cast, [])
+        hc = [c for c in gs.opponent_hand_cards if c["entity_id"] == 112][0]
+        self.assertEqual(hc.get("dark_gift_name", ""), "")
+        self.assertEqual(hc.get("dark_gift_cid", ""), "")
+        self.assertEqual(hc.get("card_id", ""), "")
+
+        # Once opponent publicly plays 112 onto the board, the Dark Gift IS public
+        self.feed(parser, [
+            "BLOCK_START BlockType=PLAY Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=112 zone=HAND zonePos=1 cardId= player=2] EffectCardId=x EffectIndex=0 Target=0 SubOption=-1",
+            "    SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=112 zone=HAND zonePos=1 cardId= player=2] CardID=BE_993",
+            "        tag=CONTROLLER value=2",
+            "        tag=CARDTYPE value=MINION",
+            "        tag=ZONE value=PLAY",
+            "        tag=DARK_GIFT_ENTITY value=115",
+            "    SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=118 zone=PLAY zonePos=0 cardId= player=2] CardID=EDR_100t5e",
+            "        tag=CONTROLLER value=2",
+            "        tag=CARDTYPE value=ENCHANTMENT",
+            "        tag=ATTACHED value=112",
+            "        tag=ZONE value=PLAY",
+            "BLOCK_END",
+        ])
+        self.assertTrue(any(dg["card_id"] == "EDR_100t5" for dg in gs.opponent_known_dark_gifts.values()))
+
+    def test_leak3_deck_discover_proxy_copied_from_not_propagated_to_opponent(self):
+        gs, parser = self._make_leak_env()
+        proxy_167 = "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=167 zone=SETASIDE zonePos=0 cardId= player=2]"
+        deck_49 = "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=49 zone=DECK zonePos=0 cardId= player=2]"
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=49 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=DECK",
+            "FULL_ENTITY - Creating ID=167 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=SETASIDE",
+            # Chosen proxy is SHOW_ENTITY'd into GRAVEYARD with COPIED_FROM_ENTITY_ID=49
+            f"SHOW_ENTITY - Updating Entity={proxy_167} CardID=BE_EVENT_108",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=SPELL",
+            "    tag=ZONE value=GRAVEYARD",
+            "    tag=COPIED_FROM_ENTITY_ID value=49",
+            # Original hidden deck card 49 is drawn into opponent hand
+            f"TAG_CHANGE Entity={deck_49} tag=ZONE value=HAND ",
+            f"TAG_CHANGE Entity={deck_49} tag=ZONE_POSITION value=1 ",
+        ])
+        self.assertEqual(parser.entities[49].get("card_id", ""), "")
+        self.assertNotIn(49, gs.opponent_deck_known_cards)
+        self.assertEqual(gs.opponent_spells_cast, [])
+        hc = [c for c in gs.opponent_hand_cards if c["entity_id"] == 49][0]
+        self.assertEqual(hc.get("card_id", ""), "")
+        self.assertEqual(hc.get("name", ""), "")
+
+        # Godfrey overdraw reverse propagation (publicly burned card) must still work
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=100 CardID=JAIL_509e",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=PLAY",
+            "FULL_ENTITY - Creating ID=107 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=HAND",
+            "    tag=CREATOR value=100",
+            "FULL_ENTITY - Creating ID=108 CardID=CS2_029",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=GRAVEYARD",
+            "    tag=CREATOR value=100",
+            "    tag=COPIED_FROM_ENTITY_ID value=107",
+        ])
+        self.assertEqual(parser.entities[107].get("card_id"), "CS2_029")
+        godfrey_hc = [c for c in gs.opponent_hand_cards if c["entity_id"] == 107][0]
+        self.assertEqual(godfrey_hc.get("card_id"), "CS2_029")
+        self.assertTrue(godfrey_hc.get("is_overdrawn"))
+
+    def test_leak4_standard_discover_unpicked_options_not_recorded(self):
+        gs, parser = self._make_leak_env()
+        for eid, cid, ctype in ((86, "TLC_252", "MINION"), (87, "CS2_029", "SPELL"), (88, "EDR_000", "MINION")):
+            ent_str = f"[entityName=UNKNOWN ENTITY [cardType=INVALID] id={eid} zone=SETASIDE zonePos=0 cardId= player=2]"
+            self.feed(parser, [
+                f"FULL_ENTITY - Creating ID={eid} CardID=",
+                "    tag=CONTROLLER value=2",
+                "    tag=ZONE value=SETASIDE",
+                f"SHOW_ENTITY - Updating Entity={ent_str} CardID={cid}",
+                "    tag=CONTROLLER value=2",
+                f"    tag=CARDTYPE value={ctype}",
+                "    tag=ZONE value=GRAVEYARD",
+                "    tag=WAS_DISCOVER_OPTION value=1",
+            ])
+        self.assertEqual(gs.opponent_dead_minions, [])
+        self.assertEqual(gs.opponent_spells_cast, [])
+        self.assertEqual(gs.opponent_played_cards, {})
+        self.assertEqual(gs.opponent_start_of_game_cards, [])
+
+    def test_friendly_equivalents_still_work(self):
+        gs, parser = self._make_leak_env()
+        gs.friendly_name = "Hero"
+        # 1. Friendly COPIED_FROM_ENTITY_ID still propagates identity to our hidden deck card
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=10 CardID=",
+            "    tag=CONTROLLER value=1",
+            "    tag=ZONE value=DECK",
+            "FULL_ENTITY - Creating ID=201 CardID=CS2_029",
+            "    tag=CONTROLLER value=1",
+            "    tag=ZONE value=SETASIDE",
+            "    tag=COPIED_FROM_ENTITY_ID value=10",
+        ])
+        self.assertEqual(parser.entities[10].get("card_id"), "CS2_029")
+
+        # 2. Friendly Dark Gift during Discover still attaches to Discover context
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=210 CardID=EDR_100t5",
+            "    tag=CONTROLLER value=1",
+            "    tag=ZONE value=SETASIDE",
+            "FULL_ENTITY - Creating ID=211 CardID=BE_993",
+            "    tag=CONTROLLER value=1",
+            "    tag=ZONE value=SETASIDE",
+            "    tag=DARK_GIFT_ENTITY value=210",
+        ])
+        parser.current_discover_eids = [211]
+        ctx = parser._build_discover_context()
+        self.assertEqual(ctx["attachments"]["BE_993"]["card_id"], "EDR_100t5")
+        self.assertEqual(parser.entities[211].get("dark_gift_cid"), "EDR_100t5")
+
+        # 3. Friendly Waveshaping put-on-bottom still marks our deck_bottom
+        gs.initial_deck = {"CS2_029": 1}
+        gs.remaining_deck = {"CS2_029": 0}
+        parser.entities[10]["zone"] = "HAND"
+        self.feed(parser, [
+            "BLOCK_START BlockType=PLAY Entity=[entityName=Waveshaping id=220 zone=HAND zonePos=1 cardId=TIME_701 player=1] EffectCardId=x EffectIndex=0 Target=0 SubOption=-1",
+            "    HIDE_ENTITY - Entity=[entityName=Fireball id=10 zone=HAND zonePos=1 cardId=CS2_029 player=1] tag=ZONE value=DECK",
+            "BLOCK_END",
+        ])
+        self.assertEqual(gs.deck_bottom.get(10), "CS2_029")
+
+    def test_leak5_godfrey_sog_proxy_and_duos_copied_from_blocked(self):
+        # 1. Duos scenario: friendly_id=2, opponent_id=4, second opponent is player 3.
+        # Godfrey Start-of-Game SETASIDE proxy (id=161) points COPIED_FROM_ENTITY_ID=74 (hidden in player 3 hand);
+        # later id=74 is passed via portal to player 4 (opponent_id). Must NOT leak JAIL_509 or mark overdrawn.
+        gs, parser = self._make_leak_env()
+        gs.friendly_id = 2
+        gs.opponent_id = 4
+        gs.is_duos = True
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=74 CardID=",
+            "    tag=ZONE value=HAND",
+            "    tag=CONTROLLER value=3",
+            "    tag=ENTITY_ID value=74",
+            "FULL_ENTITY - Creating ID=161 CardID=JAIL_509",
+            "    tag=CONTROLLER value=3",
+            "    tag=CARDTYPE value=MINION",
+            "    tag=ZONE value=SETASIDE",
+            "    tag=CREATOR value=74",
+            "    tag=START_OF_GAME_KEYWORD value=1",
+            "    tag=CREATOR_DBID value=126125",
+            "    tag=COPIED_FROM_ENTITY_ID value=74",
+            # Portal pass from player 3 to player 4 (active opponent)
+            "FULL_ENTITY - Creating ID=74 CardID=",
+            "    tag=ZONE value=HAND",
+            "    tag=CONTROLLER value=4",
+            "    tag=ZONE_POSITION value=1",
+        ])
+        self.assertEqual(parser.entities[74].get("card_id", ""), "")
+        self.assertFalse(parser.entities[74].get("is_overdrawn", False))
+        hc74 = [c for c in gs.opponent_hand_cards if c["entity_id"] == 74]
+        self.assertEqual(len(hc74), 1)
+        self.assertEqual(hc74[0].get("card_id", ""), "")
+        self.assertFalse(hc74[0].get("is_overdrawn", False))
+
+        # 2. 1v1 scenario: Godfrey SETASIDE proxy after HIDE_ENTITY must not re-identify hidden deck card 135
+        gs2, parser2 = self._make_leak_env()
+        self.feed(parser2, [
+            "FULL_ENTITY - Creating ID=135 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=DECK",
+            "FULL_ENTITY - Creating ID=149 CardID=JAIL_509",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=MINION",
+            "    tag=ZONE value=SETASIDE",
+            "    tag=CREATOR value=135",
+            "    tag=START_OF_GAME_KEYWORD value=1",
+            "    tag=CREATOR_DBID value=126125",
+            "    tag=COPIED_FROM_ENTITY_ID value=135",
+        ])
+        self.assertEqual(parser2.entities[135].get("card_id", ""), "")
+        self.assertFalse(parser2.entities[135].get("is_overdrawn", False))
+
+    def test_leak6_pre_mulligan_start_of_game_does_not_invert_friendly_id(self):
+        gs, parser = self._make_leak_env()
+        gs.friendly_id = 0
+        gs.opponent_id = 0
+        gs.turn = 1
+        gs.mulligan_active = True
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=53 CardID=",
+            "    tag=ZONE value=DECK",
+            "    tag=CONTROLLER value=2",
+            "FULL_ENTITY - Creating ID=10 CardID=",
+            "    tag=ZONE value=DECK",
+            "    tag=CONTROLLER value=1",
+            # Opponent's Commander Beatrix triggers SHOW_ENTITY + HIDE_ENTITY BEFORE opening hand draw
+            "BLOCK_START BlockType=TRIGGER Entity=53 EffectCardId=x EffectIndex=2 Target=0 SubOption=-1",
+            "    SHOW_ENTITY - Updating Entity=53 CardID=JAIL_397",
+            "        tag=CONTROLLER value=2",
+            "        tag=CARDTYPE value=MINION",
+            "        tag=ZONE value=DECK",
+            "        tag=START_OF_GAME_KEYWORD value=1",
+            "    HIDE_ENTITY - Entity=53 tag=ZONE value=DECK",
+            "BLOCK_END",
+            # Friendly player (player 1) draws opening hand before PrintGame() arrives
+            "SHOW_ENTITY - Updating Entity=10 CardID=CS2_029",
+            "    tag=CONTROLLER value=1",
+            "    tag=CARDTYPE value=SPELL",
+            "    tag=ZONE value=HAND",
+            "    tag=ZONE_POSITION value=1",
+            "GameState.DebugPrintGame() - PlayerID=1, PlayerName=Hero#1234",
+            "GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+        ])
+        self.assertEqual(gs.friendly_id, 1)
+        self.assertEqual(gs.opponent_id, 2)
+        # Our own Fireball must NOT be in opponent_hand_cards
+        self.assertEqual([c for c in gs.opponent_hand_cards if c.get("entity_id") == 10], [])
+        self.assertTrue(any(c.get("card_id") == "CS2_029" for c in gs.player_hand_cards))
+        # Opponent's pre-mulligan Beatrix must be scrubbed in DECK
+        self.assertEqual(parser.entities[53].get("card_id", ""), "")
+
+    def test_hide_entity_into_hand_preserves_bounced_and_created_cards(self):
+        gs, parser = self._make_leak_env()
+        # 1. Opponent plays a minion (even a Start-of-Game minion!) to PLAY, then it is bounced to HAND via HIDE_ENTITY
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=43 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=HAND",
+            "SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=43 zone=HAND zonePos=1 cardId= player=2] CardID=CORE_EDR_004_2026",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=MINION",
+            "    tag=ZONE value=PLAY",
+            "HIDE_ENTITY - Entity=[entityName=Raptor Herald id=43 zone=PLAY zonePos=1 cardId=CORE_EDR_004_2026 player=2] tag=ZONE value=HAND",
+        ])
+        self.assertEqual(parser.entities[43].get("card_id"), "CORE_EDR_004_2026")
+        hc43 = [c for c in gs.opponent_hand_cards if c["entity_id"] == 43]
+        self.assertEqual(len(hc43), 1)
+        self.assertEqual(hc43[0].get("card_id"), "CORE_EDR_004_2026")
+
+        # 2. Bounced Start-of-Game minion that WAS played to board also keeps identity on HIDE_ENTITY -> HAND
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=44 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=HAND",
+            "SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=44 zone=HAND zonePos=2 cardId= player=2] CardID=EDR_000",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=MINION",
+            "    tag=ZONE value=PLAY",
+            "    tag=START_OF_GAME_KEYWORD value=1",
+            "HIDE_ENTITY - Entity=[entityName=Ysera, Emerald Aspect id=44 zone=PLAY zonePos=2 cardId=EDR_000 player=2] tag=ZONE value=HAND",
+        ])
+        self.assertEqual(parser.entities[44].get("card_id"), "EDR_000")
+        hc44 = [c for c in gs.opponent_hand_cards if c["entity_id"] == 44]
+        self.assertEqual(len(hc44), 1)
+        self.assertEqual(hc44[0].get("card_id"), "EDR_000")
+
+        # 3. Publicly created Quest reward shown then HIDE_ENTITY'd into HAND preserves identity
+        self.feed(parser, [
+            "FULL_ENTITY - Creating ID=82 CardID=TLC_817t",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=SECRET",
+            "FULL_ENTITY - Creating ID=192 CardID=",
+            "    tag=CONTROLLER value=2",
+            "    tag=ZONE value=HAND",
+            "    tag=CREATOR value=82",
+            "SHOW_ENTITY - Updating Entity=192 CardID=TLC_817t3",
+            "    tag=CONTROLLER value=2",
+            "    tag=CARDTYPE value=MINION",
+            "    tag=ZONE value=HAND",
+            "    tag=CREATOR value=82",
+            "    tag=REVEALED value=1",
+            "HIDE_ENTITY - Entity=192 tag=ZONE value=HAND",
+        ])
+        self.assertEqual(parser.entities[192].get("card_id"), "TLC_817t3")
+        hc192 = [c for c in gs.opponent_hand_cards if c["entity_id"] == 192]
+        self.assertEqual(len(hc192), 1)
+        self.assertEqual(hc192[0].get("card_id"), "TLC_817t3")
+
+
+class TestCardDatabaseAutoUpdate(unittest.TestCase):
+    def setUp(self):
+        from src.cards.fetcher import CardDatabase
+        self._saved_state = (
+            dict(CardDatabase._shared_cards_by_dbfid),
+            dict(CardDatabase._shared_cards_by_id),
+            dict(CardDatabase._shared_cards_by_name),
+            CardDatabase._shared_locale,
+            CardDatabase._is_loaded,
+        )
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.cache_file = os.path.join(self.tmpdir.name, "cards_all.json")
+        # >1000 entries to satisfy the sanity check in check_for_update_in_background
+        self.initial_cards = [
+            {"id": "BE_EVENT_106", "dbfId": 132663, "name": "Arcane Seal", "cost": 4, "type": "SPELL", "collectible": True}
+        ] + [
+            {"id": f"TEST_{i}", "dbfId": 200000 + i, "name": f"Test Card {i}", "cost": 1, "type": "MINION"}
+            for i in range(1005)
+        ]
+        with open(self.cache_file, "w", encoding="utf-8") as f:
+            json.dump(self.initial_cards, f)
+        CardDatabase._is_loaded = False
+        CardDatabase._shared_locale = ""
+
+    def tearDown(self):
+        from src.cards.fetcher import CardDatabase
+        dbf, by_id, by_name, loc, loaded = self._saved_state
+        CardDatabase._shared_cards_by_dbfid.clear()
+        CardDatabase._shared_cards_by_dbfid.update(dbf)
+        CardDatabase._shared_cards_by_id.clear()
+        CardDatabase._shared_cards_by_id.update(by_id)
+        CardDatabase._shared_cards_by_name.clear()
+        CardDatabase._shared_cards_by_name.update(by_name)
+        CardDatabase._shared_locale = loc
+        CardDatabase._is_loaded = loaded
+        self.tmpdir.cleanup()
+
+    def test_conditional_check_304_and_200_balance_patch(self):
+        import urllib.error
+        import urllib.request
+        from unittest.mock import patch
+        from src.cards.fetcher import CardDatabase
+
+        db = CardDatabase(cache_file=self.cache_file, locale="enUS")
+        db.load()
+        self.assertEqual(db.get_by_id("BE_EVENT_106")["cost"], 4)
+
+        notified = []
+        done = threading.Event()
+
+        def _on_upd(cnt):
+            notified.append(cnt)
+            done.set()
+
+        db.add_update_listener(_on_upd)
+
+        # 1) Server returns 304 Not Modified -> no rewrite, no listener called
+        seen_headers = {}
+
+        def _fake_304(req, timeout=30):
+            seen_headers.update(dict(req.header_items()))
+            raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", {}, None)
+
+        with patch.object(urllib.request, "urlopen", side_effect=_fake_304):
+            started = db.check_for_update_in_background(min_interval_sec=0.0)
+            self.assertTrue(started)
+            # Wait for background worker to finish
+            deadline = time.time() + 3.0
+            while db._refresh_in_flight and time.time() < deadline:
+                time.sleep(0.01)
+
+        self.assertIn("If-modified-since", {k.capitalize(): v for k, v in seen_headers.items()})
+        self.assertEqual(notified, [])
+        self.assertEqual(db.get_by_id("BE_EVENT_106")["cost"], 4)
+
+        # 2) Server returns 200 OK with Arcane Seal nerfed to 5 mana -> updates in memory + disk + notifies
+        patched = [dict(c) for c in self.initial_cards]
+        patched[0]["cost"] = 5
+        payload = json.dumps(patched).encode("utf-8")
+
+        class _FakeResp:
+            headers = {"ETag": '"patch-v2"', "Last-Modified": "Tue, 15 Dec 2026 20:41:18 GMT"}
+            def read(self):
+                return payload
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        with patch.object(urllib.request, "urlopen", return_value=_FakeResp()), \
+             patch.object(db, "sync_renders") as mock_sync:
+            started = db.check_for_update_in_background(min_interval_sec=0.0)
+            self.assertTrue(started)
+            self.assertTrue(done.wait(timeout=3.0))
+            deadline = time.time() + 3.0
+            while db._refresh_in_flight and time.time() < deadline:
+                time.sleep(0.01)
+
+        self.assertEqual(db.get_by_id("BE_EVENT_106")["cost"], 5)
+        self.assertEqual(db.get_by_dbfid(132663)["cost"], 5)
+        self.assertEqual(len(notified), 1)
+        mock_sync.assert_called_once()
+        meta = db._load_http_meta()
+        self.assertEqual(meta.get("etag"), '"patch-v2"')
+
+    def test_power_parser_cost_mismatch_triggers_conditional_update(self):
+        from unittest.mock import MagicMock
+        from src.engine.game_state import GameState
+        from src.parsers.power_parser import PowerParser
+
+        db = MagicMock()
+        db.get_by_id.return_value = {"id": "BE_EVENT_106", "name": "Arcane Seal", "cost": 4, "type": "SPELL"}
+        db.get_by_dbfid.return_value = None
+        db.check_for_update_in_background.return_value = True
+
+        gs = GameState(db)
+        parser = PowerParser(gs, db)
+
+        for ln in [
+            "D 03:50:46.5479937 GameState.DebugPrintPower() -     SHOW_ENTITY - Updating Entity=[entityName=UNKNOWN ENTITY [cardType=INVALID] id=31 zone=DECK zonePos=0 cardId= player=1] CardID=BE_EVENT_106",
+            "D 03:50:46.5479937 GameState.DebugPrintPower() -         tag=CONTROLLER value=1",
+            "D 03:50:46.5479937 GameState.DebugPrintPower() -         tag=CARDTYPE value=SPELL",
+            "D 03:50:46.5479937 GameState.DebugPrintPower() -         tag=COST value=5",
+            "D 03:50:46.5479937 GameState.DebugPrintPower() -         tag=ZONE value=HAND",
+        ]:
+            parser.parse_line(ln)
+
+        db.check_for_update_in_background.assert_called_once_with(min_interval_sec=600.0)
+
+
 if __name__ == "__main__":
     unittest.main()

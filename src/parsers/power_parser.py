@@ -11,6 +11,7 @@ START_OF_GAME_CARD_IDS = {
     "SW_448",   # Darkbishop Benedictus
     "DMF_254",  # C'Thun, the Shattered
     "JAIL_384", # Chainbreaker Hogger
+    "JAIL_397", # Commander Beatrix
     "JAIL_509", # Godfrey the Betrayer
     "JAIL_430", # Azalina Soulsever
     "JAIL_800", # Mug'Zee
@@ -258,11 +259,67 @@ class PowerParser:
         """Determines whether an opponent hand card is generated rather than native/Start-of-Game/opening-hand."""
         if ent.get("creator_name") or ent.get("creator_cid") or ent.get("was_discover"):
             return True
-        if ent.get("is_start_of_game") or (cid and cid in START_OF_GAME_CARD_IDS):
+        if ent.get("is_start_of_game") or self._is_start_of_game_card(cid):
             return False
         if self.state.mulligan_active or self.state.turn == 0:
             return False
         return old_zone in ("SETASIDE", "GRAVEYARD", "UNKNOWN")
+
+    _HIDDEN_OPPONENT_ZONES = frozenset({"DECK", "HAND", "SETASIDE", "UNKNOWN", ""})
+
+    def _in_start_of_game_block(self, stream: str = "GS") -> bool:
+        return any(b.get("is_start_of_game") for b in self.block_source_stack.get(stream, []))
+
+    def _is_start_of_game_card(self, cid: str, cinfo: Optional[Dict[str, Any]] = None) -> bool:
+        """True for Start of Game cards (explicit set or CardDB START_OF_GAME mechanic)."""
+        if not cid:
+            return False
+        if cid in START_OF_GAME_CARD_IDS:
+            return True
+        info = cinfo if cinfo is not None else (self.card_db.get_by_id(cid) if self.card_db else None)
+        if info:
+            mechs = info.get("mechanics") or []
+            if "START_OF_GAME_KEYWORD" in mechs or "START_OF_GAME" in mechs:
+                return True
+        return False
+
+    def _is_opponent_controller(self, ctrl: Optional[int]) -> bool:
+        """True for the opponent or any non-friendly player (e.g. Duos second opponent)."""
+        if not ctrl:
+            return False
+        if self.state.opponent_id and ctrl == self.state.opponent_id:
+            return True
+        if self.state.friendly_id and ctrl != self.state.friendly_id:
+            return True
+        return False
+
+    def _is_hidden_opponent_entity(self, ent: Optional[Dict[str, Any]], cid: str = "", ctrl: Optional[int] = None) -> bool:
+        """True for a non-friendly entity in a hidden zone without a publicly revealed CardID."""
+        if not ent:
+            return False
+        eff_ctrl = ctrl if ctrl is not None else ent.get("controller", 0)
+        if not self._is_opponent_controller(eff_ctrl):
+            return False
+        if cid or ent.get("card_id"):
+            return False
+        return (ent.get("zone") or "") in self._HIDDEN_OPPONENT_ZONES
+
+    def _is_hidden_dark_gift_card(self, cid: str, ent: Optional[Dict[str, Any]] = None) -> bool:
+        """True for internal Dark Gift choice/bonus spell entities (EDR_102t / EDR_100t*)."""
+        if cid and (cid == "EDR_102t" or cid.startswith("EDR_100t")):
+            return True
+        return bool(ent and ent.get("is_nightmare_bonus"))
+
+    def _scrub_hidden_opponent_entity(self, eid: int, ent: Dict[str, Any]) -> None:
+        """Clears leaked identity fields from a hidden opponent entity (e.g. after HIDE_ENTITY)."""
+        ent["card_id"] = ""
+        ent["name"] = ""
+        ent.pop("cost", None)
+        ent.pop("card_type", None)
+        ent.pop("dark_gift_eid", None)
+        ent.pop("dark_gift_cid", None)
+        ent.pop("dark_gift_name", None)
+        self.state.clear_opponent_hand_card_identity(eid)
 
     def _get_entity(self, eid: int) -> Dict[str, Any]:
         if eid not in self.entities:
@@ -823,8 +880,28 @@ class PowerParser:
         src_cid = src_ent.get("card_id", "")
         ent_cid = ent.get("card_id", "")
 
+        cr_cids = {ent.get("creator_cid", ""), src_ent.get("creator_cid", "")}
+        cr_names = (ent.get("creator_name", "") + " " + src_ent.get("creator_name", "")).lower()
+        # Only actual Godfrey overdraw reveals (never SETASIDE Start-of-Game helper proxies of JAIL_509 itself).
+        is_godfrey = (
+            (ent.get("zone") or "") != "SETASIDE"
+            and (
+                any(c == "JAIL_509e" for c in cr_cids)
+                or ("JAIL_509" in cr_cids and not ent.get("is_start_of_game"))
+                or "godfrey" in cr_names
+            )
+        )
+
         # 1. Forward propagation: source is known, copy is hidden
         if src_cid and not ent_cid:
+            # Never leak hidden/proxy identity into a hidden opponent/non-friendly entity (only visible board copies or Godfrey overdraw).
+            if (
+                self._is_opponent_controller(ent.get("controller"))
+                and (ent.get("zone") or "") in self._HIDDEN_OPPONENT_ZONES
+                and not is_godfrey
+                and src_ent.get("zone") != "PLAY"
+            ):
+                return
             src_info = self.card_db.get_by_id(src_cid) if self.card_db else None
             if self._is_real_playable_card(src_cid, src_info):
                 ent["card_id"] = src_cid
@@ -837,6 +914,13 @@ class PowerParser:
 
         # 2. Reverse propagation: revealed copy exposes hidden source (e.g. Godfrey overdraw)
         elif ent_cid and not src_cid:
+            # Never propagate identity from a SETASIDE/GRAVEYARD proxy into a hidden opponent/non-friendly hand/deck entity.
+            if (
+                self._is_opponent_controller(src_ent.get("controller"))
+                and (src_ent.get("zone") or "") in self._HIDDEN_OPPONENT_ZONES
+                and not is_godfrey
+            ):
+                return
             ent_info = self.card_db.get_by_id(ent_cid) if self.card_db else None
             if self._is_real_playable_card(ent_cid, ent_info):
                 src_ent["card_id"] = ent_cid
@@ -847,12 +931,6 @@ class PowerParser:
                 else:
                     base_cost = ent.get("cost", 0)
 
-                cr_cids = {ent.get("creator_cid", ""), src_ent.get("creator_cid", "")}
-                cr_names = (ent.get("creator_name", "") + " " + src_ent.get("creator_name", "")).lower()
-                is_godfrey = (
-                    any(c in ("JAIL_509", "JAIL_509e") for c in cr_cids)
-                    or "godfrey" in cr_names
-                )
                 if is_godfrey:
                     src_ent["is_overdrawn"] = True
                     src_ent["cost"] = max(0, int(base_cost or 0) - 1)
@@ -1072,7 +1150,9 @@ class PowerParser:
                 if plr_val == self.state.friendly_id and self.state.friendly_id > 0:
                     self.state.record_rafaam_played(r_cid, is_friendly=True)
                 elif plr_val == self.state.opponent_id and self.state.opponent_id > 0:
-                    self.state.record_rafaam_played(r_cid, is_friendly=False)
+                    # Unpicked Discover / Deck-Discover proxies in SETASIDE are not played cards.
+                    if "zone=SETASIDE" not in line:
+                        self.state.record_rafaam_played(r_cid, is_friendly=False)
                 elif plr_val is None:
                     is_friendly = (getattr(self.state, "active_player_id", 0) == getattr(self.state, "friendly_id", 0))
                     self.state.record_rafaam_played(r_cid, is_friendly=is_friendly)
@@ -1111,7 +1191,12 @@ class PowerParser:
         _stream = "GS" if "GameState.DebugPrint" in line else "PTL"
         if "BLOCK_START" in line:
             m_bt = re.search(r'BlockType=(\w+)\s+Entity=(?P<ent>.+?)(?=\s+EffectCardId=|\s+EffectIndex=|\s+Target=|$)', line)
-            b_info: Dict[str, Any] = {"type": m_bt.group(1) if m_bt else "", "cid": "", "name": ""}
+            b_info: Dict[str, Any] = {
+                "type": m_bt.group(1) if m_bt else "",
+                "cid": "",
+                "name": "",
+                "is_start_of_game": "START_OF_GAME" in line,
+            }
             if m_bt:
                 b_ent_str = m_bt.group("ent")
                 b_eid = self._extract_id(b_ent_str)
@@ -1507,8 +1592,23 @@ class PowerParser:
                     except ValueError:
                         pass
                 elif stag == "COST":
-                    try: ent["cost"] = int(sval)
-                    except ValueError: pass
+                    try:
+                        parsed_cost = int(sval)
+                        ent["cost"] = parsed_cost
+                        if (
+                            "PowerTaskList." not in line
+                            and self.card_db
+                            and not getattr(self.state, "_is_backfill", False)
+                        ):
+                            cid_now = ent.get("card_id")
+                            if cid_now:
+                                cinfo_now = self.card_db.get_by_id(cid_now)
+                                if cinfo_now is not None and cinfo_now.get("cost") is not None:
+                                    if int(cinfo_now["cost"]) != parsed_cost:
+                                        if hasattr(self.card_db, "check_for_update_in_background"):
+                                            self.card_db.check_for_update_in_background(min_interval_sec=600.0)
+                    except ValueError:
+                        pass
                 elif stag == "CARDTYPE":
                     ent["card_type"] = sval
                 elif stag == "ATK":
@@ -1652,6 +1752,8 @@ class PowerParser:
                                         subtract_deck=False, entity_id=self.current_entity_id,
                                     )
                     elif ctrl == self.state.opponent_id:
+                        if sval == "PLAY" and not self._is_hidden_dark_gift_card(cid_val, ent):
+                            ent["was_in_play"] = True
                         if sval == "HAND" and old_zone != "HAND":
                             is_created = self._is_opponent_card_created(ent, old_zone, cid_val)
                             ent["is_created"] = is_created
@@ -1659,12 +1761,17 @@ class PowerParser:
                             is_coin = ((self.state.turn <= 1 or self.state.mulligan_active) and pos == 5 and not getattr(self.state, "has_coin", False)) or ("COIN" in (cid_val or "").upper())
                             if is_coin:
                                 self.opponent_coin_eid = self.current_entity_id
+                            is_sog_hidden = (
+                                (bool(ent.get("is_start_of_game")) or self._in_start_of_game_block(_stream))
+                                and not ent.get("was_in_play")
+                                and not is_created
+                            )
                             self.state.opponent_card_added_to_hand(
                                 self.current_entity_id,
                                 self.state.turn,
                                 is_created,
                                 is_coin=is_coin,
-                                card_id=cid_val,
+                                card_id="" if is_sog_hidden else cid_val,
                                 creator_name=ent.get("creator_name", ""),
                                 creator_cid=ent.get("creator_cid", ""),
                                 is_shattered=bool(ent.get("is_shattered", False)),
@@ -1692,7 +1799,7 @@ class PowerParser:
                         elif sval == "DECK" and cid_val:
                             cr_name = ent.get("creator_name", "")
                             is_sog_reveal = (
-                                (bool(ent.get("is_start_of_game")) or cid_val in START_OF_GAME_CARD_IDS)
+                                (bool(ent.get("is_start_of_game")) or self._is_start_of_game_card(cid_val) or self._in_start_of_game_block(_stream))
                                 and not cr_name
                                 and not ent.get("creator_cid")
                                 and old_zone in ("DECK", None, "")
@@ -1704,7 +1811,8 @@ class PowerParser:
                                 self.opponent_coin_eid = None
                             self.state.opponent_card_removed_from_hand(self.current_entity_id)
                             self._sync_opponent_hand_now()
-                            if cid_val:
+                            # Ignore SETASIDE -> GRAVEYARD unpicked Discover options and hidden Dark Gift spells.
+                            if cid_val and old_zone == "PLAY" and not self._is_hidden_dark_gift_card(cid_val, ent):
                                 cinfo = self.card_db.get_by_id(cid_val) if self.card_db else None
                                 ctype = cinfo.get("type", "") if cinfo else ent.get("card_type", "")
                                 if ctype == "MINION":
@@ -1752,20 +1860,51 @@ class PowerParser:
                 elif stag == "DARK_GIFT_ENTITY":
                     try:
                         gift_eid = int(sval)
-                        ent["dark_gift_eid"] = gift_eid
-                        gift_ent = self._get_entity(gift_eid)
-                        gift_cid = gift_ent.get("card_id", "")
-                        if gift_cid:
-                            cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
-                            g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
-                            ent["dark_gift_cid"] = gift_cid
-                            ent["dark_gift_name"] = g_name
-                            ctrl = ent.get("controller") or self.current_player_pid
-                            if ctrl == self.state.opponent_id:
-                                self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=self.current_entity_id)
-                        if getattr(self, "in_discover_choices", False) and self.current_discover_cids:
-                            ctx = self._build_discover_context()
-                            self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+                        ctrl = ent.get("controller") or self.current_player_pid
+                        # For opponent cards, only record Dark Gift once the card is publicly on board (PLAY).
+                        if ctrl == self.state.opponent_id:
+                            if ent.get("zone") == "PLAY":
+                                gift_ent = self._get_entity(gift_eid)
+                                gift_cid = gift_ent.get("card_id", "")
+                                if gift_cid:
+                                    cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                                    g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                                    ent["dark_gift_eid"] = gift_eid
+                                    ent["dark_gift_cid"] = gift_cid
+                                    ent["dark_gift_name"] = g_name
+                                    self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=self.current_entity_id)
+                        else:
+                            ent["dark_gift_eid"] = gift_eid
+                            gift_ent = self._get_entity(gift_eid)
+                            gift_cid = gift_ent.get("card_id", "")
+                            if gift_cid:
+                                cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                                g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                                ent["dark_gift_cid"] = gift_cid
+                                ent["dark_gift_name"] = g_name
+                            if getattr(self, "in_discover_choices", False) and self.current_discover_cids:
+                                ctx = self._build_discover_context()
+                                self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+                    except ValueError:
+                        pass
+                elif stag == "ATTACHED":
+                    try:
+                        target_eid = int(sval)
+                        target_ent = self._get_entity(target_eid)
+                        cid_self = ent.get("card_id", "")
+                        if cid_self and self._is_hidden_dark_gift_card(cid_self, ent):
+                            if target_ent.get("controller") == self.state.opponent_id:
+                                if target_ent.get("zone") == "PLAY":
+                                    cinfo = self.card_db.get_by_id(cid_self) if self.card_db else None
+                                    g_name = cinfo.get("name", cid_self) if cinfo else cid_self
+                                    target_ent["dark_gift_cid"] = cid_self
+                                    target_ent["dark_gift_name"] = g_name
+                                    self.state.record_opponent_dark_gift(self.current_entity_id, cid_self, name=g_name, target_eid=target_eid)
+                            else:
+                                cinfo = self.card_db.get_by_id(cid_self) if self.card_db else None
+                                g_name = cinfo.get("name", cid_self) if cinfo else cid_self
+                                target_ent["dark_gift_cid"] = cid_self
+                                target_ent["dark_gift_name"] = g_name
                     except ValueError:
                         pass
                 elif stag in ("CREATOR", "DISPLAYED_CREATOR", "CREATOR_DBID"):
@@ -1775,6 +1914,14 @@ class PowerParser:
                 elif stag == "IS_NIGHTMARE_BONUS":
                     if sval == "1":
                         ent["is_nightmare_bonus"] = True
+                elif stag == "START_OF_GAME_KEYWORD":
+                    if sval == "1":
+                        ent["is_start_of_game"] = True
+                        if ent.get("controller") == self.state.opponent_id and not ent.get("was_in_play"):
+                            if ent.get("card_id") or ent.get("name"):
+                                self.state.record_opponent_start_of_game(ent.get("card_id", ""), ent.get("name", ""))
+                            self.state.remove_opponent_deck_card(self.current_entity_id)
+                            self.state.clear_opponent_hand_card_identity(self.current_entity_id)
                 elif stag == "HERO_ENTITY" and self.current_player_pid:
                     self.hero_entity_to_player[int(sval)] = self.current_player_pid
             return
@@ -1810,6 +1957,7 @@ class PowerParser:
         if "PlayerID=" in line and "PlayerName=" in line:
             m_gp = self.re_game_player.search(line)
             if m_gp:
+                prev_fid, prev_oid = self.state.friendly_id, self.state.opponent_id
                 pid = int(m_gp.group("pid"))
                 pname = m_gp.group("pname").strip()
                 if not hasattr(self, "player_names_by_pid"):
@@ -1840,6 +1988,9 @@ class PowerParser:
                     elif self.state.friendly_id == 0:
                         # Player 1 often logs before Player 2 (UNKNOWN HUMAN PLAYER); store provisionally
                         self.state.opponent_name = pname.split('#')[0]
+                if (prev_fid or prev_oid) and (self.state.friendly_id, self.state.opponent_id) != (prev_fid, prev_oid):
+                    self._sync_friendly_hand_now()
+                    self._sync_opponent_hand_now()
                 self.state.notify()
             return
 
@@ -2116,8 +2267,16 @@ class PowerParser:
                     self.state.update_opponent_hero(hero_data)
                 return
 
-            # Mulligan / ilk kartlar açığa çıktığında SADECE friendly_id henüz bilinmiyorsa ata (Rakip start-of-game kartları friendly_id'yi ezmemelidir)
-            if plr and is_real_card and self.state.friendly_id == 0:
+            # Mulligan / ilk kartlar açığa çıktığında SADECE friendly_id henüz bilinmiyorsa ata
+            # (Rakip start-of-game kartları — örn. Commander Beatrix — açılış elinden önce SHOW_ENTITY olur; friendly_id'yi ezmemelidir)
+            if (
+                plr
+                and is_real_card
+                and self.state.friendly_id == 0
+                and not self._is_start_of_game_card(cid, cinfo)
+                and not self._in_start_of_game_block(_stream)
+                and not ent.get("is_start_of_game")
+            ):
                 self.state.friendly_id = plr
                 self.state.opponent_id = 1 if plr == 2 else 2
                 self.state.notify()
@@ -2175,20 +2334,26 @@ class PowerParser:
 
             # Rakip kart oynadığında / açığa çıktığında (Opponent)
             elif plr == self.state.opponent_id and self.state.opponent_id > 0 and cid and self._is_real_playable_card(cid, cinfo) and "PowerTaskList." not in line:
-                if cid in START_OF_GAME_CARD_IDS:
+                ezone = ent.get("zone") if eid else ""
+                m_zone = re.search(r'\bzone=(\w+)\b', estr)
+                if m_zone:
+                    ezone = m_zone.group(1)
+                is_sog_show = (
+                    (self._is_start_of_game_card(cid, cinfo) or self._in_start_of_game_block(_stream) or bool(ent.get("is_start_of_game")))
+                    and ezone != "SETASIDE"
+                    and not ent.get("was_discover")
+                    and not ent.get("creator_name")
+                    and not ent.get("creator_cid")
+                )
+                if is_sog_show:
                     if eid:
                         sent = self._get_entity(eid)
                         sent["is_start_of_game"] = True
-                        if not sent.get("creator_name") and not sent.get("creator_cid"):
-                            sent["is_created"] = False
+                        sent["is_created"] = False
                     self.state.record_opponent_start_of_game(cid, ent.get("name", ""))
                 if not self.state.mulligan_active and self.state.turn > 0:
                     if eid and (eid in self.mulligan_eids or eid in self.seen_friendly_draw_entities or ent.get("controller") == self.state.friendly_id):
                         return
-                    ezone = ent.get("zone") if eid else ""
-                    m_zone = re.search(r'\bzone=(\w+)\b', estr)
-                    if m_zone:
-                        ezone = m_zone.group(1)
                     # Yalnızca elden oynanan kartlar oynanmış sayılır
                     # Tokens (Fleeing Ur'zul vb.) ve Başlangıç kahramanları ASLA oynanmış kart değildir!
                     if ezone in ("PLAY", "SECRET"):
@@ -2200,9 +2365,11 @@ class PowerParser:
                         if is_from_hand and eid and eid not in self.seen_opponent_entities:
                             self._record_opponent_play_replay(eid, cid, cinfo)
                     elif ezone == "DECK":
-                        self.state.record_opponent_deck_card(eid, cid, creator_name=ent.get("creator_name", ""))
+                        if not is_sog_show:
+                            self.state.record_opponent_deck_card(eid, cid, creator_name=ent.get("creator_name", ""))
                     elif ezone == "HAND":
-                        self._sync_opponent_hand_now()
+                        if not (is_sog_show and not ent.get("was_in_play")):
+                            self._sync_opponent_hand_now()
             return
 
         # 6.0 BLOCK_START BlockType=FATIGUE (Yorgunluk hasarı başladığında deste sıfırlanır)
@@ -2277,7 +2444,7 @@ class PowerParser:
 
         # 6.5 HIDE_ENTITY (Mulligan, Tradeable, Typhoon veya desteye dönen kartlar)
         if "HIDE_ENTITY" in line and "PowerTaskList." not in line:
-            m_hid_eid = re.search(r'\bid=(\d+)\b', line)
+            m_hid_eid = re.search(r'(?:\bid=|\bEntity=)(\d+)\b', line)
             m_hid_zone = re.search(r'tag=ZONE\s+value=(\w+)', line)
             if m_hid_eid:
                 h_eid = int(m_hid_eid.group(1))
@@ -2309,15 +2476,36 @@ class PowerParser:
                                                                           to_bottom=self._source_puts_on_bottom(line, h_ent))
                     self._sync_friendly_hand_now()
                     self._sync_deck_counts_now()
-                elif h_ctrl == self.state.opponent_id:
-                    if h_new_zone == "DECK" and h_old_zone != "DECK":
-                        self._maybe_record_plague(h_eid)
-                        if h_cid:
-                            self.state.record_opponent_deck_card(h_eid, h_cid, creator_name=h_ent.get("creator_name", ""))
-                    elif h_old_zone == "DECK" and h_new_zone != "DECK":
+                elif self._is_opponent_controller(h_ctrl):
+                    was_public_on_board = (h_old_zone == "PLAY") or bool(h_ent.get("was_in_play"))
+                    is_sog_hide = (
+                        not was_public_on_board
+                        and (
+                            bool(h_ent.get("is_start_of_game"))
+                            or self._is_start_of_game_card(h_cid)
+                            or self._in_start_of_game_block("GS")
+                        )
+                    )
+                    is_hidden_reveal = (
+                        is_sog_hide
+                        or (h_old_zone == "DECK" and h_new_zone == "DECK")
+                    )
+                    if is_hidden_reveal and h_new_zone in ("HAND", "DECK", "SETASIDE"):
+                        self._scrub_hidden_opponent_entity(h_eid, h_ent)
                         self.state.remove_opponent_deck_card(h_eid)
-                    self._sync_opponent_hand_now()
-                    self._sync_deck_counts_now()
+                    elif h_ctrl == self.state.opponent_id:
+                        if h_new_zone == "DECK" and h_old_zone != "DECK":
+                            self._maybe_record_plague(h_eid)
+                            if h_cid:
+                                self.state.record_opponent_deck_card(h_eid, h_cid, creator_name=h_ent.get("creator_name", ""))
+                        elif h_old_zone == "DECK" and h_new_zone != "DECK":
+                            self.state.remove_opponent_deck_card(h_eid)
+                    if h_ctrl == self.state.opponent_id:
+                        self._sync_opponent_hand_now()
+                        self._sync_deck_counts_now()
+                elif not self.state.friendly_id and h_old_zone == "DECK" and h_new_zone == "DECK":
+                    # Pre-mulligan Start of Game DECK->DECK hide before friendly_id is resolved (e.g. Commander Beatrix).
+                    self._scrub_hidden_opponent_entity(h_eid, h_ent)
             return
 
         # 7. TAG_CHANGE
@@ -2347,14 +2535,24 @@ class PowerParser:
                             ent["cost"] = cinfo.get("cost", 0)
                         if not ent.get("card_type"):
                             ent["card_type"] = cinfo.get("type", "")
-                if ename and not ent.get("name"):
+                is_coin_tag = (
+                    "The Coin" in estr
+                    or (cid and "COIN" in cid.upper())
+                    or (ename and "Coin" in ename)
+                )
+                # Never identify a hidden opponent entity from leaked entityName when cardId is empty.
+                is_hidden_opp = (
+                    not is_coin_tag
+                    and self._is_hidden_opponent_entity(ent, cid=cid or "", ctrl=p_from_str or ent.get("controller", 0))
+                )
+                if ename and not ent.get("name") and not is_hidden_opp:
                     ent["name"] = ename
-                if "The Coin" in estr or (cid and "COIN" in cid.upper()) or (ename and "Coin" in ename):
+                if is_coin_tag:
                     ent["name"] = "The Coin"
                     ent["card_type"] = "SPELL"
                     ent["cost"] = 0
                     ent["is_created"] = True
-                if eid and (cid or ename):
+                if eid and (cid or ename) and not is_hidden_opp:
                     self.state.update_entity_card(eid, cid or ent.get("card_id", ""), ename or ent.get("name", ""))
 
             # Oyun Formatı Tespiti (Standard vs Wild vs Twist)
@@ -2561,20 +2759,31 @@ class PowerParser:
             elif tag == "DARK_GIFT_ENTITY" and ent:
                 try:
                     gift_eid = int(val)
-                    ent["dark_gift_eid"] = gift_eid
-                    gift_ent = self._get_entity(gift_eid)
-                    gift_cid = gift_ent.get("card_id", "")
-                    if gift_cid:
-                        cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
-                        g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
-                        ent["dark_gift_cid"] = gift_cid
-                        ent["dark_gift_name"] = g_name
-                        ctrl = ent.get("controller") or self._extract_player(estr)
-                        if ctrl == self.state.opponent_id:
-                            self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=eid)
-                    if getattr(self, "in_discover_choices", False) and self.current_discover_cids:
-                        ctx = self._build_discover_context()
-                        self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
+                    ctrl = ent.get("controller") or self._extract_player(estr)
+                    if ctrl == self.state.opponent_id:
+                        # Only record opponent Dark Gift once the card is publicly on board (PLAY).
+                        if ent.get("zone") == "PLAY":
+                            gift_ent = self._get_entity(gift_eid)
+                            gift_cid = gift_ent.get("card_id", "")
+                            if gift_cid:
+                                cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                                g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                                ent["dark_gift_eid"] = gift_eid
+                                ent["dark_gift_cid"] = gift_cid
+                                ent["dark_gift_name"] = g_name
+                                self.state.record_opponent_dark_gift(gift_eid, gift_cid, name=g_name, target_eid=eid)
+                    else:
+                        ent["dark_gift_eid"] = gift_eid
+                        gift_ent = self._get_entity(gift_eid)
+                        gift_cid = gift_ent.get("card_id", "")
+                        if gift_cid:
+                            cinfo = self.card_db.get_by_id(gift_cid) if self.card_db else None
+                            g_name = cinfo.get("name", gift_cid) if cinfo else gift_cid
+                            ent["dark_gift_cid"] = gift_cid
+                            ent["dark_gift_name"] = g_name
+                        if getattr(self, "in_discover_choices", False) and self.current_discover_cids:
+                            ctx = self._build_discover_context()
+                            self.state.set_discover_choices(self.current_discover_cids, source_cid=getattr(self, "current_discover_source_cid", ""), context=ctx)
                 except ValueError:
                     pass
 
@@ -2583,13 +2792,19 @@ class PowerParser:
                     target_eid = int(val)
                     target_ent = self._get_entity(target_eid)
                     cid_self = ent.get("card_id", "")
-                    if cid_self and (cid_self.startswith("EDR_100t") or ent.get("is_nightmare_bonus")):
-                        cinfo = self.card_db.get_by_id(cid_self) if self.card_db else None
-                        g_name = cinfo.get("name", cid_self) if cinfo else cid_self
-                        target_ent["dark_gift_cid"] = cid_self
-                        target_ent["dark_gift_name"] = g_name
+                    if cid_self and self._is_hidden_dark_gift_card(cid_self, ent):
                         if target_ent.get("controller") == self.state.opponent_id:
-                            self.state.record_opponent_dark_gift(eid, cid_self, name=g_name, target_eid=target_eid)
+                            if target_ent.get("zone") == "PLAY":
+                                cinfo = self.card_db.get_by_id(cid_self) if self.card_db else None
+                                g_name = cinfo.get("name", cid_self) if cinfo else cid_self
+                                target_ent["dark_gift_cid"] = cid_self
+                                target_ent["dark_gift_name"] = g_name
+                                self.state.record_opponent_dark_gift(eid, cid_self, name=g_name, target_eid=target_eid)
+                        else:
+                            cinfo = self.card_db.get_by_id(cid_self) if self.card_db else None
+                            g_name = cinfo.get("name", cid_self) if cinfo else cid_self
+                            target_ent["dark_gift_cid"] = cid_self
+                            target_ent["dark_gift_name"] = g_name
                 except ValueError:
                     pass
 
@@ -3078,9 +3293,11 @@ class PowerParser:
 
                 # Rakip elindeki ve destesindeki kart takibi (Firestone Hand & Deck Tracker)
                 if ctrl == self.state.opponent_id:
+                    if val == "PLAY" and not self._is_hidden_dark_gift_card(cid or "", ent):
+                        ent["was_in_play"] = True
                     creator_name = ent.get("creator_name", "")
                     is_sog_reveal = (
-                        (bool(ent.get("is_start_of_game")) or (cid and cid in START_OF_GAME_CARD_IDS))
+                        (bool(ent.get("is_start_of_game")) or self._is_start_of_game_card(cid or "") or self._in_start_of_game_block("GS"))
                         and not creator_name
                         and not ent.get("creator_cid")
                         and old_zone in ("DECK", None, "")
@@ -3118,12 +3335,17 @@ class PowerParser:
                                 ent["name"] = od_info.get("name", od_cid)
                                 ent["cost"] = max(0, od_info.get("cost", 1) - 1)
 
+                        is_sog_hidden = (
+                            (bool(ent.get("is_start_of_game")) or self._in_start_of_game_block("GS"))
+                            and not ent.get("was_in_play")
+                            and not is_created
+                        )
                         self.state.opponent_card_added_to_hand(
                             eid,
                             self.state.turn,
                             is_created,
                             is_coin=is_coin,
-                            card_id=cid or ent.get("card_id", ""),
+                            card_id="" if is_sog_hidden else (cid or ent.get("card_id", "")),
                             creator_name=creator_name,
                             is_overdrawn=is_overdrawn_card,
                             creator_cid=ent.get("creator_cid", ""),
@@ -3152,10 +3374,7 @@ class PowerParser:
                                 elif cid == "JAIL_509":
                                     self.state.opponent_has_godfrey = True
                     elif val in ("PLAY", "SECRET") and old_zone != "HAND":
-                        cinfo = self.card_db.get_by_id(cid) if cid else None
-                        if cid and (cid.startswith("EDR_100t") or ent.get("is_nightmare_bonus")):
-                            gname = ent.get("name") or (cinfo.get("name", cid) if cinfo else cid)
-                            self.state.record_opponent_dark_gift(eid, cid, name=gname)
+                        # Internal Dark Gift spells (EDR_100t*) entering PLAY from SETASIDE are hidden; never record them here.
                         # old_zone != "HAND" olan minyonlar (Fleeing Ur'zul vb.), başlangıç kahramanları (HERO_04)
                         # ve çağırma tokenları ASLA rakip tarafından oynanmış sayılamaz!
                         self.state.remove_opponent_deck_card(eid)
@@ -3171,20 +3390,20 @@ class PowerParser:
                             self.state.secret_tracker.on_secret_removed(eid, revealed_cid=cid or "")
                             self.state.notify()
 
-                    if val == "GRAVEYARD" and old_zone in ("PLAY", "HAND") and cid:
+                    if val == "GRAVEYARD" and old_zone in ("PLAY", "HAND") and cid and not self._is_hidden_dark_gift_card(cid, ent):
                         cinfo = self.card_db.get_by_id(cid) if cid else None
                         if cinfo:
                             ctype = cinfo.get("type", "")
-                            if ctype == "MINION" or ent.get("card_type") == "MINION":
+                            if (ctype == "MINION" or ent.get("card_type") == "MINION") and old_zone == "PLAY":
                                 self.state.record_opponent_minion_died(eid, cid, turn=self.state.turn)
-                                if old_zone == "PLAY" and self.state.active_player_id == self.state.friendly_id and hasattr(self.state, "secret_tracker"):
+                                if self.state.active_player_id == self.state.friendly_id and hasattr(self.state, "secret_tracker"):
                                     if self.state.secret_tracker.on_player_action("KILL_OPP_MINION"):
                                         self.state.notify()
                             elif ctype == "SPELL" or ent.get("card_type") == "SPELL":
                                 self.state.record_opponent_spell_cast(eid, cid, turn=self.state.turn)
                             txt = (cinfo.get("text", "") or "").lower()
                             mech = [m.lower() for m in (cinfo.get("mechanics") or [])]
-                            if "starship piece" in txt or "starship piece" in mech:
+                            if ("starship piece" in txt or "starship piece" in mech) and old_zone == "PLAY":
                                 self.state.record_starship_piece(eid, cid, is_friendly=False)
 
                     # Canlı senkronizasyon: Rakip elini ve fiziksel deste sayılarını güncelle

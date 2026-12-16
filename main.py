@@ -459,10 +459,41 @@ def main():
     card_db.load()
     # Card data may have changed since last run (new build or patch): drop renders of changed cards.
     threading.Thread(target=card_db.sync_renders, daemon=True, name="render-sync").start()
-    card_db.refresh_in_background_if_stale(max_age_hours=24.0)
 
     # 2. Oyun Durumu
     game_state = GameState(card_db)
+
+    def _on_card_db_updated(_count: int) -> None:
+        try:
+            with game_state.lock:
+                # Re-resolve deck card IDs in case a new patch card was previously only a numeric dbfId
+                if game_state.deck_cards_dict and game_state.game_status != "IN_GAME":
+                    if any(str(cid).isdigit() for cid in game_state.initial_deck):
+                        game_state.initial_deck.clear()
+                        game_state.remaining_deck.clear()
+                        for dbf_id, cnt in game_state.deck_cards_dict.items():
+                            card = card_db.get_by_dbfid(dbf_id)
+                            cid = card.get("id") if card else str(dbf_id)
+                            game_state.initial_deck[cid] = cnt
+                            game_state.remaining_deck[cid] = cnt
+            game_state.notify()
+        except Exception as _e:
+            log_exception("main.on_card_db_updated", _e)
+
+    card_db.add_update_listener(_on_card_db_updated)
+    # Lightweight conditional check (If-None-Match / If-Modified-Since): 0 bytes when unchanged,
+    # instant live update when a Hearthstone balance patch lands.
+    card_db.check_for_update_in_background(min_interval_sec=0.0)
+
+    def _periodic_carddb_sync():
+        while True:
+            time.sleep(1800)
+            try:
+                card_db.check_for_update_in_background(min_interval_sec=1500.0)
+            except Exception:
+                pass
+
+    threading.Thread(target=_periodic_carddb_sync, daemon=True, name="carddb-periodic").start()
     try:
         # Presence heartbeat for the public "online now" counter (no-op while telemetry is off).
         game_state.telemetry_mgr.start_heartbeat()

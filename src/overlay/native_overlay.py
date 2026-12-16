@@ -2484,9 +2484,7 @@ class OpponentCardBadge(QFrame):
                 turn = self.card_data.get("turn", 0)
                 turn_tag = "Mulligan" if turn == 0 else f"T{turn}"
                 cr_name = self.creator_name or self.creator_cid
-                dg_name = self.card_data.get("dark_gift_name", "")
-                extra = f" • {dg_name}" if dg_name else ""
-                header_badge = f"✦ UNKNOWN CARD IN HAND ({turn_tag})\nCreated by: {cr_name}{extra}"
+                header_badge = f"✦ UNKNOWN CARD IN HAND ({turn_tag})\nCreated by: {cr_name}"
                 header_accent = "#f59e0b"
             elif self.is_shattered and self.card_id:
                 header_badge = "💥 SHATTERED CARD (COMBINED)" if self.is_shatter_combined else "💥 SHATTERED HALF (REVEALED)"
@@ -2536,9 +2534,6 @@ class OpponentCardBadge(QFrame):
                 sub_parts = [turn_str]
                 if self.creator_name:
                     sub_parts.append(t("impact.marin_sub", creator=self.creator_name))
-                dg_name = self.card_data.get("dark_gift_name", "")
-                if dg_name:
-                    sub_parts.append(f"Dark Gift: {dg_name}")
                 info_payload = {
                     "title": t("impact.created_pred_title") if self.is_created else cr_label,
                     "subtitle": " • ".join(sub_parts),

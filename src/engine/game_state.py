@@ -560,6 +560,13 @@ class GameState:
                 return
             for sc in self.opponent_start_of_game_cards:
                 if (card_id and sc.get("card_id") == card_id) or (card_name and sc.get("name") == card_name):
+                    if card_id and not sc.get("card_id"):
+                        cinfo = self.card_db.get_by_id(card_id) if self.card_db else None
+                        sc["card_id"] = card_id
+                        if cinfo:
+                            sc["name"] = cinfo.get("name", sc.get("name") or card_id)
+                            sc["cost"] = cinfo.get("cost", sc.get("cost", 0))
+                            sc["rarity"] = cinfo.get("rarity", sc.get("rarity", "LEGENDARY"))
                     return
             cinfo = self.card_db.get_by_id(card_id) if (card_id and self.card_db) else None
             name = cinfo.get("name", card_name) if cinfo else card_name
@@ -623,11 +630,6 @@ class GameState:
                 ):
                     if target_eid and not ex.get("target_eid"):
                         ex["target_eid"] = target_eid
-                    if target_eid:
-                        for hc in self.opponent_hand_cards:
-                            if hc.get("entity_id") == target_eid:
-                                hc["dark_gift_name"] = ex.get("name", norm_cid)
-                                hc["dark_gift_cid"] = norm_cid
                     return
             g_name = cinfo.get("name", name or norm_cid) if cinfo else (name or norm_cid)
             g_cost = cinfo.get("cost", 0) if cinfo else 0
@@ -644,11 +646,6 @@ class GameState:
                 "turn": cur_turn,
                 "raw_is_spell": (card_id == norm_cid),
             }
-            if target_eid:
-                for hc in self.opponent_hand_cards:
-                    if hc.get("entity_id") == target_eid:
-                        hc["dark_gift_name"] = g_name
-                        hc["dark_gift_cid"] = norm_cid
         self.notify()
 
     def _resolve_creator_cid(self, creator_cid: str = "", creator_name: str = "") -> str:
@@ -1030,6 +1027,17 @@ class GameState:
             self.opponent_hand_count = len(self.opponent_hand_cards)
         self.notify()
 
+    def clear_opponent_hand_card_identity(self, entity_id: int):
+        """Clears leaked card identity on a hidden opponent hand card without removing the slot."""
+        with self.lock:
+            for c in self.opponent_hand_cards:
+                if c.get("entity_id") == entity_id and not c.get("is_coin"):
+                    c["card_id"] = ""
+                    c["name"] = ""
+                    c["cost"] = 0
+                    break
+        self.notify()
+
     def opponent_card_removed_from_hand(self, entity_id: int):
         """Rakip elindeki kartı oynadığında veya attığında elinden çıkarır."""
         with self.lock:
@@ -1050,8 +1058,9 @@ class GameState:
                 name = ent_data.get("name", "")
                 creator_name = ent_data.get("creator_name", "")
                 creator_cid = self._resolve_creator_cid(ent_data.get("creator_cid", ""), creator_name)
-                dark_gift_name = ent_data.get("dark_gift_name", "")
-                dark_gift_cid = ent_data.get("dark_gift_cid", "")
+                if ent_data.get("is_start_of_game") and not ent_data.get("was_in_play") and not creator_name and not creator_cid:
+                    cid = ""
+                    name = ""
                 if eid in self.opponent_deck_known_cards:
                     del self.opponent_deck_known_cards[eid]
                 is_c = (coin_eid is not None and eid == coin_eid) or ("COIN" in (cid or "").upper()) or name == "The Coin"
@@ -1097,8 +1106,6 @@ class GameState:
                         "label": label,
                         "creator_name": creator_name,
                         "creator_cid": creator_cid,
-                        "dark_gift_name": dark_gift_name,
-                        "dark_gift_cid": dark_gift_cid,
                         "is_shattered": is_shattered,
                         "is_shatter_combined": is_shatter_combined,
                         "shatter_group_id": shatter_group_id,
@@ -1129,10 +1136,6 @@ class GameState:
                                 c["creator_cid"] = creator_cid
                             elif not c.get("creator_cid") and c.get("creator_name"):
                                 c["creator_cid"] = self._resolve_creator_cid("", c.get("creator_name", ""))
-                            if dark_gift_name and not c.get("dark_gift_name"):
-                                c["dark_gift_name"] = dark_gift_name
-                            if dark_gift_cid and not c.get("dark_gift_cid"):
-                                c["dark_gift_cid"] = dark_gift_cid
                             if is_c:
                                 c["is_coin"] = True
                                 c["label"] = "Coin"
@@ -2666,7 +2669,6 @@ class GameState:
                 is_sog_card = bool(cid and cid in sog_cids) and not cr_name and not cr_cid
                 if is_sog_card:
                     is_cr = False
-                gift_name = hc.get("dark_gift_name", "")
                 turn_num = hc.get("turn", 0)
                 
                 if is_c:
@@ -2685,18 +2687,14 @@ class GameState:
                     name = cinfo.get("name", c_name) if cinfo else (c_name or cid)
                     cost = c_cost if hc.get("is_overdrawn") else (cinfo.get("cost", c_cost) if cinfo else c_cost)
                     rarity = cinfo.get("rarity", "COMMON") if cinfo else "COMMON"
-                    disp_name = f"{name} [{gift_name}]" if gift_name else name
+                    disp_name = name
                     if cid.startswith("DMF_254t"):
                         tag_str = t("opponent.shattered_fragment")
                         disp_name = f"{name} (⚡ Shattered)"
                     elif cid == "BE_153t":
                         tag_str = "Sun's Reckoning (Final Reckoning)"
-                    elif is_sog_card:
-                        tag_str = f"{t('opponent.revealed_in_hand')} (Start of Game)"
                     else:
-                        if gift_name:
-                            tag_str = f"{t('opponent.revealed_in_hand')} ({gift_name})"
-                        elif cr_name:
+                        if cr_name:
                             tag_str = f"{t('opponent.revealed_in_hand')} ({cr_name})"
                         else:
                             tag_str = t("opponent.revealed_in_hand")
