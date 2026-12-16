@@ -5325,7 +5325,7 @@ def apply_overlay_container_theme(widget, theme_name: str = "midnight") -> None:
 
 class PlayerDeckOverlay(ResizableOverlay):
     """
-    Sağ panel: Oyuncunun Destesi (HDT + Firestone + HSGuru Sentezi).
+    Sağ panel: Oyuncunun Destesi (HDT tarzı deste takibi + sinerji vurguları).
     Kompakt satırlar, profesyonel minimalist sade butonlar, zengin bilgi notları (Tooltips).
     """
     def __init__(self, game_state):
@@ -6344,7 +6344,7 @@ class PlayerDeckOverlay(ResizableOverlay):
 
 class OpponentDeckOverlay(ResizableOverlay):
     """
-    Sol panel: Rakip Takibi (Firestone Hand Tracker + HSGuru Arketip Tahmini + HDT Şeritleri).
+    Sol panel: Rakip Takibi (el takibi + arketip tahmini + HDT tarzı şeritler).
     Yalnızca oyun içi (IN_GAME) aktifken gösterilir; menüdeyken gizlenir.
     """
     def __init__(self, game_state):
@@ -6786,7 +6786,7 @@ class OpponentDeckOverlay(ResizableOverlay):
             self.sec_other.add_widget(w)
             self.card_items.append(w)
 
-        # 3. LIKELY IN DECK (HSGURU)
+        # 3. LIKELY IN DECK
         if show_prediction:
             self.sec_likely.set_title(t("opponent.likely_section", count=len(unplayed)))
             self.sec_likely.clear_content()

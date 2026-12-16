@@ -91,7 +91,7 @@
   "settings.show_probs": "Mostrar probabilidades de robo (%)",
   "settings.show_synergy": "Resaltar sinergias e Imbue (✨)",
   "settings.show_opp_turns": "Insignias de turno en mano rival (T1, T2)",
-  "settings.enable_archetype": "Predicción de mazo rival (HSGuru)",
+  "settings.enable_archetype": "Predicción de mazo rival",
   "settings.opacity_label": "Opacidad del overlay: {pct}%",
   "settings.watchdog_header": "● MONITORIZACIÓN Y DIAGNÓSTICO (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

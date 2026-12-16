@@ -112,7 +112,7 @@
   "settings.show_probs": "Çekme olasılığı rozetleri (%)",
   "settings.show_synergy": "Sinerji vurguları (✨)",
   "settings.show_opp_turns": "Rakip Eli Tur Rozetleri (T1, T2)",
-  "settings.enable_archetype": "Rakip Deste Tahmini (HSGuru Arketip)",
+  "settings.enable_archetype": "Rakip Deste Tahmini",
   "settings.opacity_label": "Saydamlık: %{pct}",
   "settings.watchdog_header": "● CANLI İZLEME VE TANILAMA (WATCHDOG)",
   "settings.watchdog_default": "Durum: SAĞLIKLI | Log Gecikmesi: 12ms | Deste Senkronu: %100",

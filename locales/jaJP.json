@@ -91,7 +91,7 @@
   "settings.show_probs": "ドロー確率バッジを表示 (%)",
   "settings.show_synergy": "シナジー・Imbueハイライト (✨)",
   "settings.show_opp_turns": "相手手札のターンバッジ (T1, T2)",
-  "settings.enable_archetype": "相手デッキ予測 (HSGuru)",
+  "settings.enable_archetype": "相手デッキ予測",
   "settings.opacity_label": "不透明度: {pct}%",
   "settings.watchdog_header": "● ライブ監視・診断 (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

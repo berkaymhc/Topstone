@@ -91,7 +91,7 @@
   "settings.show_probs": "Mostrar chances de compra (%)",
   "settings.show_synergy": "Destacar sinergias e Imbue (✨)",
   "settings.show_opp_turns": "Emblemas de turno na mão rival (T1, T2)",
-  "settings.enable_archetype": "Previsão de deck oponente (HSGuru)",
+  "settings.enable_archetype": "Previsão de deck oponente",
   "settings.opacity_label": "Opacidade da sobreposição: {pct}%",
   "settings.watchdog_header": "● LIVE MONITORING & DIAGNOSTICS (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

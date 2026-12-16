@@ -91,7 +91,7 @@
   "settings.show_probs": "드로우 확률 배지 표시 (%)",
   "settings.show_synergy": "시너지 및 Imbue 강조 (✨)",
   "settings.show_opp_turns": "상대 손패 턴 배지 표시 (T1, T2)",
-  "settings.enable_archetype": "상대 덱 예측 (HSGuru)",
+  "settings.enable_archetype": "상대 덱 예측",
   "settings.opacity_label": "오버레이 투명도: {pct}%",
   "settings.watchdog_header": "● 실시간 모니터링 및 진단 (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

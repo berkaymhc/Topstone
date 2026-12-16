@@ -91,7 +91,7 @@
   "settings.show_probs": "Показывать шансы добора (%)",
   "settings.show_synergy": "Подсветка синергий и Imbue (✨)",
   "settings.show_opp_turns": "Метки хода на картах в руке соперника (T1, T2)",
-  "settings.enable_archetype": "Определение архетипа соперника (HSGuru)",
+  "settings.enable_archetype": "Определение архетипа соперника",
   "settings.opacity_label": "Прозрачность оверлея: {pct}%",
   "settings.watchdog_header": "● МОНИТОРИНГ И ДИАГНОСТИКА (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

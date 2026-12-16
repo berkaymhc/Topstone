@@ -91,7 +91,7 @@
   "settings.show_probs": "显示抽牌概率角标 (%)",
   "settings.show_synergy": "卡牌配合与 Imbue 高亮 (✨)",
   "settings.show_opp_turns": "对手手牌回合标记 (T1, T2)",
-  "settings.enable_archetype": "对手套牌预测 (HSGuru)",
+  "settings.enable_archetype": "对手套牌预测",
   "settings.opacity_label": "悬浮窗透明度: {pct}%",
   "settings.watchdog_header": "● 实时监控与诊断 (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

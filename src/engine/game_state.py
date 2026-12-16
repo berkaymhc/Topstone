@@ -17,7 +17,7 @@ def get_config() -> Dict[str, Any]:
 class GameState:
     """
     Oyunun anlık durumunu, oyuncu ve rakip verilerini tutan thread-safe model.
-    Firestone stili arketip tahmini (HSGuru verileriyle), Mulligan asistanı,
+    Arketip tahmini (Topstone meta verileriyle), Mulligan asistanı,
     akıllı tur oynama kombinasyonları, gerçek maç kazanma oranları ve görev takibi entegredir.
     """
     def __init__(self, card_db):

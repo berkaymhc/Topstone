@@ -91,7 +91,7 @@
   "settings.show_probs": "Afficher les probabilités de pioche (%)",
   "settings.show_synergy": "Synergies & Surbrillance Imbue (✨)",
   "settings.show_opp_turns": "Badges de tour en main adverse (T1, T2)",
-  "settings.enable_archetype": "Prédiction de deck adverse (HSGuru)",
+  "settings.enable_archetype": "Prédiction de deck adverse",
   "settings.opacity_label": "Opacité de l'overlay : {pct}%",
   "settings.watchdog_header": "● SURVEILLANCE EN DIRECT (WATCHDOG)",
   "settings.watchdog_default": "État : SAIN | Latence : 12ms | Sync : 100%",

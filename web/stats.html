@@ -729,7 +729,7 @@
       </div>
     </section>
 
-    <!-- TAB 3: LIVE META DECKS (HSGURU / FIRESTONE COMMUNITY FEED) -->
+    <!-- TAB 3: LIVE META DECKS (COMMUNITY FEED) -->
     <section id="tabMeta" style="display:none;flex-direction:column;gap:14px;">
       <div class="section-card">
         <div class="section-title">
@@ -1808,7 +1808,7 @@
       renderPagerHtml("historyPagination", historyPage, filtered.length, HISTORY_PAGE_SIZE, "matches", "setHistoryPage");
     }
 
-    // ==================== LIVE META EXPLORER (HSGURU / FIRESTONE FEED) ====================
+    // ==================== LIVE META EXPLORER (COMMUNITY FEED) ====================
     async function loadLiveMeta(forceRefresh = false) {
       const fmt = document.getElementById("metaFormatFilter").value || "standard";
       const queue = (document.getElementById("metaQueueFilter") || {}).value || "ranked";
@@ -1858,7 +1858,7 @@
 
       const totalGamesStr = Number(liveMetaData?.data_points || 0).toLocaleString();
       const matchCnt = Number(liveMetaData?.total_matching || decks.length).toLocaleString();
-      const isLive = liveMetaData?.source === "topstone_community_d1" || liveMetaData?.source === "topstone_community_kv" || liveMetaData?.source === "live_firestone_hsguru";
+      const isLive = liveMetaData?.source === "topstone_community_d1" || liveMetaData?.source === "topstone_community_kv";
       badge.textContent = isLive
         ? t("stats.live_badge", "● LIVE • {games} games • {decks} decks", { games: totalGamesStr, decks: matchCnt })
         : t("stats.offline_badge", "Offline • {decks} decks", { decks: matchCnt });

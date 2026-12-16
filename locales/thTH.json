@@ -91,7 +91,7 @@
   "settings.show_probs": "แสดงโอกาสจั่วการ์ด (%)",
   "settings.show_synergy": "ไฮไลต์ซินเนอร์จีและ Imbue (✨)",
   "settings.show_opp_turns": "ป้ายเทิร์นการ์ดบนมือคู่ต่อสู้ (T1, T2)",
-  "settings.enable_archetype": "คาดการณ์เด็คคู่ต่อสู้ (HSGuru)",
+  "settings.enable_archetype": "คาดการณ์เด็คคู่ต่อสู้",
   "settings.opacity_label": "ความโปร่งใสโอเวอร์เลย์: {pct}%",
   "settings.watchdog_header": "● การตรวจสอบสด (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",

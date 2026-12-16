@@ -7,14 +7,13 @@ from typing import Dict, List, Any, Optional
 from src.utils.i18n import t
 from src.utils.atomic_io import atomic_write_json
 
-HSGURU_API_URL = "https://www.hsguru.com/api/deck-info/{deckcode}"
 DEFAULT_REMOTE_META_URL = "https://raw.githubusercontent.com/berkaymhc/Topstone-Releases/main/data/meta_archetypes.json"
 
 class ArchetypePredictor:
     """
-    Rakibin oynadığı kartlara ve sınıfına göre HSGuru meta verileriyle
+    Rakibin oynadığı kartlara ve sınıfına göre Topstone meta verileriyle
     eşleştirme yapıp desteyi (Archetype) tahmin eden ve kalan muhtemel
-    kartları çıkaran motor (Firestone stili).
+    kartları çıkaran motor.
     """
     def __init__(self, card_db, data_path: Optional[str] = None):
         from src.utils.paths import get_writable_data_path
@@ -42,22 +41,6 @@ class ArchetypePredictor:
     def save(self):
         os.makedirs(os.path.dirname(self.data_path), exist_ok=True)
         atomic_write_json(self.data_path, self.archetypes_by_class, ensure_ascii=False, indent=2)
-
-    def query_hsguru_archetype(self, deckcode: str) -> Optional[Dict[str, Any]]:
-        """HSGuru API'sine bağlanıp deste kodundan Archetype adını çeker."""
-        url = HSGURU_API_URL.format(deckcode=deckcode)
-        try:
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HearthstoneTracker/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status == 200:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    return data
-        except Exception as e:
-            print(f"[HSGuru] API Hatası: {e}")
-        return None
 
     def predict(self, opponent_class: str, played_card_ids: List[str], game_format: str = "STANDARD") -> Dict[str, Any]:
         """
@@ -190,7 +173,7 @@ class ArchetypePredictor:
         }
 
     def _init_default_meta(self):
-        """En yaygın Standard meta arketiplerinin güncel tanımları (HSGuru / Ladder)."""
+        """En yaygın Standard meta arketiplerinin güncel tanımları (Ladder)."""
         self.archetypes_by_class = {
             "WARRIOR": [
                 {

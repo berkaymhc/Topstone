@@ -91,7 +91,7 @@
   "settings.show_probs": "Ziehwahrscheinlichkeiten anzeigen (%)",
   "settings.show_synergy": "Karten-Synergie & Imbue-Hervorhebung (✨)",
   "settings.show_opp_turns": "Zugabzeichen der gegnerischen Hand (T1, T2)",
-  "settings.enable_archetype": "Gegner-Deck-Vorhersage (HSGuru Archetyp)",
+  "settings.enable_archetype": "Gegner-Deck-Vorhersage",
   "settings.opacity_label": "Overlay-Transparenz: {pct}%",
   "settings.watchdog_header": "● LIVE-ÜBERWACHUNG & DIAGNOSE (WATCHDOG)",
   "settings.watchdog_default": "Status: GESUND | Log-Latenz: 12ms | Sync: 100%",

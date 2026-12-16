@@ -91,7 +91,7 @@
   "settings.show_probs": "Mostra probabilità di pescata (%)",
   "settings.show_synergy": "Evidenzia sinergie e Imbue (✨)",
   "settings.show_opp_turns": "Badge turno in mano avversaria (T1, T2)",
-  "settings.enable_archetype": "Previsione mazzo avversario (HSGuru)",
+  "settings.enable_archetype": "Previsione mazzo avversario",
   "settings.opacity_label": "Opacità overlay: {pct}%",
   "settings.watchdog_header": "● LIVE MONITORING & DIAGNOSTICS (WATCHDOG)",
   "settings.watchdog_default": "Status: HEALTHY | Log Latency: 12ms | Deck Sync: 100%",
