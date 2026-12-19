@@ -1482,7 +1482,6 @@ class GameState:
     # Player-level counters Hearthstone itself keeps (Power.log player TAG_CHANGEs).
     # key -> (tag, regex on card text that makes the counter worth showing)
     PLAYER_COUNTER_TAGS = {
-        "corpses": ("CORPSES", r"corpse"),
         # Only cards that scale with the game's total spell count (Arcane Giant, Umbral Owl, Yogg, "cast 5 spells this game").
         # Not "the next spell you cast" (Preparation) nor pools like Rewind (shown on hover), nor per-school/turn counts.
         "spells_cast": ("NUM_SPELLS_PLAYED_THIS_GAME", r"(?:for each|for every|improved by|number of) spells? you'?ve cast this game|\b(?:cast|played) \d+ (?:or more )?spells? this game"),

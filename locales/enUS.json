@@ -74,8 +74,6 @@
   "counters.excavate_tooltip": "{pfx}Excavate Progress: Tier {tier}/4",
   "counters.starship_badge": "🚀 {pfx}Ship: {atk}/{hp}{armor}",
   "counters.starship_tooltip": "{pfx}Assembled Starship: {count} Pieces • {atk}/{hp}{armor}",
-  "counters.corpses_badge": "💀 Corpses: {count}",
-  "counters.corpses_tooltip": "Corpses available to spend",
   "counters.spells_cast_badge": "✨ Spells: {count}",
   "counters.spells_cast_tooltip": "Spells cast this game",
   "counters.minions_died_badge": "⚰ Died: {count}",

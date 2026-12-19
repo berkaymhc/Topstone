@@ -4979,7 +4979,6 @@ class CounterBadgeWidget(QWidget):
     }
     PACK_BADGE_STYLES: Dict[str, str] = {
         # Amber/Gold: resources & discounts
-        "corpses": _CAT_STYLES["amber"],
         "armor_gained": _CAT_STYLES["amber"],
         "protoss_discount": _CAT_STYLES["amber"],
         "libram_discount": _CAT_STYLES["amber"],
@@ -5226,7 +5225,7 @@ class CounterBadgeWidget(QWidget):
         else:
             self._hide_badge("overdrawn")
 
-        # 8. Counter pack (Corpses, spells cast, minions died, Herald, armor, healing, attacks...)
+        # 8. Counter pack (spells cast, minions died, Herald, armor, healing, attacks...)
         pack = counters.get("pack") or {}
         visible_pack_count = 0
         overflow_lines: List[str] = []

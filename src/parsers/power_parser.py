@@ -2592,7 +2592,7 @@ class PowerParser:
                 elif duos_pid != self.state.opponent_id:
                     return
 
-            # Counter pack: player-level game counters (Corpses, spells cast, minions died...)
+            # Counter pack: player-level game counters (spells cast, minions died...)
             if (tag in self.state.PLAYER_COUNTER_TAG_NAMES and "[" not in estr and estr != "GameEntity" and not estr.isdigit()
                     and "PowerTaskList." not in line and self.state.game_status != "MATCH_OVER"):
                 try:

@@ -26,7 +26,7 @@ Topstone is a free, open-source Hearthstone companion for Windows. It is a **sin
 | 🛡️ **Passive by design** | Reads only Blizzard's local log files (`Power.log`, `Decks.log`, `LoadingScreen.log`). Never reads game memory, never injects code, never changes game files — and it has no plugin system that could run third-party code. |
 | 🆓 **No paywall** | Mulligan guide, matchup stats, community meta, replays and the craft advisor are all free and unlimited — no premium tier, no weekly limits. |
 | 🎯 **Pools with real odds** | Hover a card and see exactly what it can produce *in this game*, with probabilities — Discover choices, resurrect pools, spells you've cast, minions that died, cards you discarded, cards your opponent played. |
-| 🧠 **Knows the tricky cards** | Cards put on the bottom of your deck, cards your opponent hides in your deck, created cards and their draw odds, Shatter halves, Assemble, C'Thun pieces, Starship, Herald, Corpses and more. |
+| 🧠 **Knows the tricky cards** | Cards put on the bottom of your deck, cards your opponent hides in your deck, created cards and their draw odds, Shatter halves, Assemble, C'Thun pieces, Starship, Herald and more. |
 | 🌍 **Community meta, not a paywall** | Live Standard & Wild tier lists from anonymous community games, similar lists merged into one archetype, filters for period, class, games, winrate and missing dust — all free. |
 | 🔄 **Always current** | New cards, balance patches and updated card pictures sync automatically; app updates are verified with SHA-256 checksums before install. |
 | 🗣️ **15 languages** | All Hearthstone client languages, detected automatically — including a complete Turkish translation. |
@@ -57,7 +57,7 @@ Topstone remembers what happened this game, so cards that depend on it show thei
 - **Bottom-of-deck tracking**: cards put on the bottom (e.g. Waveshaping) are marked ⤓ and excluded from your next-draw odds.
 - **Cards your opponent hides in your deck** (King Llane, Weasel Tunneler, Excavated Evil) appear in your list with their draw odds.
 - In-hand **tutor glow** and deck-synergy highlights for the current set.
-- **Counter pack** that only appears when your deck cares: Corpses, spells cast, friendly minions died, Herald, armor gained, healing — plus C'Thun, Rafaam, Starship and Companion counters.
+- **Counter pack** that only appears when your deck cares: spells cast, friendly minions died, Herald, armor gained, healing — plus C'Thun, Rafaam, Starship and Companion counters.
 - Persistent deck winrates that survive deck renames, Duos & Tavern Brawl support.
 
 ### Opponent tracking

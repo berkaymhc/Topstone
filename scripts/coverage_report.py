@@ -1,7 +1,7 @@
 """Topstone card coverage report (read-only).
 
 Finds collectible cards whose text depends on game history or a hidden counter ("this game",
-"died", "discard", "corpse", "herald", "excavate", "while holding this"...) but that Topstone has
+"died", "discard", "herald", "excavate", "while holding this"...) but that Topstone has
 no handling for. Run it after every new expansion / balance patch to see what is missing before
 players notice.
 
@@ -53,7 +53,6 @@ RELEVANT_PATTERNS: List[Tuple[str, str]] = [
     (r"died this (?:game|turn)|that died|has died", "minions died"),
     (r"you'?ve (?:played|summoned)[^.]*this game|played this game|summoned this game", "cards played"),
     (r"discard", "discard"),
-    (r"\bcorpses?\b", "corpses"),
     (r"\bherald", "herald"),
     (r"\bexcavate", "excavate"),
     (r"while holding this|while this is in your hand", "while holding"),

@@ -1765,6 +1765,8 @@ class PlayerCounterRegexTests(unittest.TestCase):
     def test_all_regexes_compile(self):
         import re
         from src.engine.game_state import GameState
+        self.assertNotIn("corpses", GameState.PLAYER_COUNTER_TAGS)
+        self.assertNotIn("CORPSES", GameState.PLAYER_COUNTER_TAG_NAMES)
         for _tag, rx in GameState.PLAYER_COUNTER_TAGS.values():
             re.compile(rx)
 
