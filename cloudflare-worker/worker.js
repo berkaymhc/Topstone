@@ -41,7 +41,7 @@ const CFG = {
   MAX_NEW_INSTALLS_PER_IP_DAY: 5,
   PUBLIC_STATS_CACHE_SEC: 60,
   DOWNLOADS_REFRESH_SEC: 30 * 60,
-  RELEASES_REPO: "berkaymhc/Topstone-Releases",
+  RELEASES_REPO: "berkaymhc/Topstone",
   // Shared replays
   REPLAY_MAX_GZ_BYTES: 512 * 1024,
   REPLAY_MAX_RAW_BYTES: 4 * 1024 * 1024,

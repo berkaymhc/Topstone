@@ -5,11 +5,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/berkaymhc/Topstone-Releases/releases/latest"><b>⬇️ Download for Windows (v1.4.13)</b></a> ·
+  <a href="https://github.com/berkaymhc/Topstone/releases/latest"><b>⬇️ Download for Windows (v1.4.13)</b></a> ·
   <a href="#-why-topstone">Why Topstone</a> ·
   <a href="#-features">Features</a> ·
   <a href="#-privacy--telemetry">Privacy</a> ·
-  <a href="https://github.com/berkaymhc/Topstone-Releases/discussions">💬 Community</a>
+  <a href="https://github.com/berkaymhc/Topstone/discussions">💬 Community</a>
 </p>
 
 Topstone is a free, open-source Hearthstone companion for Windows. It is a **single lightweight app — no Overwolf, no ads, no account** — that reads only the official Hearthstone log files. Beyond counting your deck, it answers the questions you actually ask mid-game: *Which card should I Discover? What can Rewind give me right now? Is King Llane in my deck? Did Waveshaping put that card at the bottom?*
@@ -76,13 +76,13 @@ Topstone remembers what happened this game, so cards that depend on it show thei
 ---
 
 ## 💬 Community
-Questions, ideas and screenshots: **[GitHub Discussions](https://github.com/berkaymhc/Topstone-Releases/discussions)** (English or Turkish). Bugs: **[Issues](https://github.com/berkaymhc/Topstone-Releases/issues)**.
+Questions, ideas and screenshots: **[GitHub Discussions](https://github.com/berkaymhc/Topstone/discussions)** (English or Turkish). Bugs: **[Issues](https://github.com/berkaymhc/Topstone/issues)**.
 
 ---
 
 ## 🚀 Installation
 
-1. Download **`Topstone-Setup-v1.4.13.exe`** (installer) or **`Topstone-v1.4.13-win64-portable.zip`** from **[Releases](https://github.com/berkaymhc/Topstone-Releases/releases/latest)**.
+1. Download **`Topstone-Setup-v1.4.13.exe`** (installer) or **`Topstone-v1.4.13-win64-portable.zip`** from **[Releases](https://github.com/berkaymhc/Topstone/releases/latest)**.
 2. Run it. Your Hearthstone folder, `log.config` and language are set up automatically.
 3. Start Hearthstone. Settings, Stats, Replays, OBS and updates are in the tray icon and the HUD header.
 

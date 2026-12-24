@@ -59,7 +59,7 @@ class FeedbackManager:
     """
     Hybrid in-app Bug Report / Feature Request / Feedback manager.
     1) Direct delivery to Cloudflare Worker or Discord Webhook (text + image attachment, no user login).
-    2) Zero-setup fallback: builds a pre-filled GitHub Issue URL on Topstone-Releases with diagnostics.
+    2) Zero-setup fallback: builds a pre-filled GitHub Issue URL on Topstone with diagnostics.
     3) Saves local report history (without ever collecting BattleTags or personal file paths).
     """
 

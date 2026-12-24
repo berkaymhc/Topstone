@@ -592,6 +592,8 @@
   "pack.guar_every_pack": "Her pakette ≥1",
   "pack.footer": "Ort. ~{dust} Dust/paket • Resmi Blizzard Oranları",
   "tray.streamer": "Yayıncı Modu",
+  "stats.star_github": "GitHub'da Yıldızla",
+  "stats.star_github_tip": "Topstone'u beğendiysen projeyi GitHub'da yıldızlayarak destek olabilirsin!",
   "stats.report_feedback": "Hata Bildir / Geri Bildirim",
   "stats.filters": "Filtreler:",
   "stats.all_time": "📅 Tüm Zamanlar",

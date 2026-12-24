@@ -591,6 +591,8 @@
   "pack.guar_packs_short": "≤{n} packs",
   "pack.guar_every_pack": "≥1 / pack",
   "pack.footer": "Avg ~{dust} Dust/pack • Blizzard Official Rates",
+  "stats.star_github": "Star on GitHub",
+  "stats.star_github_tip": "Enjoying Topstone? Star the project on GitHub to help others discover it!",
   "stats.report_feedback": "Report / Feedback",
   "stats.filters": "Filters:",
   "stats.all_time": "📅 All Time",

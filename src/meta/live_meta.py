@@ -78,7 +78,7 @@ def format_archetype_name(raw: str) -> str:
 
 class LiveMetaClient:
     """
-    Serves Topstone's curated meta archetypes dataset (from local/Topstone-Releases
+    Serves Topstone's curated meta archetypes dataset (from local/Topstone
     meta_archetypes.json) with filtering, sorting, and CollectionManager dust cost scoring.
     Uses zero third-party tracker APIs.
     """
